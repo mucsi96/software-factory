@@ -182,7 +182,11 @@ It exits only when the backlog is complete.
 ### Dashboard
 
 Open **http://127.0.0.1:4545** while `run` is running, or start it alone with `npm run factory --
-ui` to look at the factory while it's stopped. It refreshes by itself and shows:
+ui` to look at the factory while it's stopped. It refreshes by itself.
+
+![The dashboard while the spec agent works on backlog item F03: live cost, the agent's commands and messages, quota, backlog](docs/images/dashboard.png)
+
+It shows:
 
 - the state (working, paused, blocked, stopped, done). When **blocked**, a red banner shows the
   reason, the PR and issue links and what to do, and the tab title changes. "Notify me" turns on
@@ -199,6 +203,13 @@ It only reads the factory's files and the repository, so it is safe to run at an
 on `127.0.0.1` only. From another machine, forward the port (`ssh -L 4545:127.0.0.1:4545 d01`; VS
 Code's remote port forwarding works too) or set `ui.host` in `factory.json`. It has no login, so
 don't expose it publicly.
+
+<details>
+<summary>The whole page: agent runs with time and cost, cost per agent and per backlog item, events</summary>
+
+![The full dashboard page](docs/images/dashboard-full.png)
+
+</details>
 
 ### Commands
 
