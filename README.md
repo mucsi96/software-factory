@@ -204,12 +204,18 @@ on `127.0.0.1` only. From another machine, forward the port (`ssh -L 4545:127.0.
 Code's remote port forwarding works too) or set `ui.host` in `factory.json`. It has no login, so
 don't expose it publicly.
 
-<details>
-<summary>The whole page: agent runs with time and cost, cost per agent and per backlog item, events</summary>
+Further down the page, every finished agent run with its duration, cost and share of the weekly
+quota:
 
-![The full dashboard page](docs/images/dashboard-full.png)
+![Agent runs: finished, agent, backlog item and stage, PR, sessions, time, API cost, weekly quota](docs/images/dashboard-runs.png)
 
-</details>
+the cost per agent and per backlog item:
+
+![Cost by agent and cost by backlog item](docs/images/dashboard-costs.png)
+
+and the orchestrator's event journal (stages, PRs opened, gating, fixes, merges):
+
+![Events: spec, merged, gating, fixed, fixing, pr-opened, archive, implement](docs/images/dashboard-events.png)
 
 ### Commands
 
