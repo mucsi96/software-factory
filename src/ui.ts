@@ -172,5 +172,7 @@ export const serveUi = (config: Config, paths: Paths, host: string, port: number
     } catch (e) {
       return send(500, 'text/plain', String(e));
     }
-  }).listen(port, host, () => console.log(`[factory] dashboard on http://${host}:${port}`));
+  })
+    .on('error', (e) => console.warn(`[factory] dashboard not started on ${host}:${port}: ${e.message}`))
+    .listen(port, host, () => console.log(`[factory] dashboard on http://${host}:${port}`));
 };

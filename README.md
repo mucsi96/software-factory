@@ -118,7 +118,7 @@ npm install            # only TypeScript, for `npm run typecheck`
 
 # 1. Review factory.json: repo and branch, models per role, budget, schedule window, gates.
 
-# Then start the service (see "Run it as a service" below).
+# Then: npm run factory -- run   (see "Run" below)
 
 # 2. Protect the rewrite branch: PRs only, the new Pipeline check required (it exists after the
 #    scaffold PR), no force pushes. No required approvals: the factory merges with your gh identity.
@@ -126,8 +126,17 @@ npm install            # only TypeScript, for `npm run typecheck`
 
 ## Run
 
-The factory is a long-running service: start it once and it works through the whole backlog by
-itself, one stage after another. It never exits to wait for something:
+```bash
+npm run factory -- run
+```
+
+That's all: it works through the whole backlog by itself, one stage after another, and serves the
+[dashboard](#dashboard) on http://127.0.0.1:4545 from the same process. Leave the terminal open
+(use `tmux` or `screen` if you want to close it or disconnect). `Ctrl+C` stops it, killing the
+current agent session. The next `run` resumes from the repository's state; nothing is lost but the
+interrupted session's work.
+
+It doesn't exit to wait for something:
 
 - **Blocked** (a PR still fails after its fix attempts): it labels the PR, opens an issue and checks
   every `blockedPollMinutes` (5). Fix the PR by hand and merge it, or close it, and the factory
@@ -141,31 +150,10 @@ itself, one stage after another. It never exits to wait for something:
 
 It exits only when the backlog is complete.
 
-### Run it as a service
-
-Install the units once:
-
-```bash
-mkdir -p ~/.config/systemd/user
-cp systemd/software-factory.service systemd/software-factory-ui.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-```
-
-Then start it yourself whenever you want it to work. It doesn't start on its own at login or after
-a reboot:
-
-```bash
-systemctl --user start software-factory software-factory-ui
-```
-
-It keeps running in the background after you close the terminal, as long as you are logged in
-(an open SSH or VS Code session is enough). To keep it running after you log out completely, use
-`sudo loginctl enable-linger $USER`.
-
 ### Dashboard
 
-Open **http://127.0.0.1:4545** (the `software-factory-ui` service, or `npm run factory -- ui`). It
-refreshes by itself and shows:
+Open **http://127.0.0.1:4545** while `run` is running, or start it alone with `npm run factory --
+ui` to look at the factory while it's stopped. It refreshes by itself and shows:
 
 - the state (working, paused, blocked, stopped, done). When **blocked**, a red banner shows the
   reason, the PR and issue links and what to do, and the tab title changes. "Notify me" turns on
@@ -183,25 +171,20 @@ on `127.0.0.1` only. From another machine, forward the port (`ssh -L 4545:127.0.
 Code's remote port forwarding works too) or set `ui.host` in `factory.json`. It has no login, so
 don't expose it publicly.
 
-`systemctl --user stop software-factory software-factory-ui` stops it (killing the current agent
-session). Starting it again resumes from the repository's state; nothing is lost but the
-interrupted session's work.
-
 ### Commands
 
 | Command | What it does |
 | --- | --- |
-| `npm run factory -- run` | The factory itself (what the service runs), in the foreground. |
-| `npm run factory -- status` | Bootstrap stages, backlog progress, current change and tasks, open factory PRs, whether the service is running, last event, cost, quota, blocked state. Read-only, safe while it runs. |
-| `npm run factory -- ui` | The dashboard (what the UI service runs). |
+| `npm run factory -- run` | The factory, with the dashboard. |
+| `npm run factory -- status` | Bootstrap stages, backlog progress, current change and tasks, open factory PRs, whether the factory is running, last event, cost, quota, blocked state. Read-only, safe while it runs. |
+| `npm run factory -- ui` | Only the dashboard, for when the factory isn't running. |
 | `npm run factory -- watch` | Follows the current agent session live in the terminal. |
 | `npm run factory -- costs` | The cost report (see [Cost tracking](#cost-tracking)). |
 | `npm run factory -- unblock` | Clears a block without a PR right away, instead of waiting for `errorRetryMinutes`. |
-| `npm run factory -- once` | Debugging only: one cycle (one stage or one gate pass), then exit. Don't use it while the service runs. |
+| `npm run factory -- once` | Debugging only: one cycle (one stage or one gate pass), then exit. |
 
 Everything is logged: `work/journal.jsonl` (events), `work/costs.jsonl` (cost per agent run),
-`work/logs/*.jsonl` (each OpenCode session's event stream), `journalctl --user -u
-software-factory` (the console output), PR comments (every gate report) and the OpenCode sessions
+`work/logs/*.jsonl` (each OpenCode session's event stream), PR comments (every gate report) and the OpenCode sessions
 themselves (archived by default; set `opencode.archiveSessions` to `false` to see them in the
 session list).
 

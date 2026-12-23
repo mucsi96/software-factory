@@ -360,11 +360,15 @@ const main = async (): Promise<void> => {
     const openspecConfig = join(paths.target, '.factory/templates/openspec-config.yaml');
     writeFileSync(openspecConfig, readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch));
     copyFileSync(configFile, join(paths.target, '.factory/factory.json'));
+    if (command === 'run') {
+      serveUi(config, paths, config.ui?.host ?? '127.0.0.1', config.ui?.port ?? 4545);
+    }
     const outcome = command === 'once'
       ? await cycleSafely(ctx).then((o) => { saveState(paths.state, ctx.state); return o; })
       : await runForever(ctx);
     journal(paths.state, 'run-finished', { outcome });
   });
+  process.exit(process.exitCode ?? 0);
 };
 
 await main();
