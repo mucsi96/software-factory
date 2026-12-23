@@ -1,0 +1,176 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import type { Config, Paths } from './config.ts';
+import type { CostEntry } from './costs.ts';
+import { groupCosts, lastReadings, measureSession, readLedger, sumQuota } from './costs.ts';
+import { openPrs } from './github.ts';
+import { parseEvent } from './opencode.ts';
+import { prKind } from './pr.ts';
+import type { JournalEvent } from './progress.ts';
+import { lockedPid, readJournal, readProgress } from './progress.ts';
+import { loadState } from './state.ts';
+
+/** Caches a slow lookup (git, GitHub, OpenCode API) for a while, keeping the last good value on errors. */
+const cached = <T>(ms: number, fn: () => T): (() => T | null) => {
+  const memo: { at: number; value: T | null } = { at: 0, value: null };
+  return () => {
+    if (Date.now() - memo.at > ms) {
+      memo.at = Date.now();
+      try {
+        memo.value = fn();
+      } catch (e) {
+        console.warn(`[ui] ${String(e).slice(0, 200)}`);
+      }
+    }
+    return memo.value;
+  };
+};
+
+const logFiles = (paths: Paths): string[] =>
+  existsSync(paths.logs) ? readdirSync(paths.logs).filter((f) => f.endsWith('.jsonl')).sort() : [];
+
+const sessionOf = (file: string): string | null => {
+  const first = readFileSync(file, 'utf8').split('\n', 1)[0];
+  try {
+    return (JSON.parse(first) as { sessionID?: string }).sessionID ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const agentOf = (name: string): string => /-(factory-[a-z-]+)\.jsonl$/.exec(name)?.[1] ?? 'unknown';
+
+const startedAt = (name: string): number => Date.parse(name.slice(0, 24).replace(/T(\d\d)-(\d\d)-(\d\d)/, 'T$1:$2:$3'));
+
+const WORK_EVENTS = new Set(['bootstrap', 'spec', 'implement', 'archive', 'gating', 'fixing']);
+
+type Phase = 'working' | 'paused' | 'blocked' | 'stopped' | 'done';
+
+const phaseOf = (pid: number | null, blocked: boolean, journal: JournalEvent[]): { phase: Phase; until?: string; reason?: string } => {
+  const last = journal.at(-1);
+  if (blocked) return { phase: 'blocked' };
+  if (!pid) return { phase: last?.event === 'run-finished' && last.outcome === 'done' ? 'done' : 'stopped' };
+  const pause = [...journal].reverse().find((e) => e.event === 'paused' || WORK_EVENTS.has(e.event));
+  if (pause?.event === 'paused' && Date.parse(String(pause.until)) > Date.now()) {
+    return { phase: 'paused', until: String(pause.until), reason: String(pause.reason) };
+  }
+  return { phase: 'working' };
+};
+
+const slimRun = (e: CostEntry) => ({
+  at: e.at,
+  agent: e.agent,
+  stage: e.stage,
+  item: e.item,
+  pr: e.pr,
+  sessionID: e.sessionID,
+  sessions: e.sessions.length,
+  apiCost: e.apiCost,
+  quota: e.quota?.used ?? {},
+  tokens: e.tokens,
+  error: e.error,
+});
+
+export const serveUi = (config: Config, paths: Paths, host: string, port: number): void => {
+  const pricing = config.pricing ?? {};
+  const progress = cached(30_000, () => readProgress(paths.target, config.target.branch));
+  const prs = cached(30_000, () =>
+    openPrs(config.target.repo, paths.target)
+      .filter((pr) => prKind(pr.title) !== null)
+      .map((pr) => ({ number: pr.number, title: pr.title, url: pr.url, kind: prKind(pr.title), base: pr.baseRefName })),
+  );
+  const live = new Map<string, () => ReturnType<typeof measureSession> | null>();
+  const measure = (sessionID: string) => {
+    if (!live.has(sessionID)) live.set(sessionID, cached(10_000, () => measureSession(sessionID, paths.target, pricing)));
+    return (live.get(sessionID) as () => ReturnType<typeof measureSession> | null)();
+  };
+
+  const state = () => {
+    const ledger = readLedger(paths.costs);
+    const finished = new Set(ledger.map((e) => e.sessionID));
+    const journal = readJournal(paths, 300);
+    const factoryState = loadState(paths.state);
+    const pid = lockedPid(paths);
+    const newest = logFiles(paths).at(-1);
+    const newestSession = newest ? sessionOf(join(paths.logs, newest)) : null;
+    const activeRunning = Boolean(pid && newest && (!newestSession || !finished.has(newestSession)));
+    const context = [...journal].reverse().find((e) => WORK_EVENTS.has(e.event)) ?? null;
+    return {
+      now: Date.now(),
+      factory: {
+        repo: config.target.repo,
+        branch: config.target.branch,
+        legacy: config.legacy.ref,
+        pid,
+        ...phaseOf(pid, factoryState.blocked !== null, journal),
+        blocked: factoryState.blocked,
+        blockedPollMinutes: config.budget.blockedPollMinutes,
+        errorRetryMinutes: config.budget.errorRetryMinutes,
+      },
+      active:
+        activeRunning && newest
+          ? {
+              agent: agentOf(newest),
+              log: newest,
+              sessionID: newestSession,
+              startedAt: startedAt(newest),
+              context,
+              live: newestSession ? measure(newestSession) : null,
+            }
+          : null,
+      progress: progress(),
+      prs: prs(),
+      costs: {
+        total: ledger.reduce((n, e) => n + e.apiCost, 0),
+        billed: ledger.reduce((n, e) => n + e.reportedCost, 0),
+        runs: ledger.length,
+        quotaUsed: sumQuota(ledger),
+        quotaNow: lastReadings(ledger),
+        byAgent: groupCosts(ledger, (e) => e.agent),
+        byItem: groupCosts(ledger, (e) => e.item ?? '(none)'),
+      },
+      runs: ledger.slice(-60).reverse().map(slimRun),
+      journal: journal.slice(-80).reverse(),
+    };
+  };
+
+  const feed = (file: string | null, offset: number) => {
+    const name = file && logFiles(paths).includes(file) ? file : logFiles(paths).at(-1);
+    if (!name) return { file: null, offset: 0, actions: [] };
+    const path = join(paths.logs, name);
+    const size = statSync(path).size;
+    const start = name === file && offset <= size ? offset : 0;
+    const chunk = readFileSync(path).subarray(start).toString('utf8');
+    const complete = chunk.slice(0, chunk.lastIndexOf('\n') + 1);
+    const actions = complete.split('\n').map((l) => parseEvent(l)).filter((a) => a !== null);
+    return {
+      file: name,
+      agent: agentOf(name),
+      offset: start + Buffer.byteLength(complete),
+      actions: start === 0 ? actions.slice(-300) : actions,
+    };
+  };
+
+  const html = join(paths.factory, 'ui/index.html');
+  createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const send = (status: number, type: string, body: string) => {
+      res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
+      res.end(body);
+    };
+    try {
+      if (url.pathname === '/') return send(200, 'text/html; charset=utf-8', readFileSync(html, 'utf8'));
+      if (url.pathname === '/api/state') return send(200, 'application/json', JSON.stringify(state()));
+      if (url.pathname === '/api/feed') {
+        return send(200, 'application/json', JSON.stringify(feed(url.searchParams.get('file'), Number(url.searchParams.get('offset') ?? 0))));
+      }
+      if (url.pathname === '/api/logs') {
+        return send(200, 'application/json', JSON.stringify(logFiles(paths).reverse().map((f) => ({ file: f, agent: agentOf(f), startedAt: startedAt(f) }))));
+      }
+      return send(404, 'text/plain', 'Not found');
+    } catch (e) {
+      return send(500, 'text/plain', String(e));
+    }
+  }).listen(port, host, () => console.log(`[factory] dashboard on http://${host}:${port}`));
+};

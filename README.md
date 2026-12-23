@@ -145,11 +145,32 @@ It exits only when the backlog is complete.
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp systemd/software-factory.service ~/.config/systemd/user/
+cp systemd/software-factory.service systemd/software-factory-ui.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now software-factory
+systemctl --user enable --now software-factory software-factory-ui
 loginctl enable-linger "$USER"     # keep running when you're logged out and after reboots
 ```
+
+### Dashboard
+
+Open **http://127.0.0.1:4545** (the `software-factory-ui` service, or `npm run factory -- ui`). It
+refreshes by itself and shows:
+
+- the state (working, paused, blocked, stopped, done). When **blocked**, a red banner shows the
+  reason, the PR and issue links and what to do, and the tab title changes. "Notify me" turns on
+  desktop notifications for blocks;
+- **now**: which agent is running, what it's working on (stage, backlog item and step, or the PR it
+  gates or fixes), for how long, and its **live cost** and tokens including subagents, with the
+  agent's actions streaming in (every command, file and message). Pick any earlier session from
+  the list to replay its log;
+- subscription quota bars with reset times, and how much of it the factory used;
+- backlog progress with the current item's tasks, open factory PRs, cost per agent and per backlog
+  item, every finished agent run with its cost, and the event journal.
+
+It only reads the factory's files and the repository, so it is safe to run at any time. It listens
+on `127.0.0.1` only. From another machine, forward the port (`ssh -L 4545:127.0.0.1:4545 d01`; VS
+Code's remote port forwarding works too) or set `ui.host` in `factory.json`. It has no login, so
+don't expose it publicly.
 
 `systemctl --user stop software-factory` stops it (killing the current agent session). Starting it
 again resumes from the repository's state; nothing is lost but the interrupted session's work.
@@ -160,7 +181,8 @@ again resumes from the repository's state; nothing is lost but the interrupted s
 | --- | --- |
 | `npm run factory -- run` | The factory itself (what the service runs), in the foreground. |
 | `npm run factory -- status` | Bootstrap stages, backlog progress, current change and tasks, open factory PRs, whether the service is running, last event, cost, quota, blocked state. Read-only, safe while it runs. |
-| `npm run factory -- watch` | Follows the current agent session live (tools it runs, what it says). |
+| `npm run factory -- ui` | The dashboard (what the UI service runs). |
+| `npm run factory -- watch` | Follows the current agent session live in the terminal. |
 | `npm run factory -- costs` | The cost report (see [Cost tracking](#cost-tracking)). |
 | `npm run factory -- unblock` | Clears a block without a PR right away, instead of waiting for `errorRetryMinutes`. |
 | `npm run factory -- once` | Debugging only: one cycle (one stage or one gate pass), then exit. Don't use it while the service runs. |
@@ -177,6 +199,7 @@ session list).
 factory.json                  the migration: repos, models, prices, budget, schedule, gates per PR kind
 src/factory.ts                orchestrator: cycle, stages, gating, merge or fix or block
 src/costs.ts                  cost ledger and report
+src/ui.ts, ui/index.html      the dashboard
 src/{backlog,git,github,opencode,gates,state,pr}.ts
 gates/*.sh                    deterministic gates
 .opencode/opencode.jsonc      hard permission limits for every factory session

@@ -179,6 +179,21 @@ export const lastReadings = (entries: CostEntry[]): QuotaSnapshot[] =>
     readings.reduce((newest, s) => (s.at > newest.at ? s : newest)),
   );
 
+/** Live usage of a running session and its subagents (tokens grow while it works). */
+export const measureSession = (
+  sessionID: string,
+  cwd: string,
+  overrides: Record<string, Price>,
+): { sessions: SessionCost[]; tokens: Tokens; apiCost: number; models: string[] } => {
+  const sessions = sessionTree(sessionID, null, cwd, priceTable(cwd, overrides));
+  return {
+    sessions,
+    tokens: sessions.reduce((sum, s) => addTokens(sum, s.tokens), ZERO),
+    apiCost: sessions.reduce((sum, s) => sum + (s.apiCost ?? 0), 0),
+    models: [...new Set(sessions.map((s) => s.model))],
+  };
+};
+
 export const recordSession = (
   ledger: string,
   cwd: string,
@@ -226,7 +241,7 @@ export const usd = (n: number): string => `$${n.toFixed(n > 0 && n < 1 ? 4 : 2)}
 
 const millions = (n: number): string => `${(n / 1_000_000).toFixed(2)}M`;
 
-type Row = { key: string; runs: number; sessions: number; tokens: Tokens; apiCost: number; reportedCost: number; quota: Record<string, number> };
+export type Row = { key: string; runs: number; sessions: number; tokens: Tokens; apiCost: number; reportedCost: number; quota: Record<string, number> };
 
 export const sumQuota = (entries: CostEntry[]): Record<string, number> =>
   entries.reduce<Record<string, number>>(
@@ -238,7 +253,7 @@ export const windowLabel = (window: string): string => window.replace('five_hour
 
 export const percent = (n: number): string => `${Math.round(n * 100)}%`;
 
-const group = (entries: CostEntry[], keyOf: (e: CostEntry) => string): Row[] =>
+export const groupCosts = (entries: CostEntry[], keyOf: (e: CostEntry) => string): Row[] =>
   [...Map.groupBy(entries, keyOf).entries()]
     .map(([key, es]) => ({
       key,
@@ -278,7 +293,7 @@ const table = (title: string, rows: Row[], windows: string[]): string => {
 
 export const costReport = (entries: CostEntry[]): string => {
   if (!entries.length) return 'No agent sessions recorded yet.';
-  const total = group(entries, () => 'total')[0];
+  const total = groupCosts(entries, () => 'total')[0];
   const unpriced = entries.reduce((n, e) => n + e.unpriced, 0);
   const errors = entries.filter((e) => e.error).length;
   const windows = Object.keys(total.quota).sort();
@@ -296,15 +311,15 @@ export const costReport = (entries: CostEntry[]): string => {
     ...(unpriced ? [`${unpriced} sessions used a model without a price (add it to "pricing" in factory.json); they count as $0.`] : []),
     ...(errors ? [`${errors} runs could not be measured (OpenCode API unreachable); see "error" in the ledger.`] : []),
     '',
-    table('By agent', group(entries, (e) => e.agent), windows),
+    table('By agent', groupCosts(entries, (e) => e.agent), windows),
     '',
-    table('By stage', group(entries, (e) => e.stage.split(':')[0]), windows),
+    table('By stage', groupCosts(entries, (e) => e.stage.split(':')[0]), windows),
     '',
-    table('By backlog item', group(entries, (e) => e.item ?? '(none)'), windows),
+    table('By backlog item', groupCosts(entries, (e) => e.item ?? '(none)'), windows),
     '',
     table('By model', byModel(entries), windows),
     '',
-    table('By day', group(entries, (e) => e.at.slice(0, 10)).sort((a, b) => a.key.localeCompare(b.key)), windows),
+    table('By day', groupCosts(entries, (e) => e.at.slice(0, 10)).sort((a, b) => a.key.localeCompare(b.key)), windows),
   ].join('\n');
 };
 

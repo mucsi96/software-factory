@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software factory</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #262a33; --text: #e6e8ec; --muted: #8b93a3;
+    --accent: #6ea8fe; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .pill { padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .working { background: #1f6feb33; color: var(--accent); } .paused { background: #d2992233; color: var(--warn); }
+  .blocked { background: #f8514933; color: var(--bad); } .stopped { background: #8b93a333; color: var(--muted); } .done { background: #3fb95033; color: var(--ok); }
+  .spacer { flex: 1; }
+  .kpi { display: flex; flex-direction: column; align-items: flex-end; } .kpi b { font-size: 18px; } .kpi span { color: var(--muted); font-size: 12px; }
+  main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); gap: 16px; padding: 16px 20px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .banner { grid-column: 1 / -1; border-radius: 10px; padding: 14px 16px; }
+  .banner.blocked { background: #f851491a; border: 1px solid var(--bad); color: var(--text); }
+  .banner.paused { background: #d299221a; border: 1px solid var(--warn); color: var(--text); }
+  .banner h3 { margin: 0 0 6px; font-size: 15px; }
+  .banner pre { white-space: pre-wrap; max-height: 220px; overflow: auto; background: #0008; padding: 8px; border-radius: 6px; font: 12px var(--mono); }
+  .now-head { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; margin-bottom: 10px; }
+  .now-head .agent { font-size: 20px; font-weight: 700; }
+  .muted { color: var(--muted); }
+  .feed { height: 460px; overflow: auto; background: #0b0d11; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: 12px/1.5 var(--mono); }
+  .feed div { padding: 2px 0; border-bottom: 1px solid #ffffff08; word-break: break-word; }
+  .feed .t { color: var(--muted); margin-right: 8px; }
+  .feed .tool { color: var(--accent); margin-right: 6px; }
+  .feed .text { color: var(--text); font-family: system-ui, sans-serif; font-size: 13px; }
+  .feed .error, .feed .failed { color: var(--bad); }
+  .feed-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+  select, button { background: #0b0d11; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font: inherit; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .bar { height: 8px; background: #ffffff10; border-radius: 4px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .bar.hot > i { background: var(--warn); } .bar.full > i { background: var(--bad); }
+  .quota { display: grid; grid-template-columns: 64px 1fr 170px; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; }
+  .items { max-height: 380px; overflow: auto; }
+  .item { display: flex; gap: 8px; padding: 3px 0; font-size: 13px; }
+  .item .s { width: 18px; text-align: center; }
+  .item.cur { color: var(--accent); font-weight: 600; }
+  .item.done { color: var(--muted); }
+  .tasks { margin: 4px 0 8px 26px; font-size: 12px; color: var(--muted); }
+  .scroll { max-height: 340px; overflow: auto; }
+  code { font: 12px var(--mono); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Software factory</h1>
+  <span id="phase" class="pill stopped">…</span>
+  <span id="where" class="muted"></span>
+  <span class="spacer"></span>
+  <div class="kpi"><b id="kpi-cost">–</b><span>API-equivalent</span></div>
+  <div class="kpi"><b id="kpi-week">–</b><span>of a weekly quota used</span></div>
+  <div class="kpi"><b id="kpi-progress">–</b><span>backlog items done</span></div>
+  <button id="notify" title="Get a desktop notification when the factory is blocked">Notify me</button>
+</header>
+<main>
+  <div id="banner" class="banner" hidden></div>
+  <div class="col">
+    <section>
+      <h2>Now</h2>
+      <div id="now"></div>
+      <div class="feed-bar">
+        <select id="log-select"></select>
+        <label class="muted"><input type="checkbox" id="follow" checked> follow live</label>
+        <label class="muted"><input type="checkbox" id="show-text" checked> agent messages</label>
+      </div>
+      <div id="feed" class="feed"></div>
+    </section>
+    <section>
+      <h2>Agent runs</h2>
+      <div class="scroll"><table id="runs"></table></div>
+    </section>
+  </div>
+  <div class="col">
+    <section>
+      <h2>Subscription quota</h2>
+      <div id="quota"></div>
+    </section>
+    <section>
+      <h2>Backlog</h2>
+      <div id="bootstrap" class="muted"></div>
+      <div id="items" class="items"></div>
+    </section>
+    <section>
+      <h2>Open factory pull requests</h2>
+      <div id="prs"></div>
+    </section>
+    <section>
+      <h2>Cost by agent</h2>
+      <table id="by-agent"></table>
+    </section>
+    <section>
+      <h2>Cost by backlog item</h2>
+      <div class="scroll"><table id="by-item"></table></div>
+    </section>
+    <section>
+      <h2>Events</h2>
+      <div class="scroll"><table id="journal"></table></div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const usd = (n) => '$' + (n > 0 && n < 1 ? n.toFixed(4) : n.toFixed(2));
+const pct = (n) => Math.round(n * 100) + '%';
+const label = (w) => w.replace('five_hour', '5 hours').replace('seven_day', 'week').replaceAll('_', ' ');
+const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const when = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const dur = (ms) => { const m = Math.floor(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; };
+const tokens = (t) => t ? `${((t.input + t.cacheWrite) / 1e6).toFixed(2)}M in · ${((t.output + t.reasoning) / 1e6).toFixed(2)}M out · ${(t.cacheRead / 1e6).toFixed(2)}M cached` : '';
+
+const ACTIVITY = {
+  bootstrap: (e) => `bootstrap stage <b>${esc(e.stage)}</b>`,
+  spec: (e) => `specifying backlog item <b>${esc(e.item)}</b>`,
+  implement: (e) => `implementing <b>${esc(e.item)}</b> step <b>${esc(e.task)}</b>`,
+  archive: (e) => `archiving <b>${esc(e.item)}</b>`,
+  gating: (e) => `gating ${e.kind} PR <a href="${esc(e.url)}" target="_blank">#${e.pr}</a> ${esc(e.title ?? '')}`,
+  fixing: (e) => `fixing PR #${e.pr} (attempt ${e.attempt}; failed: ${esc((e.failed ?? []).join(', '))})`,
+};
+
+let lastPhase = null;
+let current = { file: null, offset: 0, pinned: false };
+
+async function refreshState() {
+  const s = await (await fetch('/api/state')).json();
+  const f = s.factory;
+  $('phase').className = 'pill ' + f.phase;
+  $('phase').textContent = f.phase;
+  $('where').innerHTML = `${esc(f.repo)} · <code>${esc(f.branch)}</code> ← legacy <code>${esc(f.legacy)}</code>${f.pid ? ` · pid ${f.pid}` : ''}`;
+  document.title = (f.phase === 'blocked' ? '⛔ BLOCKED · ' : f.phase === 'paused' ? '⏸ ' : '') + 'Software factory';
+  if (f.phase === 'blocked' && lastPhase && lastPhase !== 'blocked' && Notification.permission === 'granted') {
+    new Notification('Software factory is blocked', { body: (f.blocked?.reason ?? '').split('\n')[0] });
+  }
+  lastPhase = f.phase;
+
+  const banner = $('banner');
+  if (f.phase === 'blocked' && f.blocked) {
+    const b = f.blocked;
+    const what = b.pr
+      ? `Fix pull request <b>#${b.pr}</b> by hand and merge it, or close it. The factory checks every ${f.blockedPollMinutes} minutes and continues by itself.`
+      : `The orchestrator itself kept failing. It retries by itself ${f.errorRetryMinutes} minutes after ${when(b.since)}, or run <code>npm run factory -- unblock</code> after fixing the cause.`;
+    banner.className = 'banner blocked';
+    banner.innerHTML = `<h3>⛔ Blocked since ${when(b.since)}</h3><p>${what} <a href="${esc(b.url)}" target="_blank">Open the issue</a></p><pre>${esc(b.reason)}</pre>`;
+    banner.hidden = false;
+  } else if (f.phase === 'paused') {
+    banner.className = 'banner paused';
+    banner.innerHTML = `<h3>⏸ Paused until ${when(f.until)}</h3><p>${esc(f.reason)}</p>`;
+    banner.hidden = false;
+  } else {
+    banner.hidden = true;
+  }
+
+  const a = s.active;
+  if (a) {
+    const ctx = a.context && ACTIVITY[a.context.event] ? ACTIVITY[a.context.event](a.context) : '';
+    const l = a.live;
+    $('now').innerHTML = `<div class="now-head">
+        <span class="agent">${esc(a.agent)}</span>
+        <span>${ctx}</span>
+        <span class="muted">running ${dur(s.now - a.startedAt)}</span>
+      </div>
+      <div class="now-head">
+        <span><b>${l ? usd(l.apiCost) : '…'}</b> <span class="muted">so far${l ? ` · ${l.sessions.length} session${l.sessions.length > 1 ? 's' : ''} (with subagents) · ${esc(l.models.join(', '))}` : ''}</span></span>
+        <span class="muted">${l ? tokens(l.tokens) : ''}</span>
+        <span class="muted"><code>${esc(a.sessionID ?? '')}</code></span>
+      </div>`;
+  } else {
+    $('now').innerHTML = `<p class="muted">${f.phase === 'working' ? 'Between sessions (checking CI, merging or preparing the next stage).' : f.phase === 'stopped' ? 'The factory is not running. Start it with <code>systemctl --user start software-factory</code>.' : f.phase === 'done' ? 'The backlog is complete. 🎉' : 'No agent is running.'}</p>`;
+  }
+
+  const c = s.costs;
+  $('kpi-cost').textContent = usd(c.total);
+  $('kpi-week').textContent = c.quotaUsed.seven_day !== undefined ? pct(c.quotaUsed.seven_day) : '–';
+  $('quota').innerHTML = (c.quotaNow.length ? c.quotaNow : []).map((q) => {
+    const stale = q.resetsAt * 1000 < s.now;
+    const u = stale ? 0 : q.utilization;
+    return `<div class="quota"><span>${label(q.window)}</span><div class="bar ${u >= .9 ? 'full' : u >= .7 ? 'hot' : ''}"><i style="width:${Math.min(100, u * 100)}%"></i></div><span>${pct(u)} · resets ${new Date(q.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>`;
+  }).join('') + `<p class="muted">Used by the factory so far: ${Object.entries(c.quotaUsed).map(([w, u]) => `${pct(u)} of a ${label(w)} window`).join(', ') || 'no readings yet'}. Billed: ${usd(c.billed)}.</p>`;
+
+  const p = s.progress;
+  if (p) {
+    const done = p.items.filter((i) => i.done).length;
+    $('kpi-progress').textContent = p.items.length ? `${done}/${p.items.length}` : '–';
+    $('bootstrap').innerHTML = 'Bootstrap: ' + p.bootstrap.map((b) => `${b.done ? '✅' : '⬜'} ${b.id}`).join(' &nbsp; ');
+    const cur = p.current?.item.id;
+    $('items').innerHTML = p.items.map((i) => {
+      const isCur = i.id === cur;
+      const tasks = isCur ? `<div class="tasks">${p.current.tasks.map((t) => `${t.done ? '☑' : '☐'} ${esc(t.id)} ${esc(t.text)}`).join('<br>') || 'not specified yet'}</div>` : '';
+      return `<div class="item ${isCur ? 'cur' : i.done ? 'done' : ''}"><span class="s">${i.done ? '✔' : isCur ? '▶' : '·'}</span><span><b>${esc(i.id)}</b> <code>${esc(i.capability)}</code> ${esc(i.title)}</span></div>${tasks}`;
+    }).join('') || '<p class="muted">The backlog appears after the inventory stage.</p>';
+  }
+
+  $('prs').innerHTML = (s.prs ?? []).map((pr) => `<div><a href="${esc(pr.url)}" target="_blank">#${pr.number}</a> ${esc(pr.title)} <span class="muted">(${esc(pr.kind)})</span></div>`).join('') || '<p class="muted">None.</p>';
+
+  const costTable = (rows, title) => `<tr><th>${title}</th><th class="num">runs</th><th class="num">API cost</th><th class="num">week</th></tr>` +
+    rows.map((r) => `<tr><td>${esc(r.key)}</td><td class="num">${r.runs}</td><td class="num">${usd(r.apiCost)}</td><td class="num">${r.quota.seven_day !== undefined ? pct(r.quota.seven_day) : '–'}</td></tr>`).join('');
+  $('by-agent').innerHTML = costTable(c.byAgent, 'agent');
+  $('by-item').innerHTML = costTable(c.byItem, 'item');
+
+  $('runs').innerHTML = '<tr><th>finished</th><th>agent</th><th>item / stage</th><th>PR</th><th class="num">sessions</th><th class="num">API cost</th><th class="num">week</th></tr>' +
+    s.runs.map((r) => `<tr title="${esc(r.sessionID)}"><td>${when(r.at)}</td><td>${esc(r.agent)}</td><td>${esc(r.item ?? '')} <span class="muted">${esc(r.stage)}</span></td><td>${r.pr ? '#' + r.pr : ''}</td><td class="num">${r.sessions}</td><td class="num">${usd(r.apiCost)}</td><td class="num">${r.quota.seven_day !== undefined ? pct(r.quota.seven_day) : '–'}</td></tr>`).join('');
+
+  $('journal').innerHTML = s.journal.map((e) => {
+    const { at, event, ...rest } = e;
+    return `<tr><td class="muted">${when(at)}</td><td><b>${esc(event)}</b> <span class="muted">${esc(JSON.stringify(rest)).slice(0, 300)}</span></td></tr>`;
+  }).join('');
+}
+
+async function refreshLogs() {
+  const logs = await (await fetch('/api/logs')).json();
+  const sel = $('log-select');
+  const selected = current.pinned ? current.file : null;
+  sel.innerHTML = logs.map((l) => `<option value="${esc(l.file)}">${when(l.startedAt)} · ${esc(l.agent)}</option>`).join('');
+  if (selected) sel.value = selected;
+}
+
+async function refreshFeed() {
+  const file = current.pinned ? current.file : (await (await fetch('/api/logs')).json())[0]?.file;
+  if (!file) return;
+  if (file !== current.file) {
+    current.file = file;
+    current.offset = 0;
+    $('feed').innerHTML = '';
+    $('log-select').value = file;
+  }
+  const r = await (await fetch(`/api/feed?file=${encodeURIComponent(file)}&offset=${current.offset}`)).json();
+  current.offset = r.offset;
+  const showText = $('show-text').checked;
+  const html = r.actions.filter((a) => showText || a.kind !== 'text').map((a) =>
+    a.kind === 'tool'
+      ? `<div class="${a.failed ? 'failed' : ''}"><span class="t">${time(a.at)}</span><span class="tool">${esc(a.tool)}</span>${esc(a.text)}</div>`
+      : `<div class="${a.kind}"><span class="t">${time(a.at)}</span>${esc(a.text)}</div>`).join('');
+  if (html) {
+    const feed = $('feed');
+    const atBottom = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 30;
+    feed.insertAdjacentHTML('beforeend', html);
+    if ($('follow').checked || atBottom) feed.scrollTop = feed.scrollHeight;
+  }
+}
+
+$('log-select').addEventListener('change', (e) => {
+  current = { file: e.target.value, offset: 0, pinned: true };
+  $('feed').innerHTML = '';
+  $('follow').checked = false;
+  refreshFeed();
+});
+$('follow').addEventListener('change', (e) => { if (e.target.checked) { current.pinned = false; refreshFeed(); } });
+$('show-text').addEventListener('change', () => { current.offset = 0; $('feed').innerHTML = ''; refreshFeed(); });
+$('notify').addEventListener('click', () => Notification.requestPermission().then((p) => { $('notify').textContent = p === 'granted' ? 'Notifications on' : 'Notifications blocked'; }));
+if (window.Notification?.permission === 'granted') $('notify').textContent = 'Notifications on';
+
+const loop = (fn, ms) => { const tick = () => fn().catch((e) => console.warn(e)).finally(() => setTimeout(tick, ms)); tick(); };
+loop(refreshState, 3000);
+loop(refreshFeed, 2000);
+loop(refreshLogs, 15000);
+</script>
+</body>
+</html>

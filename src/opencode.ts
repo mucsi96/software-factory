@@ -35,22 +35,33 @@ const oneLine = (s: string, max: number): string => {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 
-/** A short, human-readable line per agent action, so a long session visibly makes progress. */
-export const describeEvent = (line: string): string | null => {
+export type AgentAction = { at: number; kind: 'tool' | 'text' | 'error'; tool?: string; failed?: boolean; text: string };
+
+/** One agent action from an `opencode run --format json` event line, or null for bookkeeping events. */
+export const parseEvent = (line: string, max = 400): AgentAction | null => {
   try {
-    const e = JSON.parse(line) as RunEvent;
-    if (e.type === 'text' && e.part?.text) return oneLine(e.part.text, 160);
-    if (e.type === 'error') return `error: ${oneLine(e.error?.message ?? 'unknown', 200)}`;
+    const e = JSON.parse(line) as RunEvent & { timestamp?: number };
+    const at = e.timestamp ?? 0;
+    if (e.type === 'text' && e.part?.text) return { at, kind: 'text', text: oneLine(e.part.text, max) };
+    if (e.type === 'error') return { at, kind: 'error', text: oneLine(e.error?.message ?? 'unknown', max) };
     if (e.type === 'tool_use' && e.part?.tool) {
       const input = e.part.state?.input ?? {};
-      const detail = input.command ?? input.path ?? input.pattern ?? input.description ?? input.id ?? '';
-      const failed = e.part.state?.status === 'error' ? ' (failed)' : '';
-      return `${e.part.tool}${failed}: ${oneLine(String(detail), 140)}`;
+      const detail = input.command ?? input.path ?? input.pattern ?? input.description ?? input.id ?? input.url ?? '';
+      return { at, kind: 'tool', tool: e.part.tool, failed: e.part.state?.status === 'error', text: oneLine(String(detail), max) };
     }
     return null;
   } catch {
     return null;
   }
+};
+
+/** A short, human-readable line per agent action, so a long session visibly makes progress. */
+export const describeEvent = (line: string): string | null => {
+  const a = parseEvent(line, 160);
+  if (!a) return null;
+  if (a.kind === 'error') return `error: ${a.text}`;
+  if (a.kind === 'tool') return `${a.tool}${a.failed ? ' (failed)' : ''}: ${a.text.length > 140 ? `${a.text.slice(0, 139)}…` : a.text}`;
+  return a.text;
 };
 
 const sessionIdFrom = (log: string): string | null => {

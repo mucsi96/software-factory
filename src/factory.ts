@@ -1,7 +1,7 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
-import { BACKLOG, isActive, nextItem, readBacklog, readTasks, isArchived } from './backlog.ts';
+import { isActive, nextItem, readTasks } from './backlog.ts';
+import { BOOTSTRAP, lockedPid, readJournal, readProgress } from './progress.ts';
 import type { Config, Paths, PrKind } from './config.ts';
 import { loadConfig } from './config.ts';
 import { checkoutPr, ensureBranch, prepareWorkspace, syncBranch } from './git.ts';
@@ -12,18 +12,15 @@ import { describeEvent, runAgent } from './opencode.ts';
 import { costReport, itemCost, lastReadings, percent, quotaNow, readLedger, sumQuota, usd, windowLabel } from './costs.ts';
 import type { CostMeta } from './costs.ts';
 import { itemOf, prKind } from './pr.ts';
-import { must, run, sleep } from './sh.ts';
+import { must, sleep } from './sh.ts';
 import type { State } from './state.ts';
 import { journal, loadState, saveState } from './state.ts';
+import { serveUi } from './ui.ts';
 
 type Outcome = 'continue' | 'blocked' | 'done';
 
 type Ctx = { config: Config; paths: Paths; state: State };
 
-const BOOTSTRAP = [
-  { id: 'scaffold', agent: 'factory-scaffold', done: (t: string) => existsSync(join(t, 'openspec/config.yaml')) },
-  { id: 'inventory', agent: 'factory-inventory', done: (t: string) => existsSync(join(t, BACKLOG)) },
-] as const;
 
 const branchRule = (branch: string): string =>
   `All migration work happens on the branch \`${branch}\` (it replaces \`main\` only at cutover). Create your branch from \`origin/${branch}\` and open pull requests against it (\`gh pr create --base ${branch}\`). Never commit to, push to or open pull requests against \`main\`.`;
@@ -70,7 +67,7 @@ const expectPr = (ctx: Ctx, prefix: string, stage: string): Outcome => {
 const handlePr = async (ctx: Ctx, pr: Pr, kind: PrKind): Promise<Outcome> => {
   const { config, paths, state } = ctx;
   checkoutPr(paths.target, config.target.repo, pr.number);
-  journal(paths.state, 'gating', { pr: pr.number, kind });
+  journal(paths.state, 'gating', { pr: pr.number, kind, title: pr.title, url: pr.url });
   const results = await runGates(kind, pr, config, paths);
   const passed = results.length === config.gates[kind].length && results.every((r) => r.pass);
   const ledger = readLedger(paths.costs);
@@ -96,6 +93,7 @@ const handlePr = async (ctx: Ctx, pr: Pr, kind: PrKind): Promise<Outcome> => {
   state.fixAttempts[key] = attempts + 1;
   const failing = results.filter((r) => !r.pass).map((r) => r.report).join('\n\n');
   writeFileSync(join(paths.out, 'findings.md'), failing);
+  journal(paths.state, 'fixing', { pr: pr.number, title: pr.title, attempt: attempts + 1, failed: results.filter((r) => !r.pass).map((r) => r.gate) });
   await session(
     ctx,
     'factory-fix',
@@ -274,25 +272,19 @@ const status = (ctx: Ctx): void => {
     console.log('Not started yet: run `npm run factory -- run`.');
     return;
   }
-  run('git', ['fetch', '--quiet', 'origin', branch], paths.target);
-  const snapshot = mkdtempSync(join(tmpdir(), 'factory-status-'));
-  run('bash', ['-c', `git archive --format=tar origin/${branch} openspec 2>/dev/null | tar -x -C "${snapshot}"`], paths.target);
-  const items = readBacklog(snapshot);
-  const done = items.filter((i) => i.status === '-' || isArchived(snapshot, i.changeId));
-  const current = nextItem(snapshot);
-  console.log(`Bootstrap: ${BOOTSTRAP.map((s) => `${s.id} ${s.done(snapshot) ? 'done' : 'todo'}`).join(', ')}`);
-  console.log(`Backlog: ${done.length}/${items.length} increments done`);
-  if (current) {
-    const tasks = readTasks(snapshot, current.changeId);
-    console.log(`Current: ${current.id} ${current.capability} - ${current.title} (${tasks.filter((t) => t.done).length}/${tasks.length} tasks)`);
+  const progress = readProgress(paths.target, branch);
+  console.log(`Bootstrap: ${progress.bootstrap.map((s) => `${s.id} ${s.done ? 'done' : 'todo'}`).join(', ')}`);
+  console.log(`Backlog: ${progress.items.filter((i) => i.done).length}/${progress.items.length} increments done`);
+  if (progress.current) {
+    const { item, tasks } = progress.current;
+    console.log(`Current: ${item.id} ${item.capability} - ${item.title} (${tasks.filter((t) => t.done).length}/${tasks.length} tasks)`);
   }
-  rmSync(snapshot, { recursive: true, force: true });
   const waiting = openPrs(config.target.repo, paths.target).filter((pr) => prKind(pr.title) !== null && pr.baseRefName === branch);
   console.log(`Open factory PRs: ${waiting.length ? waiting.map((pr) => `#${pr.number} ${pr.title}`).join(', ') : 'none'}`);
-  const lock = join(paths.work, '.lock');
-  console.log(`Factory process: ${existsSync(lock) ? `running (pid ${readFileSync(lock, 'utf8')})` : 'not running'}`);
-  const last = readFileSync(join(paths.work, 'journal.jsonl'), 'utf8').trim().split('\n').at(-1);
-  if (last) console.log(`Last event: ${last}`);
+  const pid = lockedPid(paths);
+  console.log(`Factory process: ${pid ? `running (pid ${pid})` : 'not running'}`);
+  const last = readJournal(paths, 1)[0];
+  if (last) console.log(`Last event: ${JSON.stringify(last)}`);
   const ledger = readLedger(paths.costs);
   console.log(`Cost: ${usd(ledger.reduce((n, e) => n + e.apiCost, 0))} API-equivalent over ${ledger.length} agent runs (npm run factory -- costs)`);
   console.log(`Subscription quota now: ${quotaNow(ledger)}`);
@@ -334,8 +326,12 @@ const main = async (): Promise<void> => {
   const { config, paths } = loadConfig(configFile);
   const ctx: Ctx = { config, paths, state: loadState(paths.state) };
 
-  if (!['run', 'once', 'status', 'costs', 'watch', 'unblock'].includes(command)) {
-    throw new Error(`Unknown command ${command}. Use run, once, status, costs, watch or unblock.`);
+  if (!['run', 'once', 'status', 'costs', 'watch', 'ui', 'unblock'].includes(command)) {
+    throw new Error(`Unknown command ${command}. Use run, once, status, costs, watch, ui or unblock.`);
+  }
+
+  if (command === 'ui') {
+    return serveUi(config, paths, config.ui?.host ?? '127.0.0.1', config.ui?.port ?? 4545);
   }
 
   if (command === 'watch') {

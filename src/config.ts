@@ -14,6 +14,7 @@ export type Config = {
   models: { author: string | null; implement: string | null; gate: string | null };
   pricing?: Record<string, Price>;
   quota?: { chainGapMinutes: number };
+  ui?: { host: string; port: number };
   opencode: { archiveSessions: boolean };
   budget: {
     /** How often a blocked factory checks whether its blocking pull request was merged or closed. */

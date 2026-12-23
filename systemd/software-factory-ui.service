@@ -1,0 +1,15 @@
+# The dashboard (http://127.0.0.1:4545). Read-only; independent of the factory service.
+[Unit]
+Description=Software factory dashboard
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/software-factory
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/node src/factory.ts ui
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
