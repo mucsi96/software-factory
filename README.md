@@ -155,15 +155,31 @@ npm install            # only TypeScript, for `npm run typecheck`
 
 ## Run
 
+Start it inside `tmux`, so it keeps running when you close the terminal or your SSH or VS Code
+connection drops:
+
 ```bash
-npm run factory -- run
+sudo apt install tmux        # once
+cd ~/software-factory
+tmux new -s factory          # a new tmux session named "factory"
+npm run factory -- run       # inside it
 ```
 
 That's all: it works through the whole backlog by itself, one stage after another, and serves the
-[dashboard](#dashboard) on http://127.0.0.1:4545 from the same process. Leave the terminal open
-(use `tmux` or `screen` if you want to close it or disconnect). `Ctrl+C` stops it, killing the
-current agent session. The next `run` resumes from the repository's state; nothing is lost but the
-interrupted session's work.
+[dashboard](#dashboard) on http://127.0.0.1:4545 from the same process.
+
+| To | Do |
+| --- | --- |
+| Leave it running and get your terminal back (detach) | `Ctrl+B`, then `D` |
+| See whether the session exists | `tmux ls` (`factory: 1 windows …`; `(attached)` while a terminal shows it) |
+| Get back to it, after a disconnect too | `tmux attach -t factory` |
+| Stop the factory | attach, then `Ctrl+C` |
+| Start it again | in the session: `npm run factory -- run` |
+| Close the tmux session too | `exit` in it, or `tmux kill-session -t factory` |
+
+`Ctrl+C` kills the current agent session. The next `run` resumes from the repository's state;
+nothing is lost but the interrupted session's work. Nothing starts the factory by itself: after a
+reboot the tmux session is gone, and you start it again as above.
 
 It doesn't exit to wait for something:
 
