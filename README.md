@@ -130,9 +130,10 @@ npm run factory -- once     # one cycle in the foreground, to watch the first st
 | Command | What it does |
 | --- | --- |
 | `npm run factory -- run` | Cycles until the backlog is done, the factory is blocked, the budget (`maxCyclesPerRun`, `maxHoursPerRun`) runs out or the schedule window ends. |
-| `npm run factory -- once` | Exactly one cycle (one stage or one gate pass), ignoring the window. |
+| `npm run factory -- once` | Exactly one cycle (one stage or one gate pass), ignoring the window. A stage can take an hour or more; progress is printed as the agent works. |
 | `npm run factory -- status` | Bootstrap stages, backlog progress, current change and tasks, total cost, blocked state. |
 | `npm run factory -- costs` | The cost report (see [Cost tracking](#cost-tracking)). |
+| `npm run factory -- watch` | Follows the current agent session live (tools it runs, what it says), from any terminal. Useful for the nightly runs. |
 | `npm run factory -- unblock` | Clears a stop that has no PR attached (for example repeated orchestrator errors), after you fixed the cause. |
 
 Everything is logged: `work/journal.jsonl` (events), `work/costs.jsonl` (cost per agent run),

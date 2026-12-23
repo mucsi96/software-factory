@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { ensureBranch } from './git.ts';
+import { describeEvent } from './opencode.ts';
 import { join } from 'node:path';
 import { BACKLOG, changeIdFor, nextItem, readBacklog, readTasks } from './backlog.ts';
 import { itemOf, prKind } from './pr.ts';
@@ -162,4 +163,11 @@ test('a missing backlog (before the inventory stage) is an empty backlog', () =>
   const dir = repo({});
   assert.deepEqual(readBacklog(dir), []);
   assert.equal(nextItem(dir), null);
+});
+
+test('describes agent events in one short line', () => {
+  assert.equal(describeEvent(JSON.stringify({ type: 'tool_use', part: { tool: 'shell', state: { status: 'completed', input: { command: 'cargo test\n  --locked' } } } })), 'shell: cargo test --locked');
+  assert.equal(describeEvent(JSON.stringify({ type: 'text', part: { text: 'Skills installed.' } })), 'Skills installed.');
+  assert.equal(describeEvent(JSON.stringify({ type: 'step_finish' })), null);
+  assert.equal(describeEvent('not json'), null);
 });

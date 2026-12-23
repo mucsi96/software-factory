@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { BACKLOG, isActive, nextItem, readBacklog, readTasks, isArchived } from './backlog.ts';
 import type { Config, Paths, PrKind } from './config.ts';
@@ -7,7 +7,7 @@ import { checkoutPr, ensureBranch, prepareWorkspace, syncBranch } from './git.ts
 import type { Pr } from './github.ts';
 import { block, comment, merge, openPrs, prState, retarget } from './github.ts';
 import { runGates } from './gates.ts';
-import { runAgent } from './opencode.ts';
+import { describeEvent, runAgent } from './opencode.ts';
 import { costReport, itemCost, percent, quotaNow, readLedger, sumQuota, usd, windowLabel } from './costs.ts';
 import type { CostMeta } from './costs.ts';
 import { itemOf, prKind } from './pr.ts';
@@ -250,6 +250,34 @@ const status = (ctx: Ctx): void => {
   console.log(`Blocked: ${state.blocked ? `${state.blocked.url} - ${state.blocked.reason.split('\n')[0]}` : 'no'}`);
 };
 
+/** Follows the newest agent session's log, switching to the next session when one starts. */
+const watch = (paths: Paths): void => {
+  const newest = (): string | null => {
+    const logs = existsSync(paths.logs) ? readdirSync(paths.logs).filter((f) => f.endsWith('.jsonl')) : [];
+    return logs.length ? join(paths.logs, logs.sort().at(-1) as string) : null;
+  };
+  const state = { file: null as string | null, offset: 0 };
+  const print = (): void => {
+    const file = newest();
+    if (!file) return;
+    if (file !== state.file) {
+      console.log(`\n=== ${file.split('/').at(-1)}`);
+      state.file = file;
+      const lines = readFileSync(file, 'utf8').split('\n');
+      lines.slice(0, -1).map(describeEvent).filter(Boolean).slice(-15).forEach((l) => console.log(`  ${l}`));
+      state.offset = statSync(file).size;
+      return;
+    }
+    const content = readFileSync(file);
+    const fresh = content.subarray(state.offset).toString('utf8');
+    const complete = fresh.slice(0, fresh.lastIndexOf('\n') + 1);
+    state.offset += Buffer.byteLength(complete);
+    complete.split('\n').map(describeEvent).filter(Boolean).forEach((l) => console.log(`  ${l}`));
+  };
+  print();
+  setInterval(print, 2000);
+};
+
 const main = async (): Promise<void> => {
   const [command = 'run', ...rest] = process.argv.slice(2);
   const configIndex = rest.indexOf('--config');
@@ -257,8 +285,12 @@ const main = async (): Promise<void> => {
   const { config, paths } = loadConfig(configFile);
   const ctx: Ctx = { config, paths, state: loadState(paths.state) };
 
-  if (!['run', 'once', 'status', 'costs', 'unblock'].includes(command)) {
-    throw new Error(`Unknown command ${command}. Use run, once, status, costs or unblock.`);
+  if (!['run', 'once', 'status', 'costs', 'watch', 'unblock'].includes(command)) {
+    throw new Error(`Unknown command ${command}. Use run, once, status, costs, watch or unblock.`);
+  }
+
+  if (command === 'watch') {
+    return watch(paths);
   }
 
   if (command === 'costs') {

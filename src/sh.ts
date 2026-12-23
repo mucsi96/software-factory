@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
+import { createInterface } from 'node:readline';
 
 export type Result = { code: number; stdout: string; stderr: string };
 
@@ -27,12 +28,14 @@ export const runLogged = (
   cwd: string,
   logFile: string,
   timeoutMs: number,
+  onLine: (line: string) => void = () => {},
 ): Promise<{ code: number; timedOut: boolean }> =>
   new Promise((resolve) => {
     const log = createWriteStream(logFile, { flags: 'a' });
     const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.pipe(log);
     child.stderr.pipe(log);
+    createInterface({ input: child.stdout }).on('line', onLine);
     const timer = setTimeout(() => {
       child.kill('SIGTERM');
       setTimeout(() => child.kill('SIGKILL'), 30_000).unref();

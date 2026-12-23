@@ -24,6 +24,35 @@ export type AgentRun = {
   costs: { ledger: string; pricing: Record<string, Price>; chainGapMinutes: number };
 };
 
+type RunEvent = {
+  type: string;
+  part?: { tool?: string; text?: string; state?: { status?: string; input?: Record<string, unknown> } };
+  error?: { message?: string };
+};
+
+const oneLine = (s: string, max: number): string => {
+  const flat = s.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
+/** A short, human-readable line per agent action, so a long session visibly makes progress. */
+export const describeEvent = (line: string): string | null => {
+  try {
+    const e = JSON.parse(line) as RunEvent;
+    if (e.type === 'text' && e.part?.text) return oneLine(e.part.text, 160);
+    if (e.type === 'error') return `error: ${oneLine(e.error?.message ?? 'unknown', 200)}`;
+    if (e.type === 'tool_use' && e.part?.tool) {
+      const input = e.part.state?.input ?? {};
+      const detail = input.command ?? input.path ?? input.pattern ?? input.description ?? input.id ?? '';
+      const failed = e.part.state?.status === 'error' ? ' (failed)' : '';
+      return `${e.part.tool}${failed}: ${oneLine(String(detail), 140)}`;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
 const sessionIdFrom = (log: string): string | null => {
   const first = existsSync(log) ? readFileSync(log, 'utf8').split('\n').find((l) => l.startsWith('{')) : undefined;
   try {
@@ -47,7 +76,12 @@ export const runAgent = async (spec: AgentRun): Promise<void> => {
   ];
   const attempt = async (n: number): Promise<void> => {
     const log = join(spec.logs, `${new Date().toISOString().replaceAll(':', '-')}-${spec.agent}.jsonl`);
-    const { code, timedOut } = await runLogged('opencode', args, spec.cwd, log, spec.timeoutMinutes * 60_000);
+    const label = spec.agent.replace(/^factory-/, '');
+    console.log(`[factory] ${spec.agent} started (log: ${log})`);
+    const { code, timedOut } = await runLogged('opencode', args, spec.cwd, log, spec.timeoutMinutes * 60_000, (line) => {
+      const text = describeEvent(line);
+      if (text) console.log(`  [${label}] ${text}`);
+    });
     const sessionID = sessionIdFrom(log);
     if (sessionID) {
       const cost = recordSession(spec.costs.ledger, spec.cwd, spec.costs.pricing, { sessionID, agent: spec.agent, title: spec.title, meta: spec.meta, chainGapMinutes: spec.costs.chainGapMinutes });
