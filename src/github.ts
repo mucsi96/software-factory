@@ -53,18 +53,8 @@ export const merge = (repo: string, pr: Pr, branch: string, cwd: string): void =
   if (base !== branch) {
     throw new Error(`Refusing to merge #${pr.number}: it targets ${base}, not the migration branch ${branch}.`);
   }
-  must('gh', ['pr', 'merge', String(pr.number), '--repo', repo, `--${mergeMethod(repo, cwd)}`, '--delete-branch'], cwd);
+  must('gh', ['pr', 'merge', String(pr.number), '--repo', repo, '--merge', '--delete-branch'], cwd);
   cleanUpBranch(pr.headRefName, branch, cwd);
-};
-
-/** Squash when the repository allows it, else whatever it does allow (learn-language: merge commits only). */
-export const mergeMethod = (repo: string, cwd: string): 'squash' | 'merge' | 'rebase' => {
-  const allowed = JSON.parse(
-    must('gh', ['api', `repos/${repo}`, '--jq', '{squash: .allow_squash_merge, merge: .allow_merge_commit, rebase: .allow_rebase_merge}'], cwd),
-  ) as Record<'squash' | 'merge' | 'rebase', boolean>;
-  const method = (['squash', 'merge', 'rebase'] as const).find((m) => allowed[m]);
-  if (!method) throw new Error(`${repo} allows no merge method.`);
-  return method;
 };
 
 /**
