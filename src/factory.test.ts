@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { ensureBranch } from './git.ts';
 import { describeEvent, readVerdict } from './opencode.ts';
 import { openItems, pendingReviewers } from './comments.ts';
+import { duration, totalRuntime } from './runtime.ts';
 import { join } from 'node:path';
 import { BACKLOG, changeIdFor, nextItem, readBacklog, readTasks } from './backlog.ts';
 import { itemOf, prKind } from './pr.ts';
@@ -214,4 +215,12 @@ test('comments gate: unresolved threads and unanswered human comments stay open;
   const silent = { ...d, comments: { nodes: [] }, reviews: { nodes: [] } };
   assert.deepEqual(pendingReviewers(silent, ['chatgpt-codex-connector'], 20, Date.parse('2026-12-23T10:05:00Z')), ['chatgpt-codex-connector']);
   assert.deepEqual(pendingReviewers(silent, ['chatgpt-codex-connector'], 20, Date.parse('2026-12-23T10:30:00Z')), []);
+});
+
+test('running time sums the factory runs, counting the live one up to now', () => {
+  const runs = [{ start: 0, last: 60_000 }, { start: 100_000, last: 160_000 }];
+  assert.equal(totalRuntime(runs, false, 1_000_000), 120_000);
+  assert.equal(totalRuntime(runs, true, 1_000_000), 960_000);
+  assert.equal(duration(26 * 3_600_000 + 5 * 60_000), '1d 2h');
+  assert.equal(duration(3_900_000), '1h 5m');
 });

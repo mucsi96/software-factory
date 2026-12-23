@@ -101,6 +101,7 @@ export const runAgent = async (spec: AgentRun): Promise<string> => {
   ];
   const attempt = async (n: number): Promise<string> => {
     stopTestPod(spec.cwd);
+    const started = Date.now();
     const log = join(spec.logs, `${new Date().toISOString().replaceAll(':', '-')}-${spec.agent}.jsonl`);
     const label = spec.agent.replace(/^factory-/, '');
     console.log(`[factory] ${spec.agent} started (log: ${log})`);
@@ -110,7 +111,7 @@ export const runAgent = async (spec: AgentRun): Promise<string> => {
     });
     const sessionID = sessionIdFrom(log);
     if (sessionID) {
-      const cost = recordSession(spec.costs.ledger, spec.cwd, spec.costs.pricing, { sessionID, agent: spec.agent, title: spec.title, meta: spec.meta, chainGapMinutes: spec.costs.chainGapMinutes });
+      const cost = recordSession(spec.costs.ledger, spec.cwd, spec.costs.pricing, { sessionID, agent: spec.agent, title: spec.title, meta: spec.meta, chainGapMinutes: spec.costs.chainGapMinutes, durationMs: Date.now() - started });
       console.log(`[factory] ${spec.agent} ${sessionID}: ${usd(cost.apiCost)} API-equivalent (${cost.sessions.length} sessions)`);
     }
     if (code === 0) {

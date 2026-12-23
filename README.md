@@ -89,6 +89,11 @@ is a gate pipeline that fails closed.
 
 ## Cost tracking
 
+**Running time.** `run` records how long the factory process runs in `work/runtime.json` (one span per
+run, refreshed every 30 seconds and on exit). The dashboard shows the total next to the API cost
+(hover for how much of it agents were busy), `status` and `costs` print it, and every agent run in
+the ledger records its own duration.
+
 After every OpenCode session (stage, gate, fix, including failed or timed-out attempts), the
 factory reads the session and all of its subagent sessions from the OpenCode API. It appends one
 line to `work/costs.jsonl` with the agent, stage, backlog item, PR, model, tokens (input, output,

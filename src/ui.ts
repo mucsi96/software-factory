@@ -10,6 +10,7 @@ import { prKind } from './pr.ts';
 import type { JournalEvent } from './progress.ts';
 import { lockedPid, readJournal, readProgress } from './progress.ts';
 import { loadState } from './state.ts';
+import { readRuntime, totalRuntime } from './runtime.ts';
 
 /** Caches a slow lookup (git, GitHub, OpenCode API) for a while, keeping the last good value on errors. */
 const cached = <T>(ms: number, fn: () => T): (() => T | null) => {
@@ -70,6 +71,7 @@ const slimRun = (e: CostEntry) => ({
   quota: e.quota?.used ?? {},
   tokens: e.tokens,
   error: e.error,
+  durationMs: e.durationMs,
 });
 
 export const serveUi = (config: Config, paths: Paths, host: string, port: number): void => {
@@ -123,6 +125,9 @@ export const serveUi = (config: Config, paths: Paths, host: string, port: number
       prs: prs(),
       costs: {
         total: ledger.reduce((n, e) => n + e.apiCost, 0),
+        runtimeMs: totalRuntime(readRuntime(paths), pid !== null),
+        runtimeRuns: readRuntime(paths).length,
+        agentMs: ledger.reduce((n, e) => n + (e.durationMs ?? 0), 0),
         billed: ledger.reduce((n, e) => n + e.reportedCost, 0),
         runs: ledger.length,
         quotaUsed: sumQuota(ledger),

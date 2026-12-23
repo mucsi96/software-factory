@@ -65,6 +65,7 @@
   <span id="where" class="muted"></span>
   <span class="spacer"></span>
   <div class="kpi"><b id="kpi-cost">–</b><span>API-equivalent</span></div>
+  <div class="kpi" id="kpi-runtime-box"><b id="kpi-runtime">–</b><span>running time</span></div>
   <div class="kpi"><b id="kpi-week">–</b><span>of a weekly quota used</span></div>
   <div class="kpi"><b id="kpi-progress">–</b><span>backlog items done</span></div>
   <button id="notify" title="Get a desktop notification when the factory is blocked">Notify me</button>
@@ -123,7 +124,7 @@ const pct = (n) => Math.round(n * 100) + '%';
 const label = (w) => w.replace('five_hour', '5 hours').replace('seven_day', 'week').replaceAll('_', ' ');
 const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const when = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const dur = (ms) => { const m = Math.floor(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; };
+const dur = (ms) => { const m = Math.floor(ms / 60000), h = Math.floor(m / 60); return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : m >= 60 ? `${h}h ${m % 60}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; };
 const tokens = (t) => t ? `${((t.input + t.cacheWrite) / 1e6).toFixed(2)}M in · ${((t.output + t.reasoning) / 1e6).toFixed(2)}M out · ${(t.cacheRead / 1e6).toFixed(2)}M cached` : '';
 
 const ACTIVITY = {
@@ -187,6 +188,8 @@ async function refreshState() {
 
   const c = s.costs;
   $('kpi-cost').textContent = usd(c.total);
+  $('kpi-runtime').textContent = dur(c.runtimeMs);
+  $('kpi-runtime-box').title = `${c.runtimeRuns} runs of the factory; agents were busy ${dur(c.agentMs)} of it (sessions recorded since tracking began)`;
   $('kpi-week').textContent = c.quotaUsed.seven_day !== undefined ? pct(c.quotaUsed.seven_day) : '–';
   $('quota').innerHTML = (c.quotaNow.length ? c.quotaNow : []).map((q) => {
     const stale = q.resetsAt * 1000 < s.now;
@@ -214,8 +217,8 @@ async function refreshState() {
   $('by-agent').innerHTML = costTable(c.byAgent, 'agent');
   $('by-item').innerHTML = costTable(c.byItem, 'item');
 
-  $('runs').innerHTML = '<tr><th>finished</th><th>agent</th><th>item / stage</th><th>PR</th><th class="num">sessions</th><th class="num">API cost</th><th class="num">week</th></tr>' +
-    s.runs.map((r) => `<tr title="${esc(r.sessionID)}"><td>${when(r.at)}</td><td>${esc(r.agent)}</td><td>${esc(r.item ?? '')} <span class="muted">${esc(r.stage)}</span></td><td>${r.pr ? '#' + r.pr : ''}</td><td class="num">${r.sessions}</td><td class="num">${usd(r.apiCost)}</td><td class="num">${r.quota.seven_day !== undefined ? pct(r.quota.seven_day) : '–'}</td></tr>`).join('');
+  $('runs').innerHTML = '<tr><th>finished</th><th>agent</th><th>item / stage</th><th>PR</th><th class="num">sessions</th><th class="num">time</th><th class="num">API cost</th><th class="num">week</th></tr>' +
+    s.runs.map((r) => `<tr title="${esc(r.sessionID)}"><td>${when(r.at)}</td><td>${esc(r.agent)}</td><td>${esc(r.item ?? '')} <span class="muted">${esc(r.stage)}</span></td><td>${r.pr ? '#' + r.pr : ''}</td><td class="num">${r.sessions}</td><td class="num">${r.durationMs ? dur(r.durationMs) : '–'}</td><td class="num">${usd(r.apiCost)}</td><td class="num">${r.quota.seven_day !== undefined ? pct(r.quota.seven_day) : '–'}</td></tr>`).join('');
 
   $('journal').innerHTML = s.journal.map((e) => {
     const { at, event, ...rest } = e;

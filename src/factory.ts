@@ -16,6 +16,7 @@ import { must, sleep } from './sh.ts';
 import type { State } from './state.ts';
 import { journal, loadState, saveState } from './state.ts';
 import { serveUi } from './ui.ts';
+import { duration, readRuntime, totalRuntime, trackRuntime } from './runtime.ts';
 
 type Outcome = 'continue' | 'blocked' | 'done';
 
@@ -303,6 +304,7 @@ const status = (ctx: Ctx): void => {
   if (last) console.log(`Last event: ${JSON.stringify(last)}`);
   const ledger = readLedger(paths.costs);
   console.log(`Cost: ${usd(ledger.reduce((n, e) => n + e.apiCost, 0))} API-equivalent over ${ledger.length} agent runs (npm run factory -- costs)`);
+  console.log(`Running time: ${duration(totalRuntime(readRuntime(paths), pid !== null))}`);
   console.log(`Subscription quota now: ${quotaNow(ledger)}`);
   console.log(`Blocked: ${state.blocked ? `${state.blocked.url} - ${state.blocked.reason.split('\n')[0]}` : 'no'}`);
 };
@@ -355,6 +357,8 @@ const main = async (): Promise<void> => {
   }
 
   if (command === 'costs') {
+    const runs = readRuntime(paths);
+    console.log(`Factory running time: ${duration(totalRuntime(runs, lockedPid(paths) !== null))} over ${runs.length} runs`);
     console.log(costReport(readLedger(paths.costs)));
     return;
   }
@@ -377,6 +381,7 @@ const main = async (): Promise<void> => {
     writeFileSync(openspecConfig, readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch));
     copyFileSync(configFile, join(paths.target, '.factory/factory.json'));
     if (command === 'run') {
+      trackRuntime(paths);
       serveUi(config, paths, config.ui?.host ?? '127.0.0.1', config.ui?.port ?? 4545);
     }
     const outcome = command === 'once'

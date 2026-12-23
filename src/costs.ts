@@ -34,6 +34,8 @@ export type CostEntry = CostMeta & {
   apiCost: number;
   unpriced: number;
   quota: QuotaUse | null;
+  /** Wall-clock time of the agent session (missing on entries recorded before it was tracked). */
+  durationMs?: number;
   error?: string;
 };
 
@@ -198,9 +200,9 @@ export const recordSession = (
   ledger: string,
   cwd: string,
   overrides: Record<string, Price>,
-  run: { sessionID: string; agent: string; title: string; meta: CostMeta; chainGapMinutes: number },
+  run: { sessionID: string; agent: string; title: string; meta: CostMeta; chainGapMinutes: number; durationMs?: number },
 ): CostEntry => {
-  const base = { at: new Date().toISOString(), agent: run.agent, title: run.title, sessionID: run.sessionID, ...run.meta };
+  const base = { at: new Date().toISOString(), agent: run.agent, title: run.title, sessionID: run.sessionID, ...run.meta, durationMs: run.durationMs };
   const previous = lastReadings(readLedger(ledger));
   const entry: CostEntry = (() => {
     try {
