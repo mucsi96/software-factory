@@ -33,7 +33,7 @@ is a gate pipeline that fails closed.
    gates: ci, spec      gates: ci, deploy-guard, test-guard,        gates: ci,
                         review, parity                              openspec-validate
         │
-        ├─ all pass ──► orchestrator squash-merges, next stage starts in a new session
+        ├─ all pass ──► orchestrator merges (squash if the repo allows it), deletes the branch, next stage starts in a new session
         └─ fail ──────► findings posted on the PR ─► `fix` session (max 3) ─► gates again
                          └─ still failing ─► PR labelled factory:blocked + issue, factory stops
 ```

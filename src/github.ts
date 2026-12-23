@@ -53,7 +53,31 @@ export const merge = (repo: string, pr: Pr, branch: string, cwd: string): void =
   if (base !== branch) {
     throw new Error(`Refusing to merge #${pr.number}: it targets ${base}, not the migration branch ${branch}.`);
   }
-  must('gh', ['pr', 'merge', String(pr.number), '--repo', repo, '--squash', '--delete-branch'], cwd);
+  must('gh', ['pr', 'merge', String(pr.number), '--repo', repo, `--${mergeMethod(repo, cwd)}`, '--delete-branch'], cwd);
+  cleanUpBranch(pr.headRefName, branch, cwd);
+};
+
+/** Squash when the repository allows it, else whatever it does allow (learn-language: merge commits only). */
+export const mergeMethod = (repo: string, cwd: string): 'squash' | 'merge' | 'rebase' => {
+  const allowed = JSON.parse(
+    must('gh', ['api', `repos/${repo}`, '--jq', '{squash: .allow_squash_merge, merge: .allow_merge_commit, rebase: .allow_rebase_merge}'], cwd),
+  ) as Record<'squash' | 'merge' | 'rebase', boolean>;
+  const method = (['squash', 'merge', 'rebase'] as const).find((m) => allowed[m]);
+  if (!method) throw new Error(`${repo} allows no merge method.`);
+  return method;
+};
+
+/**
+ * The PR branch is gone after the merge: delete it on GitHub (if gh didn't) and in the local clone,
+ * leaving the clone on the up-to-date migration branch.
+ */
+const cleanUpBranch = (head: string, branch: string, cwd: string): void => {
+  if (head === branch) return;
+  run('git', ['push', '--quiet', 'origin', '--delete', head], cwd);
+  must('git', ['fetch', '--quiet', '--prune', 'origin'], cwd);
+  must('git', ['switch', '--quiet', '--force', branch], cwd);
+  must('git', ['reset', '--quiet', '--hard', `origin/${branch}`], cwd);
+  run('git', ['branch', '-D', head], cwd);
 };
 
 export const retarget = (repo: string, pr: number, branch: string, cwd: string): void => {
