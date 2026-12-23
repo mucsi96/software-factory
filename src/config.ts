@@ -16,8 +16,12 @@ export type Config = {
   quota?: { chainGapMinutes: number };
   opencode: { archiveSessions: boolean };
   budget: {
-    maxCyclesPerRun: number;
-    maxHoursPerRun: number;
+    /** How often a blocked factory checks whether its blocking pull request was merged or closed. */
+    blockedPollMinutes: number;
+    /** After repeated orchestrator errors (no PR to blame), retry automatically after this long. */
+    errorRetryMinutes: number;
+    /** Pause until the window resets when a subscription window reaches this utilization (0-1). */
+    pauseAtQuota?: Record<string, number>;
     sessionTimeoutMinutes: number;
     maxFixAttempts: number;
     maxAgentRetries: number;

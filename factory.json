@@ -26,16 +26,17 @@
     "archiveSessions": true
   },
   "budget": {
-    "maxCyclesPerRun": 40,
-    "maxHoursPerRun": 9,
     "sessionTimeoutMinutes": 90,
     "maxFixAttempts": 3,
-    "maxAgentRetries": 2
+    "maxAgentRetries": 2,
+    "blockedPollMinutes": 5,
+    "errorRetryMinutes": 60,
+    "pauseAtQuota": {
+      "five_hour": 0.95,
+      "seven_day": 0.9
+    }
   },
-  "schedule": {
-    "windowStart": "22:00",
-    "windowEnd": "07:00"
-  },
+  "schedule": null,
   "ci": {
     "timeoutMinutes": 75,
     "pollSeconds": 30,

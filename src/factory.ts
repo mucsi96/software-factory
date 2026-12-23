@@ -1,5 +1,6 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { BACKLOG, isActive, nextItem, readBacklog, readTasks, isArchived } from './backlog.ts';
 import type { Config, Paths, PrKind } from './config.ts';
 import { loadConfig } from './config.ts';
@@ -8,10 +9,10 @@ import type { Pr } from './github.ts';
 import { block, comment, merge, openPrs, prState, retarget } from './github.ts';
 import { runGates } from './gates.ts';
 import { describeEvent, runAgent } from './opencode.ts';
-import { costReport, itemCost, percent, quotaNow, readLedger, sumQuota, usd, windowLabel } from './costs.ts';
+import { costReport, itemCost, lastReadings, percent, quotaNow, readLedger, sumQuota, usd, windowLabel } from './costs.ts';
 import type { CostMeta } from './costs.ts';
 import { itemOf, prKind } from './pr.ts';
-import { must } from './sh.ts';
+import { must, run, sleep } from './sh.ts';
 import type { State } from './state.ts';
 import { journal, loadState, saveState } from './state.ts';
 
@@ -115,7 +116,8 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   const repo = config.target.repo;
 
   if (state.blocked) {
-    const stillBlocked = state.blocked.pr === 0 || prState(repo, state.blocked.pr, paths.target) === 'OPEN';
+    const errorBlockExpired = state.blocked.pr === 0 && Date.now() - Date.parse(state.blocked.since) > config.budget.errorRetryMinutes * 60_000;
+    const stillBlocked = state.blocked.pr === 0 ? !errorBlockExpired : prState(repo, state.blocked.pr, paths.target) === 'OPEN';
     if (stillBlocked) return 'blocked';
     journal(paths.state, 'unblocked', { pr: state.blocked.pr });
     state.blocked = null;
@@ -201,49 +203,96 @@ const withLock = async <T>(paths: Paths, fn: () => Promise<T>): Promise<T> => {
   }
 };
 
-const runLoop = async (ctx: Ctx, opts: { once: boolean }): Promise<Outcome | 'budget'> => {
-  const started = Date.now();
-  const loop = async (n: number): Promise<Outcome | 'budget'> => {
-    const hours = (Date.now() - started) / 3_600_000;
-    if (!opts.once && (n >= ctx.config.budget.maxCyclesPerRun || hours >= ctx.config.budget.maxHoursPerRun || !inWindow(ctx.config))) {
-      journal(ctx.paths.state, 'budget-or-window-exhausted', { cycles: n, hours: hours.toFixed(2) });
-      return 'budget';
-    }
-    const outcome = await cycle(ctx).then(
-      (o) => {
-        ctx.state.fixAttempts.errors = 0;
-        return o;
-      },
-      (e: unknown) => {
-        journal(ctx.paths.state, 'cycle-error', { error: String(e) });
-        const errors = (ctx.state.fixAttempts.errors ?? 0) + 1;
-        ctx.state.fixAttempts.errors = errors;
-        return errors > ctx.config.budget.maxFixAttempts
-          ? stop(ctx, null, `The orchestrator failed ${errors} times in a row:\n\n\`\`\`\n${String(e).slice(0, 3000)}\n\`\`\``)
-          : ('continue' as Outcome);
-      },
-    );
-    saveState(ctx.paths.state, ctx.state);
-    if (outcome !== 'continue' || opts.once) return outcome;
-    return loop(n + 1);
-  };
-  return loop(0);
+const cycleSafely = (ctx: Ctx): Promise<Outcome> =>
+  cycle(ctx).then(
+    (o) => {
+      ctx.state.fixAttempts.errors = 0;
+      return o;
+    },
+    (e: unknown) => {
+      journal(ctx.paths.state, 'cycle-error', { error: String(e) });
+      const errors = (ctx.state.fixAttempts.errors ?? 0) + 1;
+      ctx.state.fixAttempts.errors = errors;
+      return errors > ctx.config.budget.maxFixAttempts
+        ? stop(ctx, null, `The orchestrator failed ${errors} times in a row:\n\n\`\`\`\n${String(e).slice(0, 3000)}\n\`\`\``)
+        : ('continue' as Outcome);
+    },
+  );
+
+const msUntil = (hhmm: string, now = new Date()): number => {
+  const [h, m] = hhmm.split(':').map(Number);
+  const next = new Date(now);
+  next.setHours(h, m, 0, 0);
+  if (next <= now) next.setDate(next.getDate() + 1);
+  return next.getTime() - now.getTime();
 };
 
+/** Why the factory should wait before the next cycle, if it should: schedule window or subscription quota. */
+const pauseReason = (ctx: Ctx): { ms: number; reason: string } | null => {
+  const { config } = ctx;
+  if (config.schedule && !inWindow(config)) {
+    return { ms: msUntil(config.schedule.windowStart), reason: `outside the schedule window (${config.schedule.windowStart}-${config.schedule.windowEnd})` };
+  }
+  const limits = config.budget.pauseAtQuota ?? {};
+  const now = Date.now();
+  const exhausted = lastReadings(readLedger(ctx.paths.costs)).filter(
+    (r) => limits[r.window] !== undefined && r.utilization >= limits[r.window] && r.resetsAt * 1000 > now,
+  );
+  if (!exhausted.length) return null;
+  return {
+    ms: Math.max(...exhausted.map((r) => r.resetsAt * 1000)) - now + 60_000,
+    reason: `subscription quota: ${exhausted.map((r) => `${windowLabel(r.window)} at ${percent(r.utilization)}`).join(', ')}`,
+  };
+};
+
+/** Runs until the backlog is done. Waits out blocks, the schedule window and exhausted quota instead of exiting. */
+const runForever = async (ctx: Ctx): Promise<Outcome> => {
+  for (;;) {
+    ctx.state = loadState(ctx.paths.state);
+    const pause = pauseReason(ctx);
+    if (pause) {
+      journal(ctx.paths.state, 'paused', { reason: pause.reason, until: new Date(Date.now() + pause.ms).toISOString() });
+      await sleep(pause.ms);
+      continue;
+    }
+    const outcome = await cycleSafely(ctx);
+    saveState(ctx.paths.state, ctx.state);
+    if (outcome === 'done') return outcome;
+    if (outcome === 'blocked') await sleep(ctx.config.budget.blockedPollMinutes * 60_000);
+  }
+};
+
+/**
+ * Read-only progress report. It never touches the working tree (a running factory may be using it):
+ * it reads openspec/ from origin/<branch> into a temporary directory.
+ */
 const status = (ctx: Ctx): void => {
   const { paths, config, state } = ctx;
-  ensureBranch(paths.target, config.target.branch, config.legacy.ref);
-  syncBranch(paths.target, config.target.branch);
-  const items = readBacklog(paths.target);
-  const done = items.filter((i) => i.status === '-' || isArchived(paths.target, i.changeId));
-  const current = nextItem(paths.target);
-  console.log(`Target: ${config.target.repo}, branch ${config.target.branch} (legacy: ${config.legacy.ref})`);
-  console.log(`Bootstrap: ${BOOTSTRAP.map((s) => `${s.id} ${s.done(paths.target) ? 'done' : 'todo'}`).join(', ')}`);
+  const branch = config.target.branch;
+  console.log(`Target: ${config.target.repo}, branch ${branch} (legacy: ${config.legacy.ref})`);
+  if (!existsSync(join(paths.target, '.git'))) {
+    console.log('Not started yet: run `npm run factory -- run`.');
+    return;
+  }
+  run('git', ['fetch', '--quiet', 'origin', branch], paths.target);
+  const snapshot = mkdtempSync(join(tmpdir(), 'factory-status-'));
+  run('bash', ['-c', `git archive --format=tar origin/${branch} openspec 2>/dev/null | tar -x -C "${snapshot}"`], paths.target);
+  const items = readBacklog(snapshot);
+  const done = items.filter((i) => i.status === '-' || isArchived(snapshot, i.changeId));
+  const current = nextItem(snapshot);
+  console.log(`Bootstrap: ${BOOTSTRAP.map((s) => `${s.id} ${s.done(snapshot) ? 'done' : 'todo'}`).join(', ')}`);
   console.log(`Backlog: ${done.length}/${items.length} increments done`);
   if (current) {
-    const tasks = readTasks(paths.target, current.changeId);
+    const tasks = readTasks(snapshot, current.changeId);
     console.log(`Current: ${current.id} ${current.capability} - ${current.title} (${tasks.filter((t) => t.done).length}/${tasks.length} tasks)`);
   }
+  rmSync(snapshot, { recursive: true, force: true });
+  const waiting = openPrs(config.target.repo, paths.target).filter((pr) => prKind(pr.title) !== null && pr.baseRefName === branch);
+  console.log(`Open factory PRs: ${waiting.length ? waiting.map((pr) => `#${pr.number} ${pr.title}`).join(', ') : 'none'}`);
+  const lock = join(paths.work, '.lock');
+  console.log(`Factory process: ${existsSync(lock) ? `running (pid ${readFileSync(lock, 'utf8')})` : 'not running'}`);
+  const last = readFileSync(join(paths.work, 'journal.jsonl'), 'utf8').trim().split('\n').at(-1);
+  if (last) console.log(`Last event: ${last}`);
   const ledger = readLedger(paths.costs);
   console.log(`Cost: ${usd(ledger.reduce((n, e) => n + e.apiCost, 0))} API-equivalent over ${ledger.length} agent runs (npm run factory -- costs)`);
   console.log(`Subscription quota now: ${quotaNow(ledger)}`);
@@ -304,6 +353,10 @@ const main = async (): Promise<void> => {
     return;
   }
 
+  if (command === 'status') {
+    return status(ctx);
+  }
+
   await withLock(paths, async () => {
     prepareWorkspace(paths, { target: config.target.repo, legacy: config.legacy, template: config.template });
     cpSync(paths.gates, join(paths.target, '.factory/gates'), { recursive: true });
@@ -311,10 +364,10 @@ const main = async (): Promise<void> => {
     const openspecConfig = join(paths.target, '.factory/templates/openspec-config.yaml');
     writeFileSync(openspecConfig, readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch));
     copyFileSync(configFile, join(paths.target, '.factory/factory.json'));
-    if (command === 'status') return status(ctx);
-    const outcome = await runLoop(ctx, { once: command === 'once' });
+    const outcome = command === 'once'
+      ? await cycleSafely(ctx).then((o) => { saveState(paths.state, ctx.state); return o; })
+      : await runForever(ctx);
     journal(paths.state, 'run-finished', { outcome });
-    process.exitCode = outcome === 'blocked' ? 2 : 0;
   });
 };
 

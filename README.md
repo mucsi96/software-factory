@@ -118,8 +118,7 @@ npm install            # only TypeScript, for `npm run typecheck`
 
 # 1. Review factory.json: repo and branch, models per role, budget, schedule window, gates.
 
-npm run factory -- status   # clones into work/, creates the rewrite branch, shows progress
-npm run factory -- once     # one cycle in the foreground, to watch the first stage
+# Then start the service (see "Run it as a service" below).
 
 # 2. Protect the rewrite branch: PRs only, the new Pipeline check required (it exists after the
 #    scaffold PR), no force pushes. No required approvals: the factory merges with your gh identity.
@@ -127,31 +126,50 @@ npm run factory -- once     # one cycle in the foreground, to watch the first st
 
 ## Run
 
-| Command | What it does |
-| --- | --- |
-| `npm run factory -- run` | Cycles until the backlog is done, the factory is blocked, the budget (`maxCyclesPerRun`, `maxHoursPerRun`) runs out or the schedule window ends. |
-| `npm run factory -- once` | Exactly one cycle (one stage or one gate pass), ignoring the window. A stage can take an hour or more; progress is printed as the agent works. |
-| `npm run factory -- status` | Bootstrap stages, backlog progress, current change and tasks, total cost, blocked state. |
-| `npm run factory -- costs` | The cost report (see [Cost tracking](#cost-tracking)). |
-| `npm run factory -- watch` | Follows the current agent session live (tools it runs, what it says), from any terminal. Useful for the nightly runs. |
-| `npm run factory -- unblock` | Clears a stop that has no PR attached (for example repeated orchestrator errors), after you fixed the cause. |
+The factory is a long-running service: start it once and it works through the whole backlog by
+itself, one stage after another. It never exits to wait for something:
 
-Everything is logged: `work/journal.jsonl` (events), `work/costs.jsonl` (cost per agent run),
-`work/logs/*.jsonl` (each OpenCode session's event stream), PR comments (every gate report) and the OpenCode sessions themselves (archived by default;
-set `opencode.archiveSessions` to `false` to see them in the session list).
+- **Blocked** (a PR still fails after its fix attempts): it labels the PR, opens an issue and checks
+  every `blockedPollMinutes` (5). Fix the PR by hand and merge it, or close it, and the factory
+  carries on by itself. If the orchestrator itself keeps failing (network, GitHub), it opens an issue
+  and retries after `errorRetryMinutes` (60).
+- **Subscription quota**: before each cycle it checks the latest Claude readings. When a window
+  reaches its `pauseAtQuota` limit (5h at 95%, weekly at 90%), it pauses until that window resets.
+  Lower the weekly limit to keep some quota for yourself.
+- **Schedule** (optional): set `schedule` to `{ "windowStart": "22:00", "windowEnd": "07:00" }`
+  to work only at night. It then waits for the window instead of stopping. `null` means always.
 
-### Schedule
+It exits only when the backlog is complete.
 
-Run it unattended at night with a systemd user timer. It stops at `schedule.windowEnd`, so you can
-use the machine and your model quota during the day:
+### Run it as a service
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp systemd/software-factory.* ~/.config/systemd/user/
+cp systemd/software-factory.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now software-factory.timer
-loginctl enable-linger "$USER"   # run even when you're not logged in
+systemctl --user enable --now software-factory
+loginctl enable-linger "$USER"     # keep running when you're logged out and after reboots
 ```
+
+`systemctl --user stop software-factory` stops it (killing the current agent session). Starting it
+again resumes from the repository's state; nothing is lost but the interrupted session's work.
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `npm run factory -- run` | The factory itself (what the service runs), in the foreground. |
+| `npm run factory -- status` | Bootstrap stages, backlog progress, current change and tasks, open factory PRs, whether the service is running, last event, cost, quota, blocked state. Read-only, safe while it runs. |
+| `npm run factory -- watch` | Follows the current agent session live (tools it runs, what it says). |
+| `npm run factory -- costs` | The cost report (see [Cost tracking](#cost-tracking)). |
+| `npm run factory -- unblock` | Clears a block without a PR right away, instead of waiting for `errorRetryMinutes`. |
+| `npm run factory -- once` | Debugging only: one cycle (one stage or one gate pass), then exit. Don't use it while the service runs. |
+
+Everything is logged: `work/journal.jsonl` (events), `work/costs.jsonl` (cost per agent run),
+`work/logs/*.jsonl` (each OpenCode session's event stream), `journalctl --user -u
+software-factory` (the console output), PR comments (every gate report) and the OpenCode sessions
+themselves (archived by default; set `opencode.archiveSessions` to `false` to see them in the
+session list).
 
 ## Layout
 

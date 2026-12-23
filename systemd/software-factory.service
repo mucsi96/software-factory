@@ -1,12 +1,21 @@
-# User unit: copy to ~/.config/systemd/user/ (see README "Schedule").
+# Always-on user service. Install: see README "Run it as a service".
 [Unit]
-Description=Software factory: one unattended run of the migration pipeline
+Description=Software factory: migrates learn-language on the rewrite branch, unattended
 After=network-online.target
+Wants=network-online.target
 
 [Service]
-Type=oneshot
+Type=simple
 WorkingDirectory=%h/software-factory
 Environment=PATH=%h/.local/bin:%h/.cargo/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/node src/factory.ts run
-# The orchestrator stops by itself at the end of the schedule window or the budget; this is a backstop.
-TimeoutStartSec=11h
+# The factory waits out blocks, quota and its schedule window by itself and exits only when the
+# backlog is done (exit 0). Restart it after crashes, reboots and network trouble.
+Restart=on-failure
+RestartSec=5min
+# Stopping kills the running agent session; the next start resumes from the repository state.
+KillMode=control-group
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
