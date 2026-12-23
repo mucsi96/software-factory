@@ -5,8 +5,9 @@ description: Rules for rewriting the legacy application (checked out read-only i
 
 # Legacy parity
 
-The target repository rewrites the legacy application. The goal is **identical user-observable
-behavior on the new stack**, delivered in small increments that each leave `main` releasable. Users,
+The migration branch rewrites the legacy application (the repository's `main`, checked out in
+`.factory/legacy/`). The goal is **identical user-observable behavior on the new stack**,
+delivered in small increments that each leave the migration branch releasable. Users,
 the KOReader plugin and film-tracker must not notice the switch.
 
 ## Where things are

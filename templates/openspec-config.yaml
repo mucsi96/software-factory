@@ -1,15 +1,16 @@
 schema: spec-driven
 skillsScope: project
 
-# Installed into the target repository by the factory's scaffold stage. Derived from
-# mucsi96/film-tracker's openspec/config.yaml. The only workflow difference: the software factory,
-# not a human, merges each pull request, after its gates pass. Every session still stops after
-# opening one pull request.
+# Installed on the migration branch by the factory's scaffold stage. Derived from
+# mucsi96/film-tracker's openspec/config.yaml. The workflow differences: the software factory, not a
+# human, merges each pull request after its gates pass, and every branch and pull request is based
+# on the migration branch `{{BRANCH}}`, not `main`. Every session still stops after opening one
+# pull request.
 
 context: |
-  This repository is a behavior-preserving rewrite of mucsi96/learn-language (Angular + Java/Spring
-  Boot) on the stack of mucsi96/film-tracker. While the migration runs, the legacy application is
-  checked out read-only in `.factory/legacy/`. Follow the legacy-parity skill: user-observable
+  The `{{BRANCH}}` branch is a behavior-preserving rewrite of this repository's `main` (Angular +
+  Java/Spring Boot) on the stack of mucsi96/film-tracker. It replaces `main` at cutover. While the
+  migration runs, the legacy application (`main`) is checked out read-only in `.factory/legacy/`. Follow the legacy-parity skill: user-observable
   behavior, API contracts used by other systems (KOReader plugin, film-tracker's internal endpoints)
   and persisted data must match the legacy application exactly. No new features, no "fixes" of
   legacy behavior unless the spec's design.md records them as a deliberate, reviewed deviation.
@@ -54,8 +55,8 @@ rules:
     - Include a "Legacy reference" section that maps the behavior to legacy files, endpoints, tables and columns (with the stored formats).
     - Include an "Observations" section with untested legacy behavior, suspected legacy bugs (kept as-is) and anything deliberately left to later backlog items.
   tasks:
-    - Each top-level numbered group (`## N. ...`) is a vertical slice that leaves main green when finished.
-    - Write each checkbox (`- [ ] N.M ...`) as a small change that can be reviewed and merged as its own pull request and leaves main green (builds, tests pass, no half-wired user-facing behavior). Split a checkbox that would make a large diff.
+    - Each top-level numbered group (`## N. ...`) is a vertical slice that leaves {{BRANCH}} green when finished.
+    - Write each checkbox (`- [ ] N.M ...`) as a small change that can be reviewed and merged as its own pull request and leaves {{BRANCH}} green (builds, tests pass, no half-wired user-facing behavior). Split a checkbox that would make a large diff.
     - When a checkbox cannot be merged on its own, keep it next to the checkboxes it must ship with, in the same group, and write "(ships with N.M)" at its end.
     - Order groups and checkboxes so each one builds only on those before it. Avoid checkboxes that are only scaffolding or only tests; put a behavior's test in the same checkbox as the behavior.
     - Every checkbox names the legacy tests it ports (file and test title), so the gates can check them.
@@ -63,15 +64,15 @@ rules:
 operations:
   apply:
     guidance:
-      - Implement exactly one step. Start with the first unchecked checkbox in tasks.md. If it can be merged on its own (main stays green and no half-wired behavior reaches users), the step is that checkbox alone. Otherwise add the following unchecked checkboxes of the same group, one at a time, only until the step can be merged. Never cross into another group, and never add a checkbox only because it looks small.
+      - Implement exactly one step. Start with the first unchecked checkbox in tasks.md. If it can be merged on its own ({{BRANCH}} stays green and no half-wired behavior reaches users), the step is that checkbox alone. Otherwise add the following unchecked checkboxes of the same group, one at a time, only until the step can be merged. Never cross into another group, and never add a checkbox only because it looks small.
       - If a step needs more than one checkbox, say which and why before starting.
       - Work test-first. Port the step's legacy tests first and watch them fail against the new application, then implement until they pass. Keep each ported test's data arrangement and assertions; change only locators the new markup genuinely needs, and record every such change in the PR body.
-      - When the step's checkboxes are all ticked, run the tests, commit on the step branch, push it, and open a pull request with `gh pr create`. Title it "<change-name> - <N.M> - <checkbox summary>" (for several checkboxes, "<N.M>-<N.K>"). In the body, list the ticked items, the legacy tests ported (and any locator changes), say why they were bundled if more than one, and give progress as "group N of G, checkbox M of K".
+      - When the step's checkboxes are all ticked, run the tests, commit on the step branch, push it, and open a pull request with `gh pr create --base {{BRANCH}}`. Title it "<change-name> - <N.M> - <checkbox summary>" (for several checkboxes, "<N.M>-<N.K>"). In the body, list the ticked items, the legacy tests ported (and any locator changes), say why they were bundled if more than one, and give progress as "group N of G, checkbox M of K".
       - When the step changes what a user sees, show every affected screen and state as screenshots in the PR description, next to the same screen in the legacy application, as the legacy-parity skill describes. Delete the throwaway screenshot script afterwards and don't commit it or the PNGs.
       - Then stop. Report the PR URL. The factory gates and merges it, and starts the next step in a new session. Do not continue in this session.
   archive:
     guidance:
-      - After the change is moved to the archive, mark its backlog item `[x]` in openspec/migration/FEATURES.md. Commit only `openspec/` on the archive branch, push it, and open a pull request with `gh pr create`. Title it "<change-name> - archive". In the body, list the main specs created or updated by the sync, the archive path, and any warnings (incomplete tasks or skipped sync).
+      - After the change is moved to the archive, mark its backlog item `[x]` in openspec/migration/FEATURES.md. Commit only `openspec/` on the archive branch, push it, and open a pull request with `gh pr create --base {{BRANCH}}`. Title it "<change-name> - archive". In the body, list the main specs created or updated by the sync, the archive path, and any warnings (incomplete tasks or skipped sync).
       - Then stop. Report the PR URL.
 
 lifecycle:
@@ -83,7 +84,7 @@ lifecycle:
         Each plan goes into its own pull request, which the factory's spec gate reviews.
         Pause and report, without changing files, if a check fails.
         1. Make sure the working tree is clean. Then run
-           `git fetch origin && git switch main && git pull --ff-only` and
+           `git fetch origin && git switch {{BRANCH}} && git pull --ff-only` and
            create the plan branch with `git switch -c openspec/<change-name>/plan`.
         2. Write the planning artifacts on that branch as the workflow says.
         3. When every planning artifact the workflow requires is written, run
@@ -92,11 +93,11 @@ lifecycle:
            split the item), push the branch and run `gh pr create`. Title it
            "<change-name> - plan". In the body, summarize the proposal in two or three
            sentences, list the capabilities, the legacy tests covered and the task
-           groups (`## N. ...`) from tasks.md.
+           groups (`## N. ...`) from tasks.md. Use `--base {{BRANCH}}`.
         5. Report the pull request URL and stop. Do not start implementation.
     one-step-per-pr-gate:
       title: One step per session and pull request
-      description: Checks that the previous step's PR is merged and starts the next step (ideally one checkbox) on a fresh branch.
+      description: Checks that the previous step's PR is merged and starts the next step (ideally one checkbox) on a fresh branch from {{BRANCH}}.
       instructions: |
         Pause and report, without changing files, if any check below fails.
         1. If you already implemented or ticked a checkbox in this session, stop.
@@ -105,11 +106,9 @@ lifecycle:
            Never stash, commit, reset or delete those files yourself.
         3. Run `gh pr list --state open --search "<change-name> - in:title"`.
            If a PR for this change is open (its plan or a step), stop and give its URL.
-        4. Find the default branch with
-           `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`.
-           Run `git fetch origin && git switch <default> && git pull --ff-only`.
+        4. Run `git fetch origin && git switch {{BRANCH}} && git pull --ff-only`.
            If the pull fails, stop. Then check that `git rev-parse HEAD` equals
-           `git rev-parse origin/<default>` and `git status --porcelain` is still
+           `git rev-parse origin/{{BRANCH}}` and `git status --porcelain` is still
            empty. If not, stop and report.
         5. Find N.M, the first unchecked checkbox in tasks.md. Decide the step
            as the apply guidance says. Create its branch with
@@ -119,14 +118,13 @@ lifecycle:
            following the apply guidance.
     archive-pr-gate:
       title: Archive on a fresh branch and pull request
-      description: Checks that every PR for the change is merged and archives it on a fresh branch from the default branch.
+      description: Checks that every PR for the change is merged and archives it on a fresh branch from {{BRANCH}}.
       instructions: |
         Pause and report, without changing files, if any check below fails.
         1. Run `git status --porcelain`. If it prints anything, stop and show the list.
         2. Run `gh pr list --state open --search "<change-name> - in:title"`.
            If a PR for this change is open, stop and give its URL.
-        3. Find the default branch, then run
-           `git fetch origin && git switch <default> && git pull --ff-only`.
+        3. Run `git fetch origin && git switch {{BRANCH}} && git pull --ff-only`.
            If the pull fails or the tree is not clean and equal to origin, stop.
         4. Run `openspec list --json` and recheck the change's task counts. If tasks are
            incomplete, stop and report.

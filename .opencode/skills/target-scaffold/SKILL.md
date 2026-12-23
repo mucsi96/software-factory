@@ -1,18 +1,19 @@
 ---
 name: target-scaffold
-description: Create the target repository's walking skeleton by copying the template application (.factory/template/, film-tracker) - its stack, project skills, OpenSpec workflow, delivery pipeline and e2e harness - adapted to the legacy application's name, with deployment switched off. Use in the factory's scaffold bootstrap stage and when fixing its pull request.
+description: Create the migration branch's walking skeleton by copying the template application (.factory/template/, film-tracker) - its stack, project skills, OpenSpec workflow, delivery pipeline and e2e harness - adapted to the legacy application's name, with deployment switched off. Use in the factory's scaffold bootstrap stage and when fixing its pull request.
 ---
 
 # Target scaffold
 
-The target repository starts empty. Give it everything the template (`.factory/template/`,
+The migration branch starts from the legacy `main` with an empty tree (only `LICENSE` is kept).
+Give it everything the template (`.factory/template/`,
 film-tracker) has *except* film-tracker's features: the same stack, conventions, skills, OpenSpec
 workflow, CI and test harness, running a walking skeleton. **Copy and adapt; don't write from scratch.**
 The template is the proof that this setup works.
 
-Values: read `.factory/factory.json`. The app name is the target repository's name; the legacy
-name (`learn-language`) is what users know, so the UI title, page titles and the database schema
-(`learn_language`) keep the legacy names.
+Values: read `.factory/factory.json`. The app keeps the legacy name `learn-language` everywhere
+(UI title, page titles, images, Helm releases) and the database schema stays `learn_language`,
+because the new app replaces the old one in place.
 
 ## What to copy and adapt
 
@@ -30,7 +31,7 @@ name (`learn-language`) is what users know, so the UI title, page titles and the
 | `client/` | same | The app shell (layout, header with profile menu, routing, React Query, shadcn theme, error and not-found pages). Remove film screens. The home page shows the legacy app's title. |
 | `test/` | same | The harness: pod, fixtures, auth, `db.ts` (reset only), Traefik, nginx, mock OIDC, config. Remove film mocks and tests. Add one UI test: a signed-in user sees the app shell with the legacy app's title. |
 | `.nvmrc`, `.gitignore`, `.editorconfig` | same | As is. |
-| License | `LICENSE` | Copy the **legacy** repository's license (`.factory/legacy/LICENSE`), not the template's. |
+| License | `LICENSE` | Already there (the legacy license). Keep it, don't copy the template's. |
 
 Also write a short `README.md`: what the app is (from the legacy README), that it is being migrated
 by the software factory, and how to run the pod and tests.

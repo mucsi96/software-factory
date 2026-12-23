@@ -8,7 +8,8 @@ export type Config = {
   name: string;
   legacy: { repo: string; ref: string };
   template: { repo: string; ref: string };
-  target: { repo: string; defaultBranch: string };
+  /** The migration happens on `branch` of `repo`, which starts from `legacy.ref` with an empty tree. */
+  target: { repo: string; branch: string };
   workDir: string;
   models: { author: string | null; implement: string | null; gate: string | null };
   pricing?: Record<string, Price>;
@@ -43,7 +44,7 @@ export const loadConfig = (file: string): { config: Config; paths: Paths } => {
   const config = JSON.parse(readFileSync(file, 'utf8')) as Config;
   const factory = dirname(resolve(file));
   const work = resolve(factory, config.workDir);
-  const target = resolve(work, config.target.repo.split('/')[1]);
+  const target = resolve(work, 'target');
   return {
     config,
     paths: {

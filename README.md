@@ -7,8 +7,10 @@ An unattended, spec-driven software factory on [OpenCode](https://opencode.ai) a
 
 Its first job is to **rewrite [learn-language](https://github.com/mucsi96/learn-language)
 (Angular + Java/Spring Boot) on the stack of [film-tracker](https://github.com/mucsi96/film-tracker)
-(React + Rust/Axum/Diesel)**, increment by increment, without losing behavior. Nothing deploys
-until the whole migration is complete and verified against the legacy database.
+(React + Rust/Axum/Diesel)**, increment by increment, without losing behavior. The rewrite
+happens on a `rewrite` branch of learn-language itself, next to the untouched `main`. Nothing
+deploys until the whole migration is complete and verified against the legacy database, and
+cutover is merging `rewrite` into `main`.
 
 Inspired by [pstack](https://github.com/michael-denyer/pstack-claude)'s *plan, delegate, verify*:
 here the planning is OpenSpec, delegation is one fresh OpenCode session per step, and verification
@@ -36,9 +38,16 @@ is a gate pipeline that fails closed.
                          └─ still failing ─► PR labelled factory:blocked + issue, factory stops
 ```
 
+- **One repository, two branches.** On its first run the factory creates `rewrite` from `main`
+  with one commit that empties the tree (only `LICENSE` stays), because the new app reuses paths
+  like `server/`, `client/` and `test/`. The legacy app keeps living on `main`, where you can
+  keep working on it. The factory reads it from a separate read-only checkout. Every factory
+  branch and pull request is based on `rewrite`. A factory PR opened against `main` by mistake
+  is retargeted, and the orchestrator refuses to merge anything that doesn't target `rewrite`.
+  Other pull requests (yours, Dependabot's) are ignored.
 - **Code owns the control flow, agents own the work.** `src/factory.ts` is a small,
-  dependency-free state machine. It decides what happens next from the state of the target
-  repository's `main` (backlog, active OpenSpec change, `tasks.md` checkboxes, open PRs). It is
+  dependency-free state machine. It decides what happens next from the state of the `rewrite`
+  branch (backlog, active OpenSpec change, `tasks.md` checkboxes, open PRs). It is
   restartable at any point and needs no database of its own.
 - **One session, one step, one pull request.** Every stage is a new `opencode run --agent
   <stage>` session with clean context. This is the same workflow as film-tracker's
@@ -107,16 +116,13 @@ in), `podman`, `git`, plus the target stack's toolchains (Rust, Node) for the ag
 git clone https://github.com/mucsi96/software-factory && cd software-factory
 npm install            # only TypeScript, for `npm run typecheck`
 
-# 1. The target repository, empty.
-gh repo create mucsi96/learn-language-next --public
+# 1. Review factory.json: repo and branch, models per role, budget, schedule window, gates.
 
-# 2. Protect main: PRs only, the Pipeline check required, no force pushes. (No required approvals:
-#    the factory merges with your gh identity.)
-
-# 3. Review factory.json: repos, models per role, budget, schedule window, gates.
-
-npm run factory -- status   # clones the repos into work/ and shows progress
+npm run factory -- status   # clones into work/, creates the rewrite branch, shows progress
 npm run factory -- once     # one cycle in the foreground, to watch the first stage
+
+# 2. Protect the rewrite branch: PRs only, the new Pipeline check required (it exists after the
+#    scaffold PR), no force pushes. No required approvals: the factory merges with your gh identity.
 ```
 
 ## Run
@@ -162,17 +168,17 @@ templates/openspec-config.yaml the target's OpenSpec workflow (film-tracker's, f
 docs/cutover.md               final database verification and cutover (by hand)
 ```
 
-At run time the orchestrator clones the target into `work/<target>/`. Because that directory is
-under this repository, OpenCode picks up the factory's agents, skills and permissions from
+At run time the orchestrator clones the repository into `work/target/` (on `rewrite`). Because
+that directory is under this repository, OpenCode picks up the factory's agents, skills and permissions from
 `.opencode/` without copying them into the target. Inside the target, `.factory/` (git-excluded)
 holds the read-only legacy and template checkouts, the gate scripts, the config and the gates'
 output. The stack skills the agents follow (Rust, Axum, Diesel, React, shadcn, Playwright,
-delivery, architecture, testing) are film-tracker's. The scaffold stage installs them into the
-target exactly as film-tracker pins them.
+delivery, architecture, testing) are film-tracker's. The scaffold stage installs them on `rewrite`
+exactly as film-tracker pins them.
 
 ## Reusing it for another migration
 
-Point `factory.json` at another legacy repository and template repository. Then
+Point `factory.json` at another repository (and migration branch) and template repository. Then
 adapt the parts that name learn-language: `templates/openspec-config.yaml` (context) and the
 examples in the skills.
 

@@ -1,5 +1,5 @@
 ---
-description: Software factory bootstrap stage that creates the target repository's walking skeleton from the template application
+description: Software factory bootstrap stage that creates the migration branch's walking skeleton from the template application
 mode: primary
 color: "#5b8def"
 ---
@@ -11,5 +11,5 @@ body, and keep going.
 
 Load and follow the `target-scaffold` skill. The `legacy-parity` skill explains the overall migration.
 
-Work on branch `factory/bootstrap-scaffold` (create it from the default branch). Open exactly one
+Work on branch `factory/bootstrap-scaffold` (create it from the migration branch named in your task). Open exactly one
 pull request titled `factory-bootstrap - scaffold`, then stop.

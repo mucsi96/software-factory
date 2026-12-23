@@ -48,8 +48,16 @@ export const comment = (repo: string, pr: number, body: string, cwd: string): vo
   must('gh', ['pr', 'comment', String(pr), '--repo', repo, '--body', body], cwd);
 };
 
-export const merge = (repo: string, pr: number, cwd: string): void => {
-  must('gh', ['pr', 'merge', String(pr), '--repo', repo, '--squash', '--delete-branch'], cwd);
+export const merge = (repo: string, pr: Pr, branch: string, cwd: string): void => {
+  const base = must('gh', ['pr', 'view', String(pr.number), '--repo', repo, '--json', 'baseRefName', '--jq', '.baseRefName'], cwd);
+  if (base !== branch) {
+    throw new Error(`Refusing to merge #${pr.number}: it targets ${base}, not the migration branch ${branch}.`);
+  }
+  must('gh', ['pr', 'merge', String(pr.number), '--repo', repo, '--squash', '--delete-branch'], cwd);
+};
+
+export const retarget = (repo: string, pr: number, branch: string, cwd: string): void => {
+  must('gh', ['pr', 'edit', String(pr), '--repo', repo, '--base', branch], cwd);
 };
 
 export const block = (repo: string, pr: Pr, reason: string, cwd: string): string => {

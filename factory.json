@@ -9,8 +9,8 @@
     "ref": "main"
   },
   "target": {
-    "repo": "mucsi96/learn-language-next",
-    "defaultBranch": "main"
+    "repo": "mucsi96/learn-language",
+    "branch": "rewrite"
   },
   "workDir": "work",
   "models": {

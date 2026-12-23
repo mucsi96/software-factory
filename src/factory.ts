@@ -3,9 +3,9 @@ import { join, resolve } from 'node:path';
 import { BACKLOG, isActive, nextItem, readBacklog, readTasks, isArchived } from './backlog.ts';
 import type { Config, Paths, PrKind } from './config.ts';
 import { loadConfig } from './config.ts';
-import { checkoutPr, isEmptyRepo, prepareWorkspace, syncDefaultBranch } from './git.ts';
+import { checkoutPr, ensureBranch, prepareWorkspace, syncBranch } from './git.ts';
 import type { Pr } from './github.ts';
-import { block, comment, merge, openPrs, prState } from './github.ts';
+import { block, comment, merge, openPrs, prState, retarget } from './github.ts';
 import { runGates } from './gates.ts';
 import { runAgent } from './opencode.ts';
 import { costReport, itemCost, percent, quotaNow, readLedger, sumQuota, usd, windowLabel } from './costs.ts';
@@ -24,10 +24,13 @@ const BOOTSTRAP = [
   { id: 'inventory', agent: 'factory-inventory', done: (t: string) => existsSync(join(t, BACKLOG)) },
 ] as const;
 
+const branchRule = (branch: string): string =>
+  `All migration work happens on the branch \`${branch}\` (it replaces \`main\` only at cutover). Create your branch from \`origin/${branch}\` and open pull requests against it (\`gh pr create --base ${branch}\`). Never commit to, push to or open pull requests against \`main\`.`;
+
 const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: string, meta: CostMeta, prompt: string): Promise<void> =>
   runAgent({
     agent,
-    prompt,
+    prompt: `${prompt}\n\n${branchRule(ctx.config.target.branch)}`,
     title,
     meta,
     costs: { ledger: ctx.paths.costs, pricing: ctx.config.pricing ?? {}, chainGapMinutes: ctx.config.quota?.chainGapMinutes ?? 90 },
@@ -80,7 +83,7 @@ const handlePr = async (ctx: Ctx, pr: Pr, kind: PrKind): Promise<Outcome> => {
   ].join('');
   comment(config.target.repo, pr.number, [`### Factory gates: ${passed ? 'all passed' : 'failed'}`, ...results.map((r) => r.report), costLine].join('\n\n'), paths.target);
   if (passed) {
-    merge(config.target.repo, pr.number, paths.target);
+    merge(config.target.repo, pr, config.target.branch, paths.target);
     journal(paths.state, 'merged', { pr: pr.number, title: pr.title });
     return 'continue';
   }
@@ -118,15 +121,23 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
     state.blocked = null;
   }
 
-  if (isEmptyRepo(paths.target)) {
-    must('git', ['commit', '--allow-empty', '-m', 'chore: start the migration factory'], paths.target);
-    must('git', ['push', '-u', 'origin', `HEAD:${config.target.defaultBranch}`], paths.target);
+  const branch = config.target.branch;
+  if (ensureBranch(paths.target, branch, config.legacy.ref)) {
+    journal(paths.state, 'branch-created', { branch, from: config.legacy.ref });
   }
-  syncDefaultBranch(paths.target, config.target.defaultBranch);
+  syncBranch(paths.target, branch);
 
-  const open = openPrs(repo, paths.target)
+  const factoryPrs = openPrs(repo, paths.target)
     .map((pr) => ({ pr, kind: prKind(pr.title) }))
-    .filter((p): p is { pr: Pr; kind: PrKind } => p.kind !== null)
+    .filter((p): p is { pr: Pr; kind: PrKind } => p.kind !== null);
+  factoryPrs
+    .filter(({ pr }) => pr.baseRefName !== branch)
+    .forEach(({ pr }) => {
+      retarget(repo, pr.number, branch, paths.target);
+      journal(paths.state, 'retargeted', { pr: pr.number, from: pr.baseRefName, to: branch });
+    });
+  const open = factoryPrs
+    .map(({ pr, kind }) => ({ pr: { ...pr, baseRefName: branch }, kind }))
     .sort((a, b) => a.pr.number - b.pr.number);
   if (open.length) {
     return handlePr(ctx, open[0].pr, open[0].kind);
@@ -221,11 +232,12 @@ const runLoop = async (ctx: Ctx, opts: { once: boolean }): Promise<Outcome | 'bu
 
 const status = (ctx: Ctx): void => {
   const { paths, config, state } = ctx;
-  syncDefaultBranch(paths.target, config.target.defaultBranch);
+  ensureBranch(paths.target, config.target.branch, config.legacy.ref);
+  syncBranch(paths.target, config.target.branch);
   const items = existsSync(join(paths.target, BACKLOG)) ? readBacklog(paths.target) : [];
   const done = items.filter((i) => i.status === '-' || isArchived(paths.target, i.changeId));
   const current = nextItem(paths.target);
-  console.log(`Target: ${config.target.repo}`);
+  console.log(`Target: ${config.target.repo}, branch ${config.target.branch} (legacy: ${config.legacy.ref})`);
   console.log(`Bootstrap: ${BOOTSTRAP.map((s) => `${s.id} ${s.done(paths.target) ? 'done' : 'todo'}`).join(', ')}`);
   console.log(`Backlog: ${done.length}/${items.length} increments done`);
   if (current) {
@@ -264,6 +276,8 @@ const main = async (): Promise<void> => {
     prepareWorkspace(paths, { target: config.target.repo, legacy: config.legacy, template: config.template });
     cpSync(paths.gates, join(paths.target, '.factory/gates'), { recursive: true });
     cpSync(join(paths.factory, 'templates'), join(paths.target, '.factory/templates'), { recursive: true });
+    const openspecConfig = join(paths.target, '.factory/templates/openspec-config.yaml');
+    writeFileSync(openspecConfig, readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch));
     copyFileSync(configFile, join(paths.target, '.factory/factory.json'));
     if (command === 'status') return status(ctx);
     const outcome = await runLoop(ctx, { once: command === 'once' });

@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { ensureBranch } from './git.ts';
 import { join } from 'node:path';
 import { BACKLOG, changeIdFor, nextItem, readBacklog, readTasks } from './backlog.ts';
 import { itemOf, prKind } from './pr.ts';
@@ -129,4 +131,29 @@ test('a subscription model without a price takes the list price of the same mode
   assert.deepEqual(prices.get('claude-agent/opus'), { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 });
   assert.equal(prices.get('claude-agent/claude-haiku-4-5-20251001')?.output, 5);
   assert.equal(prices.has('claude-agent/mystery'), false);
+});
+
+test('starts the migration branch from the legacy ref with only the license, once', () => {
+  const root = mkdtempSync(join(tmpdir(), 'factory-git-'));
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+  git(root, 'clone', '-q', join(root, 'origin.git'), 'legacy');
+  const legacy = join(root, 'legacy');
+  ['LICENSE', 'server/pom.xml', 'client/src/main.ts', 'AGENTS.md'].forEach((f) => {
+    mkdirSync(join(legacy, f, '..'), { recursive: true });
+    writeFileSync(join(legacy, f), f);
+  });
+  git(legacy, 'add', '-A');
+  git(legacy, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'legacy');
+  git(legacy, 'push', '-q', 'origin', 'main');
+  git(root, 'clone', '-q', join(root, 'origin.git'), 'target');
+  const target = join(root, 'target');
+  git(target, 'config', 'user.name', 't');
+  git(target, 'config', 'user.email', 't@example.com');
+
+  assert.equal(ensureBranch(target, 'rewrite', 'main'), true);
+  assert.equal(git(target, 'ls-tree', '-r', '--name-only', 'origin/rewrite'), 'LICENSE');
+  assert.equal(git(target, 'merge-base', '--is-ancestor', 'origin/main', 'origin/rewrite') === '', true);
+  assert.equal(git(target, 'ls-tree', '-r', '--name-only', 'origin/main').split('\n').length, 4);
+  assert.equal(ensureBranch(target, 'rewrite', 'main'), false);
 });
