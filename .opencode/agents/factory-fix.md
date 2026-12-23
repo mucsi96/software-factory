@@ -22,6 +22,16 @@ factory's gates. Its branch is checked out. Nobody will answer questions.
 6. Commit on the same branch and push (no force push). Update the PR body if the change summary
    or screenshots changed. Add a PR comment listing each finding and how it was resolved.
 
+## Merge conflicts
+
+If the findings say the branch conflicts with its base (or `git merge-base --is-ancestor
+origin/<base> HEAD` fails and the gates need the newer base), bring the base in first:
+`git fetch origin && git merge origin/<base>`. Always a merge commit: never rebase, squash or
+force push. Resolve every conflict by understanding both sides; the base was already gated and
+merged, so keep its behavior and re-apply this PR's intent on top of it. Don't resolve by taking
+one side wholesale. Then rerun the checks this PR needs, commit the merge and push, and mention
+in the PR comment which files conflicted and how you resolved them.
+
 ## Review comments
 
 Reviewers (people, and bots like Codex) are never ignored. The `comments` gate lists every

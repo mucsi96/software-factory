@@ -90,5 +90,13 @@ export const block = (repo: string, pr: Pr, reason: string, cwd: string): string
   );
 };
 
+/** Whether GitHub can merge the PR into its base. GitHub computes it lazily, so UNKNOWN is retried a few times. */
+export const mergeable = async (repo: string, pr: number, cwd: string, tries = 10): Promise<'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'> => {
+  const state = must('gh', ['pr', 'view', String(pr), '--repo', repo, '--json', 'mergeable', '--jq', '.mergeable'], cwd) as 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+  if (state !== 'UNKNOWN' || tries <= 1) return state;
+  await sleep(6000);
+  return mergeable(repo, pr, cwd, tries - 1);
+};
+
 export const prState = (repo: string, pr: number, cwd: string): 'OPEN' | 'MERGED' | 'CLOSED' =>
   must('gh', ['pr', 'view', String(pr), '--repo', repo, '--json', 'state', '--jq', '.state'], cwd) as 'OPEN' | 'MERGED' | 'CLOSED';

@@ -6,7 +6,7 @@ import type { Config, Paths, PrKind } from './config.ts';
 import { loadConfig } from './config.ts';
 import { checkoutPr, ensureBranch, prepareWorkspace, syncBranch } from './git.ts';
 import type { Pr } from './github.ts';
-import { block, comment, merge, openPrs, prState, retarget } from './github.ts';
+import { block, comment, merge, openPrs, prState, mergeable, retarget } from './github.ts';
 import { runGates } from './gates.ts';
 import { describeEvent, runAgent } from './opencode.ts';
 import { costReport, itemCost, lastReadings, percent, quotaNow, readLedger, sumQuota, usd, windowLabel } from './costs.ts';
@@ -65,8 +65,17 @@ const expectPr = (ctx: Ctx, prefix: string, stage: string): Outcome => {
 };
 
 const handlePr = async (ctx: Ctx, pr: Pr, kind: PrKind): Promise<Outcome> => {
-  const { config, paths, state } = ctx;
+  const { config, paths } = ctx;
   checkoutPr(paths.target, config.target.repo, pr.number);
+  if ((await mergeable(config.target.repo, pr.number, paths.target)) === 'CONFLICTING') {
+    // CI doesn't even run on a conflicting PR, so gating it would only wait for nothing.
+    journal(paths.state, 'conflict', { pr: pr.number, title: pr.title });
+    return fixPr(ctx, pr, kind, [
+      '#### Merge conflict',
+      '',
+      `The branch conflicts with \`${pr.baseRefName}\`, which moved on since the PR was opened. Merge \`origin/${pr.baseRefName}\` into the branch (a merge commit: never rebase or force push), resolve every conflict keeping the intent of both sides, rerun the checks and push. If both sides changed the same behavior differently, the merged \`${pr.baseRefName}\` (already gated) wins, and this PR's change is re-applied on top of it.`,
+    ].join('\n'), ['conflict']);
+  }
   journal(paths.state, 'gating', { pr: pr.number, kind, title: pr.title, url: pr.url });
   const results = await runGates(kind, pr, config, paths);
   const passed = results.length === config.gates[kind].length && results.every((r) => r.pass);
@@ -85,15 +94,22 @@ const handlePr = async (ctx: Ctx, pr: Pr, kind: PrKind): Promise<Outcome> => {
     journal(paths.state, 'merged', { pr: pr.number, title: pr.title });
     return 'continue';
   }
+  const failing = results.filter((r) => !r.pass);
+  return fixPr(ctx, pr, kind, failing.map((r) => r.report).join('\n\n'), failing.map((r) => r.gate));
+};
+
+/** A fix session for a PR that failed its gates or conflicts with its base; blocks after maxFixAttempts. */
+const fixPr = async (ctx: Ctx, pr: Pr, kind: PrKind, findings: string, failed: string[]): Promise<Outcome> => {
+  const { config, paths, state } = ctx;
   const key = String(pr.number);
   const attempts = state.fixAttempts[key] ?? 0;
   if (attempts >= config.budget.maxFixAttempts) {
-    return stop(ctx, pr, `Gates still fail after ${attempts} fix attempts.\n\n${results.filter((r) => !r.pass).map((r) => r.report).join('\n\n')}`);
+    return stop(ctx, pr, `Still failing after ${attempts} fix attempts.\n\n${findings}`);
   }
   state.fixAttempts[key] = attempts + 1;
-  const failing = results.filter((r) => !r.pass).map((r) => r.report).join('\n\n');
-  writeFileSync(join(paths.out, 'findings.md'), failing);
-  journal(paths.state, 'fixing', { pr: pr.number, title: pr.title, attempt: attempts + 1, failed: results.filter((r) => !r.pass).map((r) => r.gate) });
+  mkdirSync(paths.out, { recursive: true });
+  writeFileSync(join(paths.out, 'findings.md'), findings);
+  journal(paths.state, 'fixing', { pr: pr.number, title: pr.title, attempt: attempts + 1, failed });
   await session(
     ctx,
     'factory-fix',
@@ -102,7 +118,7 @@ const handlePr = async (ctx: Ctx, pr: Pr, kind: PrKind): Promise<Outcome> => {
     { stage: `fix:${kind}`, item: itemOf(pr.title), pr: pr.number },
     [
       `Fix pull request #${pr.number} "${pr.title}" (${pr.url}), a ${kind} pull request. Its branch \`${pr.headRefName}\` is checked out.`,
-      `This is fix attempt ${attempts + 1} of ${config.budget.maxFixAttempts}. The gate findings are in \`.factory/out/findings.md\` and in the PR comments.`,
+      `This is fix attempt ${attempts + 1} of ${config.budget.maxFixAttempts}. What to fix (failed gates or a merge conflict) is in \`.factory/out/findings.md\`; gate reports are also in the PR comments.`,
     ].join('\n'),
   );
   journal(paths.state, 'fixed', { pr: pr.number, attempt: attempts + 1 });

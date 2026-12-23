@@ -78,6 +78,11 @@ is a gate pipeline that fails closed.
   thread and resolves it, or answers a top-level comment with `<!-- factory-addressed: <id> -->`.
   Comments by the factory itself carry `<!-- software-factory -->` and are skipped. Gate agents
   can't comment or resolve threads.
+- **Merge conflicts are fixed, not gated.** Before gating, the orchestrator asks GitHub whether
+  the PR can merge. If it conflicts with `rewrite` (another PR merged first), CI wouldn't even run,
+  so it skips the gates and starts a fix session instead. The session merges `origin/rewrite` into
+  the branch (a merge commit, never a rebase or force push) and resolves the conflicts, keeping
+  the already-merged behavior. This counts as a fix attempt; then the PR is gated as usual.
 - **Fail closed, stop loudly.** A gate that can't verify something fails. When fixes run out, the
   factory labels the PR, opens an issue (GitHub notifies you) and stops. Merge or close that PR
   (after fixing it yourself if you like), and the next run continues.
