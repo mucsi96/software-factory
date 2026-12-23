@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CostMeta, Price } from './costs.ts';
 import { recordSession, usd } from './costs.ts';
-import { runLogged, sleep } from './sh.ts';
+import { run, runLogged, sleep } from './sh.ts';
 
 export type Verdict = {
   verdict: 'pass' | 'fail';
@@ -73,7 +73,20 @@ const sessionIdFrom = (log: string): string | null => {
   }
 };
 
-/** Runs an agent session (with retries) and returns the log of the attempt that finished. */
+/**
+ * A session that was killed or crashed can leave the checkout's test pod running. Every session
+ * starts without one, using the project's own teardown (it stops only this checkout's pod).
+ */
+const stopTestPod = (cwd: string): void => {
+  const script = join(cwd, 'scripts/pod_down.sh');
+  if (existsSync(script)) run('bash', [script], cwd);
+};
+
+/**
+ * Runs an agent session and returns the log of the attempt that finished. Every attempt is a new,
+ * independent OpenCode session (`opencode run` without --session/--continue/--fork): fresh context,
+ * one prompt, no memory of earlier stages beyond what is in the repository.
+ */
 export const runAgent = async (spec: AgentRun): Promise<string> => {
   mkdirSync(spec.logs, { recursive: true });
   const args = [
@@ -87,6 +100,7 @@ export const runAgent = async (spec: AgentRun): Promise<string> => {
     spec.prompt,
   ];
   const attempt = async (n: number): Promise<string> => {
+    stopTestPod(spec.cwd);
     const log = join(spec.logs, `${new Date().toISOString().replaceAll(':', '-')}-${spec.agent}.jsonl`);
     const label = spec.agent.replace(/^factory-/, '');
     console.log(`[factory] ${spec.agent} started (log: ${log})`);

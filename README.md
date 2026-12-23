@@ -53,6 +53,15 @@ is a gate pipeline that fails closed.
   <stage>` session with clean context. This is the same workflow as film-tracker's
   `openspec/config.yaml` lifecycle (plan PR, then one checkbox per PR, then an archive PR). The
   only difference is that the factory merges instead of a human.
+- **Every step is a new, clean session.** Each stage, each implementation step, each gate and each
+  fix is its own `opencode run` (no `--session`, `--continue` or `--fork`), so it starts with empty
+  context and one prompt. A retry is a new session too. The only child sessions are subagents an
+  agent starts itself. Before every session the orchestrator also resets the workspace: it fetches
+  and hard-resets the checkout to the merged `rewrite` (or checks out the PR being gated or fixed)
+  and removes untracked files. It also stops the checkout's test pod in case a killed session left
+  one running. Two things persist on purpose: gitignored build caches (`node_modules`,
+  `server/target`), and `.factory/out/`, which is how gate findings and screenshots reach the next
+  session. The verdict file is deleted before every gate.
 - **Independent gates.** Gates run cheapest first and stop at the first failure.
   - Deterministic: CI must be green; nothing can deploy (every deploy job waits for the
     `DEPLOY_ENABLED` repository variable, which only you set); no tests are skipped or deleted.
