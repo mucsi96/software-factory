@@ -39,7 +39,7 @@ the legacy application does, and only then switch production over by merging `re
 
 ## 3. Switch
 
-1. Stop the factory: `systemctl --user disable --now software-factory`.
+1. Stop the factory: `systemctl --user stop software-factory`.
 2. Tag the last legacy commit (`git tag legacy-final main`), stop the legacy writers (scale the
    legacy API deployment to 0) and take a fresh backup.
 3. Set `DEPLOY_ENABLED=true` on the repository, then merge `rewrite` into `main` with a merge commit

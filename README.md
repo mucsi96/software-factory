@@ -143,13 +143,24 @@ It exits only when the backlog is complete.
 
 ### Run it as a service
 
+Install the units once:
+
 ```bash
 mkdir -p ~/.config/systemd/user
 cp systemd/software-factory.service systemd/software-factory-ui.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now software-factory software-factory-ui
-loginctl enable-linger "$USER"     # keep running when you're logged out and after reboots
 ```
+
+Then start it yourself whenever you want it to work. It doesn't start on its own at login or after
+a reboot:
+
+```bash
+systemctl --user start software-factory software-factory-ui
+```
+
+It keeps running in the background after you close the terminal, as long as you are logged in
+(an open SSH or VS Code session is enough). To keep it running after you log out completely, use
+`sudo loginctl enable-linger $USER`.
 
 ### Dashboard
 
@@ -172,8 +183,9 @@ on `127.0.0.1` only. From another machine, forward the port (`ssh -L 4545:127.0.
 Code's remote port forwarding works too) or set `ui.host` in `factory.json`. It has no login, so
 don't expose it publicly.
 
-`systemctl --user stop software-factory` stops it (killing the current agent session). Starting it
-again resumes from the repository's state; nothing is lost but the interrupted session's work.
+`systemctl --user stop software-factory software-factory-ui` stops it (killing the current agent
+session). Starting it again resumes from the repository's state; nothing is lost but the
+interrupted session's work.
 
 ### Commands
 
