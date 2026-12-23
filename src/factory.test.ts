@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { ensureBranch } from './git.ts';
 import { describeEvent, readVerdict } from './opencode.ts';
+import { openItems, pendingReviewers } from './comments.ts';
 import { join } from 'node:path';
 import { BACKLOG, changeIdFor, nextItem, readBacklog, readTasks } from './backlog.ts';
 import { itemOf, prKind } from './pr.ts';
@@ -181,4 +182,36 @@ test('takes the verdict from the final message when the gate could not write its
   assert.equal(readVerdict(join(dir, 'out'), 'review', null).verdict, 'fail');
   writeFileSync(log, JSON.stringify({ type: 'text', part: { text: text.replace('"minor"', '"major"') } }));
   assert.equal(readVerdict(join(dir, 'out'), 'review', log).verdict, 'fail');
+});
+
+test('comments gate: unresolved threads and unanswered human comments stay open; bots and the factory are skipped', () => {
+  const c = (id: number, login: string, type: string, body: string) => ({ databaseId: id, author: { login, __typename: type }, body, url: `u${id}`, createdAt: '2026-12-23T10:00:00Z' });
+  const d = {
+    number: 573,
+    url: 'x',
+    createdAt: '2026-12-23T10:00:00Z',
+    reviewThreads: {
+      nodes: [
+        { id: 'T1', isResolved: false, isOutdated: false, path: 'spec.md', line: 100, comments: { nodes: [c(1, 'chatgpt-codex-connector', 'Bot', 'P2: move the assertion')] } },
+        { id: 'T2', isResolved: true, isOutdated: false, path: 'a.rs', line: 1, comments: { nodes: [c(2, 'mucsi96', 'User', 'done?')] } },
+      ],
+    },
+    comments: {
+      nodes: [
+        c(10, 'chatgpt-codex-connector', 'Bot', '<!-- codex-review-state:v1 {"code_review":{"status":"completed"}} -->'),
+        c(11, 'mucsi96', 'User', '### Factory gates: all passed'),
+        c(12, 'mucsi96', 'User', 'Please also keep the old URL.'),
+        c(13, 'mucsi96', 'User', 'And rename the route.'),
+        c(14, 'mucsi96', 'User', '<!-- software-factory -->\nKept it. <!-- factory-addressed: 13 -->'),
+      ],
+    },
+    reviews: { nodes: [{ ...c(20, 'chatgpt-codex-connector', 'Bot', 'receipt'), state: 'COMMENTED' }] },
+  };
+  assert.deepEqual(openItems(d).map((o) => `${o.kind}:${o.id}`), ['thread:T1', 'comment:12']);
+  assert.deepEqual(pendingReviewers(d, ['chatgpt-codex-connector'], 20), []);
+  const running = { ...d, comments: { nodes: [c(10, 'chatgpt-codex-connector', 'Bot', '<!-- codex-review-state:v1 {"code_review":{"status":"in_progress"}} -->')] }, reviews: { nodes: [] } };
+  assert.deepEqual(pendingReviewers(running, ['chatgpt-codex-connector'], 20), ['chatgpt-codex-connector']);
+  const silent = { ...d, comments: { nodes: [] }, reviews: { nodes: [] } };
+  assert.deepEqual(pendingReviewers(silent, ['chatgpt-codex-connector'], 20, Date.parse('2026-12-23T10:05:00Z')), ['chatgpt-codex-connector']);
+  assert.deepEqual(pendingReviewers(silent, ['chatgpt-codex-connector'], 20, Date.parse('2026-12-23T10:30:00Z')), []);
 });

@@ -30,8 +30,8 @@ is a gate pipeline that fails closed.
    └──────────┘         └───────────┘         └───────────┘       └──────────┘
         │                     │                     │                   │
         ▼                     ▼                     ▼                   ▼
-   gates: ci, spec      gates: ci, deploy-guard, test-guard,        gates: ci,
-                        review, parity                              openspec-validate
+   gates: ci,           gates: ci, comments, deploy-guard,          gates: ci, comments,
+   comments, spec       test-guard, review, parity                  openspec-validate
         │
         ├─ all pass ──► orchestrator merges (always a merge commit, never squash or rebase), deletes the branch, next stage starts in a new session
         └─ fail ──────► findings posted on the PR ─► `fix` session (max 3) ─► gates again
@@ -63,11 +63,21 @@ is a gate pipeline that fails closed.
   `server/target`), and `.factory/out/`, which is how gate findings and screenshots reach the next
   session. The verdict file is deleted before every gate.
 - **Independent gates.** Gates run cheapest first and stop at the first failure.
-  - Deterministic: CI must be green; nothing can deploy (every deploy job waits for the
+  - Deterministic: CI must be green; every review comment is answered (below); nothing can deploy (every deploy job waits for the
     `DEPLOY_ENABLED` repository variable, which only you set); no tests are skipped or deleted.
   - Agents: a spec gate for plans; a review gate for correctness, data safety, security and the
     skills; a parity gate for ported-test integrity and side-by-side visual parity.
   - Gates may use a different model family than the authors (`models.gate`), so their blind spots differ.
+- **Review comments are never ignored.** The `comments` gate first waits for the review bots in
+  `comments.waitFor` (Codex: until its review-state comment says completed, or up to
+  `comments.waitMinutes` after the PR opened if it hasn't shown up). It then fails while any review
+  thread is unresolved, from a person or a bot, whatever its priority. It also fails while a
+  person's top-level comment or review has no reply. Threads left open on already merged PRs of
+  the same change count too, so the next PR of that change fixes them. The fix agent handles each
+  one like a gate finding. It fixes it, or replies with evidence why not. Then it replies in the
+  thread and resolves it, or answers a top-level comment with `<!-- factory-addressed: <id> -->`.
+  Comments by the factory itself carry `<!-- software-factory -->` and are skipped. Gate agents
+  can't comment or resolve threads.
 - **Fail closed, stop loudly.** A gate that can't verify something fails. When fixes run out, the
   factory labels the PR, opens an issue (GitHub notifies you) and stops. Merge or close that PR
   (after fixing it yourself if you like), and the next run continues.

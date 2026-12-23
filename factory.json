@@ -45,15 +45,18 @@
   "gates": {
     "bootstrap": [
       "ci",
+      "comments",
       "deploy-guard",
       "review"
     ],
     "plan": [
       "ci",
+      "comments",
       "spec"
     ],
     "step": [
       "ci",
+      "comments",
       "deploy-guard",
       "test-guard",
       "review",
@@ -61,11 +64,18 @@
     ],
     "archive": [
       "ci",
+      "comments",
       "openspec-validate"
     ]
   },
   "ui": {
     "host": "127.0.0.1",
     "port": 4545
+  },
+  "comments": {
+    "waitFor": [
+      "chatgpt-codex-connector"
+    ],
+    "waitMinutes": 20
   }
 }

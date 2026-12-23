@@ -14,6 +14,7 @@ permissions:
   - { action: shell, resource: "gh pr create*", effect: deny }
   - { action: shell, resource: "gh pr edit*", effect: deny }
   - { action: shell, resource: "gh pr comment*", effect: deny }
+  - { action: shell, resource: "gh api graphql*", effect: deny }
   - { action: shell, resource: "gh pr review*", effect: deny }
   - { action: shell, resource: "gh pr close*", effect: deny }
   - { action: shell, resource: "gh issue*", effect: deny }

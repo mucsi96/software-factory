@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { Config, Paths, PrKind } from './config.ts';
 import type { Pr } from './github.ts';
 import { waitForChecks } from './github.ts';
+import { commentsGate } from './comments.ts';
 import { clearVerdict, formatVerdict, readVerdict, runAgent } from './opencode.ts';
 import { itemOf } from './pr.ts';
 import { run } from './sh.ts';
@@ -53,6 +54,14 @@ export const runGate = async (gate: string, kind: PrKind, pr: Pr, config: Config
   if (gate === 'ci') {
     const r = await waitForChecks(config.target.repo, pr.number, paths.target, config.ci);
     return { gate, pass: r.pass, report: `#### Gate \`ci\`: ${r.pass ? 'PASS' : 'FAIL'}\n${r.findings}` };
+  }
+  if (gate === 'comments') {
+    const r = await commentsGate(config.target.repo, pr, paths.target, {
+      waitFor: config.comments?.waitFor ?? [],
+      waitMinutes: config.comments?.waitMinutes ?? 20,
+      pollSeconds: config.ci.pollSeconds,
+    });
+    return { gate, ...r };
   }
   if (gate === 'openspec-validate') {
     const r = run('openspec', ['validate', '--all', '--strict', '--no-interactive'], paths.target);

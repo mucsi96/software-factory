@@ -1,3 +1,4 @@
+import { FACTORY_MARKER } from './comments.ts';
 import { must, run, sleep } from './sh.ts';
 
 export type Pr = { number: number; title: string; headRefName: string; baseRefName: string; url: string };
@@ -45,7 +46,7 @@ export const waitForChecks = async (
 };
 
 export const comment = (repo: string, pr: number, body: string, cwd: string): void => {
-  must('gh', ['pr', 'comment', String(pr), '--repo', repo, '--body', body], cwd);
+  must('gh', ['pr', 'comment', String(pr), '--repo', repo, '--body', `${FACTORY_MARKER}\n${body}`], cwd);
 };
 
 export const merge = (repo: string, pr: Pr, branch: string, cwd: string): void => {
