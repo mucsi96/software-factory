@@ -1,0 +1,9 @@
+import type { PrKind } from './config.ts';
+
+export const prKind = (title: string): PrKind | null => {
+  if (title.startsWith('factory-bootstrap - ')) return 'bootstrap';
+  if (!/^migrate-f\d+-\S+ - /.test(title)) return null;
+  if (title.endsWith(' - plan')) return 'plan';
+  if (title.endsWith(' - archive')) return 'archive';
+  return 'step';
+};

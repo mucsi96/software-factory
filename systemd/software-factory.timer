@@ -1,0 +1,9 @@
+[Unit]
+Description=Start the software factory every night at the beginning of its schedule window
+
+[Timer]
+OnCalendar=*-*-* 22:05
+Persistent=false
+
+[Install]
+WantedBy=timers.target

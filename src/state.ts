@@ -1,0 +1,23 @@
+import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+export type Blocked = { pr: number; url: string; reason: string; since: string };
+
+export type State = {
+  fixAttempts: Record<string, number>;
+  blocked: Blocked | null;
+};
+
+const empty: State = { fixAttempts: {}, blocked: null };
+
+export const loadState = (file: string): State =>
+  existsSync(file) ? { ...empty, ...(JSON.parse(readFileSync(file, 'utf8')) as State) } : empty;
+
+export const saveState = (file: string, state: State): void =>
+  writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`);
+
+export const journal = (file: string, event: string, data: Record<string, unknown> = {}): void => {
+  const line = JSON.stringify({ at: new Date().toISOString(), event, ...data });
+  appendFileSync(join(dirname(file), 'journal.jsonl'), `${line}\n`);
+  console.log(`[factory] ${event} ${Object.keys(data).length ? JSON.stringify(data) : ''}`);
+};

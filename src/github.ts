@@ -1,0 +1,71 @@
+import { must, run, sleep } from './sh.ts';
+
+export type Pr = { number: number; title: string; headRefName: string; baseRefName: string; url: string };
+
+export const openPrs = (repo: string, cwd: string): Pr[] =>
+  JSON.parse(
+    must(
+      'gh',
+      ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,title,headRefName,baseRefName,url'],
+      cwd,
+    ),
+  ) as Pr[];
+
+type Check = { name: string; bucket: 'pass' | 'fail' | 'pending' | 'skipping' | 'cancel' };
+
+export const waitForChecks = async (
+  repo: string,
+  pr: number,
+  cwd: string,
+  opts: { timeoutMinutes: number; pollSeconds: number; noChecksGraceMinutes: number },
+): Promise<{ pass: boolean; findings: string }> => {
+  const started = Date.now();
+  const elapsedMin = () => (Date.now() - started) / 60_000;
+  const poll = async (): Promise<{ pass: boolean; findings: string }> => {
+    const r = run('gh', ['pr', 'checks', String(pr), '--repo', repo, '--json', 'name,bucket'], cwd);
+    const checks = r.stdout.trim() ? (JSON.parse(r.stdout) as Check[]) : [];
+    const pending = checks.filter((c) => c.bucket === 'pending');
+    const failed = checks.filter((c) => c.bucket === 'fail' || c.bucket === 'cancel');
+    if (failed.length) {
+      return { pass: false, findings: `CI checks failed: ${failed.map((c) => c.name).join(', ')}. Read the failing job logs with \`gh run view --log-failed\`.` };
+    }
+    if (checks.length && !pending.length) {
+      return { pass: true, findings: '' };
+    }
+    if (!checks.length && elapsedMin() > opts.noChecksGraceMinutes) {
+      return { pass: false, findings: 'No CI checks were reported for this pull request.' };
+    }
+    if (elapsedMin() > opts.timeoutMinutes) {
+      return { pass: false, findings: `CI still pending after ${opts.timeoutMinutes} minutes: ${pending.map((c) => c.name).join(', ')}` };
+    }
+    await sleep(opts.pollSeconds * 1000);
+    return poll();
+  };
+  return poll();
+};
+
+export const comment = (repo: string, pr: number, body: string, cwd: string): void => {
+  must('gh', ['pr', 'comment', String(pr), '--repo', repo, '--body', body], cwd);
+};
+
+export const merge = (repo: string, pr: number, cwd: string): void => {
+  must('gh', ['pr', 'merge', String(pr), '--repo', repo, '--squash', '--delete-branch'], cwd);
+};
+
+export const block = (repo: string, pr: Pr, reason: string, cwd: string): string => {
+  run('gh', ['label', 'create', 'factory:blocked', '--repo', repo, '--color', 'B60205', '--force'], cwd);
+  run('gh', ['pr', 'edit', String(pr.number), '--repo', repo, '--add-label', 'factory:blocked'], cwd);
+  comment(repo, pr.number, `### Factory stopped\n\n${reason}\n\nMerge or close this pull request to let the factory continue.`, cwd);
+  return must(
+    'gh',
+    [
+      'issue', 'create', '--repo', repo,
+      '--title', `Factory blocked on #${pr.number}: ${pr.title}`,
+      '--body', `The factory stopped at ${pr.url}.\n\n${reason}\n\nMerge or close the pull request (after fixing it by hand if needed). The next scheduled run continues from there.`,
+    ],
+    cwd,
+  );
+};
+
+export const prState = (repo: string, pr: number, cwd: string): 'OPEN' | 'MERGED' | 'CLOSED' =>
+  must('gh', ['pr', 'view', String(pr), '--repo', repo, '--json', 'state', '--jq', '.state'], cwd) as 'OPEN' | 'MERGED' | 'CLOSED';

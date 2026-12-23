@@ -1,0 +1,12 @@
+# User unit: copy to ~/.config/systemd/user/ (see README "Schedule").
+[Unit]
+Description=Software factory: one unattended run of the migration pipeline
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/software-factory
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/node src/factory.ts run
+# The orchestrator stops by itself at the end of the schedule window or the budget; this is a backstop.
+TimeoutStartSec=11h

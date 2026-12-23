@@ -1,0 +1,53 @@
+{
+  "name": "learn-language-to-rust-react",
+  "legacy": {
+    "repo": "mucsi96/learn-language",
+    "ref": "main"
+  },
+  "template": {
+    "repo": "mucsi96/film-tracker",
+    "ref": "main"
+  },
+  "target": {
+    "repo": "mucsi96/learn-language-next",
+    "defaultBranch": "main"
+  },
+  "db": {
+    "schema": "learn_language",
+    "postgresImage": "docker.io/library/postgres:17.5-bullseye",
+    "legacyChangelogDir": "server/src/main/resources",
+    "legacyChangelogFile": "db/changelog/db.changelog-master.yaml",
+    "liquibaseImage": "docker.io/liquibase/liquibase:4.33"
+  },
+  "workDir": "work",
+  "models": {
+    "author": "github-copilot/claude-opus-5.6",
+    "implement": "github-copilot/claude-opus-5.6",
+    "gate": "github-copilot/gpt-6.3-astra"
+  },
+  "opencode": {
+    "archiveSessions": true
+  },
+  "budget": {
+    "maxCyclesPerRun": 40,
+    "maxHoursPerRun": 9,
+    "sessionTimeoutMinutes": 90,
+    "maxFixAttempts": 3,
+    "maxAgentRetries": 2
+  },
+  "schedule": {
+    "windowStart": "22:00",
+    "windowEnd": "07:00"
+  },
+  "ci": {
+    "timeoutMinutes": 75,
+    "pollSeconds": 30,
+    "noChecksGraceMinutes": 5
+  },
+  "gates": {
+    "bootstrap": ["ci", "deploy-guard", "migration-guard", "schema-diff", "review"],
+    "plan": ["ci", "spec"],
+    "step": ["ci", "deploy-guard", "migration-guard", "schema-diff", "test-guard", "review", "parity"],
+    "archive": ["ci", "openspec-validate"]
+  }
+}
