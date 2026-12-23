@@ -234,7 +234,7 @@ const status = (ctx: Ctx): void => {
   const { paths, config, state } = ctx;
   ensureBranch(paths.target, config.target.branch, config.legacy.ref);
   syncBranch(paths.target, config.target.branch);
-  const items = existsSync(join(paths.target, BACKLOG)) ? readBacklog(paths.target) : [];
+  const items = readBacklog(paths.target);
   const done = items.filter((i) => i.status === '-' || isArchived(paths.target, i.changeId));
   const current = nextItem(paths.target);
   console.log(`Target: ${config.target.repo}, branch ${config.target.branch} (legacy: ${config.legacy.ref})`);

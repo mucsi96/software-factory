@@ -18,7 +18,7 @@ export const changeIdFor = (id: string, capability: string): string =>
   `migrate-${id.toLowerCase()}-${capability.replaceAll('/', '-')}`;
 
 export const readBacklog = (target: string): Item[] =>
-  readFileSync(join(target, BACKLOG), 'utf8')
+  (existsSync(join(target, BACKLOG)) ? readFileSync(join(target, BACKLOG), 'utf8') : '')
     .split('\n')
     .map((line) => ITEM.exec(line.trim()))
     .filter((m): m is RegExpExecArray => m !== null)

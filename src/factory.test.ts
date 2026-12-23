@@ -157,3 +157,9 @@ test('starts the migration branch from the legacy ref with only the license, onc
   assert.equal(git(target, 'ls-tree', '-r', '--name-only', 'origin/main').split('\n').length, 4);
   assert.equal(ensureBranch(target, 'rewrite', 'main'), false);
 });
+
+test('a missing backlog (before the inventory stage) is an empty backlog', () => {
+  const dir = repo({});
+  assert.deepEqual(readBacklog(dir), []);
+  assert.equal(nextItem(dir), null);
+});
