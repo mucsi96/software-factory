@@ -25,7 +25,7 @@ type Ctx = { config: Config; paths: Paths; state: State };
 const branchRule = (branch: string): string =>
   `All migration work happens on the branch \`${branch}\` (it replaces \`main\` only at cutover). Create your branch from \`origin/${branch}\` and open pull requests against it (\`gh pr create --base ${branch}\`). Never commit to, push to or open pull requests against \`main\`.`;
 
-const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: string, meta: CostMeta, prompt: string): Promise<void> =>
+const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: string, meta: CostMeta, prompt: string): Promise<string> =>
   runAgent({
     agent,
     prompt: `${prompt}\n\n${branchRule(ctx.config.target.branch)}`,

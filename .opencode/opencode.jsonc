@@ -29,9 +29,9 @@
     { "action": "shell", "resource": "*pull_kubeconfig*", "effect": "deny" },
     { "action": "shell", "resource": "podman system reset*", "effect": "deny" },
     { "action": "shell", "resource": "podman system prune*", "effect": "deny" },
-    { "action": "edit", "resource": "**/.factory/legacy/**", "effect": "deny" },
-    { "action": "edit", "resource": "**/.factory/template/**", "effect": "deny" },
-    { "action": "edit", "resource": "**/.factory/gates/**", "effect": "deny" },
+    { "action": "edit", "resource": "*.factory/legacy/*", "effect": "deny" },
+    { "action": "edit", "resource": "*.factory/template/*", "effect": "deny" },
+    { "action": "edit", "resource": "*.factory/gates/*", "effect": "deny" },
     { "action": "question", "resource": "*", "effect": "deny" }
   ]
 }

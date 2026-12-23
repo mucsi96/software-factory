@@ -4,7 +4,7 @@ mode: primary
 color: "#c0392b"
 permissions:
   - { action: edit, resource: "*", effect: deny }
-  - { action: edit, resource: "**/.factory/out/**", effect: allow }
+  - { action: edit, resource: "*.factory/out/*", effect: allow }
   - { action: shell, resource: "git commit*", effect: deny }
   - { action: shell, resource: "git push*", effect: deny }
   - { action: shell, resource: "git checkout*", effect: deny }

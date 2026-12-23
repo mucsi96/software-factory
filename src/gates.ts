@@ -28,7 +28,7 @@ const scriptGate = (gate: string, pr: Pr, config: Config, paths: Paths): GateRes
 
 const agentGate = async (gate: string, kind: PrKind, pr: Pr, config: Config, paths: Paths): Promise<GateResult> => {
   clearVerdict(paths.out);
-  await runAgent({
+  const log = await runAgent({
     agent: AGENT_GATES[gate],
     cwd: paths.target,
     title: `factory gate ${gate} #${pr.number}`,
@@ -45,7 +45,7 @@ const agentGate = async (gate: string, kind: PrKind, pr: Pr, config: Config, pat
       'Write your verdict to `.factory/out/verdict.json` as the factory-gate skill says, then stop.',
     ].join('\n'),
   });
-  const verdict = readVerdict(paths.out, gate);
+  const verdict = readVerdict(paths.out, gate, log);
   return { gate, pass: verdict.verdict === 'pass', report: formatVerdict(gate, verdict) };
 };
 

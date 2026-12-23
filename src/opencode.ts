@@ -73,7 +73,8 @@ const sessionIdFrom = (log: string): string | null => {
   }
 };
 
-export const runAgent = async (spec: AgentRun): Promise<void> => {
+/** Runs an agent session (with retries) and returns the log of the attempt that finished. */
+export const runAgent = async (spec: AgentRun): Promise<string> => {
   mkdirSync(spec.logs, { recursive: true });
   const args = [
     'run',
@@ -85,7 +86,7 @@ export const runAgent = async (spec: AgentRun): Promise<void> => {
     ...(spec.model ? ['--model', spec.model] : []),
     spec.prompt,
   ];
-  const attempt = async (n: number): Promise<void> => {
+  const attempt = async (n: number): Promise<string> => {
     const log = join(spec.logs, `${new Date().toISOString().replaceAll(':', '-')}-${spec.agent}.jsonl`);
     const label = spec.agent.replace(/^factory-/, '');
     console.log(`[factory] ${spec.agent} started (log: ${log})`);
@@ -99,7 +100,7 @@ export const runAgent = async (spec: AgentRun): Promise<void> => {
       console.log(`[factory] ${spec.agent} ${sessionID}: ${usd(cost.apiCost)} API-equivalent (${cost.sessions.length} sessions)`);
     }
     if (code === 0) {
-      return;
+      return log;
     }
     if (timedOut || n >= spec.retries) {
       throw new Error(`opencode agent ${spec.agent} ${timedOut ? 'timed out' : `exited with ${code}`}; log: ${log}`);
@@ -114,13 +115,32 @@ export const verdictPath = (out: string): string => join(out, 'verdict.json');
 
 export const clearVerdict = (out: string): void => rmSync(verdictPath(out), { force: true });
 
-export const readVerdict = (out: string, gate: string): Verdict => {
+/** The last ```json block with a "verdict" key in the agent's messages, if the verdict file is missing. */
+export const verdictFromMessages = (log: string): string | null => {
+  const texts = existsSync(log)
+    ? readFileSync(log, 'utf8')
+        .split('\n')
+        .flatMap((l) => {
+          try {
+            const e = JSON.parse(l) as RunEvent;
+            return e.type === 'text' && e.part?.text ? [e.part.text] : [];
+          } catch {
+            return [];
+          }
+        })
+    : [];
+  const blocks = texts.flatMap((t) => [...t.matchAll(/```(?:json)?\s*\n(\{[\s\S]*?\})\s*\n```/g)].map((m) => m[1]));
+  return blocks.filter((b) => b.includes('"verdict"')).at(-1) ?? null;
+};
+
+export const readVerdict = (out: string, gate: string, log: string | null = null): Verdict => {
   const file = verdictPath(out);
-  if (!existsSync(file)) {
+  const raw = existsSync(file) ? readFileSync(file, 'utf8') : log ? verdictFromMessages(log) : null;
+  if (!raw) {
     return { verdict: 'fail', summary: `Gate ${gate} wrote no verdict.`, findings: [] };
   }
   try {
-    const v = JSON.parse(readFileSync(file, 'utf8')) as Verdict;
+    const v = JSON.parse(raw) as Verdict;
     const blockers = v.findings.filter((f) => f.severity !== 'minor');
     return v.verdict === 'pass' && blockers.length === 0 ? v : { ...v, verdict: 'fail' };
   } catch (e) {

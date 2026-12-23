@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { ensureBranch } from './git.ts';
-import { describeEvent } from './opencode.ts';
+import { describeEvent, readVerdict } from './opencode.ts';
 import { join } from 'node:path';
 import { BACKLOG, changeIdFor, nextItem, readBacklog, readTasks } from './backlog.ts';
 import { itemOf, prKind } from './pr.ts';
@@ -170,4 +170,15 @@ test('describes agent events in one short line', () => {
   assert.equal(describeEvent(JSON.stringify({ type: 'text', part: { text: 'Skills installed.' } })), 'Skills installed.');
   assert.equal(describeEvent(JSON.stringify({ type: 'step_finish' })), null);
   assert.equal(describeEvent('not json'), null);
+});
+
+test('takes the verdict from the final message when the gate could not write its file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-'));
+  const log = join(dir, 'gate.jsonl');
+  const text = 'I could not save it. Here it is:\n\n```json\n{ "verdict": "pass", "summary": "ok", "findings": [{ "severity": "minor", "issue": "nit" }] }\n```\n';
+  writeFileSync(log, [JSON.stringify({ type: 'step_start' }), JSON.stringify({ type: 'text', part: { text } })].join('\n'));
+  assert.equal(readVerdict(join(dir, 'out'), 'review', log).verdict, 'pass');
+  assert.equal(readVerdict(join(dir, 'out'), 'review', null).verdict, 'fail');
+  writeFileSync(log, JSON.stringify({ type: 'text', part: { text: text.replace('"minor"', '"major"') } }));
+  assert.equal(readVerdict(join(dir, 'out'), 'review', log).verdict, 'fail');
 });
