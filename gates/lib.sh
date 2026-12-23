@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared helpers for the gate scripts. Source it; don't run it.
 
 : "${DB_SCHEMA:?DB_SCHEMA is required}"

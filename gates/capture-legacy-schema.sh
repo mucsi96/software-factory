@@ -13,7 +13,7 @@ out_dir="$3"
 
 pod="factory-liquibase-$$"
 podman pod create --name "$pod" >/dev/null
-trap "podman pod rm -f $pod >/dev/null 2>&1 || true" EXIT
+trap 'podman pod rm -f "$pod" >/dev/null 2>&1 || true' EXIT
 podman run -d --pod "$pod" --name "$pod-pg" -e POSTGRES_PASSWORD=postgres "$POSTGRES_IMAGE" >/dev/null
 for _ in $(seq 1 60); do
   podman exec "$pod-pg" pg_isready -U postgres -q 2>/dev/null && break
