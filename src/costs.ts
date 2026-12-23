@@ -17,6 +17,12 @@ export type SessionCost = {
 
 export type CostMeta = { stage: string; item: string | null; pr: number | null };
 
+/** A subscription usage reading the provider sent with a response (Claude: `five_hour`, `seven_day`). */
+export type QuotaSnapshot = { window: string; at: number; utilization: number; resetsAt: number };
+
+/** Share of each subscription window this run consumed (1 = a whole window), and the last readings. */
+export type QuotaUse = { used: Record<string, number>; last: QuotaSnapshot[]; chained: boolean };
+
 export type CostEntry = CostMeta & {
   at: string;
   agent: string;
@@ -27,6 +33,7 @@ export type CostEntry = CostMeta & {
   reportedCost: number;
   apiCost: number;
   unpriced: number;
+  quota: QuotaUse | null;
   error?: string;
 };
 
@@ -37,26 +44,57 @@ type ApiSession = {
   tokens?: { input: number; output: number; reasoning: number; cache: { read: number; write: number } };
 };
 
-type ApiModel = { id: string; providerID: string; cost?: { input: number; output: number; cache?: { read: number; write: number } }[] };
+type ApiMessage = {
+  type: string;
+  time?: { completed?: number; created?: number };
+  native?: { rateLimit?: { unifiedWindows?: Record<string, { utilization: number; resetsAt: number }> } };
+};
+
+type ApiModel = { id: string; providerID: string; name?: string; cost?: { input: number; output: number; cache?: { read: number; write: number } }[] };
 
 const ZERO: Tokens = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
 
 const api = <T>(path: string, cwd: string): T => (JSON.parse(must('opencode', ['api', 'get', path], cwd)) as { data: T }).data;
 
+/** Every item of a paginated list endpoint (pages of at most 200, following `cursor.next`). */
+const apiAll = <T>(path: string, cwd: string, cursor: string | null = null): T[] => {
+  const sep = path.includes('?') ? '&' : '?';
+  const page = JSON.parse(must('opencode', ['api', 'get', `${path}${sep}limit=200${cursor ? `&cursor=${cursor}` : ''}`], cwd)) as {
+    data: T[];
+    cursor?: { next?: string };
+  };
+  return page.data.length === 200 && page.cursor?.next ? [...page.data, ...apiAll<T>(path, cwd, page.cursor.next)] : page.data;
+};
+
 const catalog = new Map<string, Map<string, Price>>();
 
-/** OpenCode's model catalog prices, with factory.json `pricing` overrides on top. */
+const modelName = (m: ApiModel): string => (m.name ?? m.id).replace(/\s*\(.*\)\s*$/, '').toLowerCase();
+
+/**
+ * OpenCode's model catalog prices. A model without a price (for example a subscription provider
+ * like claude-agent) takes the price of a priced model with the same name ("Claude Opus 5.5"),
+ * which is its API list price. factory.json `pricing` overrides both.
+ */
+export const pricesFromCatalog = (models: ApiModel[]): Map<string, Price> => {
+  const priced = models
+    .filter((m) => m.cost?.length)
+    .map((m): [ApiModel, Price] => {
+      const [c] = m.cost ?? [];
+      return [m, { input: c.input, output: c.output, cacheRead: c.cache?.read ?? 0, cacheWrite: c.cache?.write ?? 0 }];
+    });
+  const byName = new Map(priced.map(([m, p]) => [modelName(m), p]));
+  const inherited = models
+    .filter((m) => !m.cost?.length && byName.has(modelName(m)))
+    .map((m): [string, Price] => [`${m.providerID}/${m.id}`, byName.get(modelName(m)) as Price]);
+  return new Map([...inherited, ...priced.map(([m, p]): [string, Price] => [`${m.providerID}/${m.id}`, p])]);
+};
+
+/** Catalog prices with factory.json `pricing` overrides on top. */
 export const priceTable = (cwd: string, overrides: Record<string, Price>): Map<string, Price> => {
   const key = JSON.stringify(overrides);
   const cached = catalog.get(key);
   if (cached) return cached;
-  const fromCatalog = api<ApiModel[]>('/api/model', cwd)
-    .filter((m) => m.cost?.length)
-    .map((m): [string, Price] => {
-      const [c] = m.cost ?? [];
-      return [`${m.providerID}/${m.id}`, { input: c.input, output: c.output, cacheRead: c.cache?.read ?? 0, cacheWrite: c.cache?.write ?? 0 }];
-    });
-  const table = new Map([...fromCatalog, ...Object.entries(overrides)]);
+  const table = new Map([...pricesFromCatalog(api<ApiModel[]>('/api/model', cwd)), ...Object.entries(overrides)]);
   catalog.set(key, table);
   return table;
 };
@@ -87,17 +125,68 @@ const sessionTree = (id: string, parentID: string | null, cwd: string, prices: M
   const model = s.model ? `${s.model.providerID}/${s.model.id}` : 'unknown';
   const tokens = toTokens(s.tokens);
   const self: SessionCost = { id, parentID, model, tokens, reportedCost: s.cost ?? 0, apiCost: apiCost(tokens, prices.get(model)) };
-  const children = api<ApiSession[]>(`/api/session?parentID=${id}&limit=500`, cwd);
+  const children = apiAll<ApiSession>(`/api/session?parentID=${id}`, cwd);
   return [self, ...children.flatMap((c) => sessionTree(c.id, id, cwd, prices))];
 };
+
+const snapshotsOf = (sessionIDs: string[], cwd: string): QuotaSnapshot[] =>
+  sessionIDs
+    .flatMap((id) => apiAll<ApiMessage>(`/api/session/${id}/message?type=assistant`, cwd))
+    .filter((m) => m.native?.rateLimit?.unifiedWindows)
+    .flatMap((m) =>
+      Object.entries(m.native?.rateLimit?.unifiedWindows ?? {}).map(([window, w]) => ({
+        window,
+        at: m.time?.completed ?? m.time?.created ?? 0,
+        utilization: w.utilization,
+        resetsAt: w.resetsAt,
+      })),
+    )
+    .sort((a, b) => a.at - b.at);
+
+/**
+ * Utilization only rises within a window and is reported in whole percent, so usage is the sum of
+ * the rises between consecutive readings. A new window (another `resetsAt`) starts again from zero.
+ */
+export const consumed = (readings: QuotaSnapshot[]): number =>
+  readings.slice(1).reduce((sum, b, i) => {
+    const a = readings[i];
+    return sum + (a.resetsAt === b.resetsAt ? Math.max(0, b.utilization - a.utilization) : b.utilization);
+  }, 0);
+
+/**
+ * Starts from the previous run's last reading when it is recent (back-to-back factory sessions),
+ * so small runs still add up. After a longer gap, start from this run's first reading instead, so
+ * your own use of the subscription in between isn't charged to the factory.
+ */
+export const quotaUse = (snapshots: QuotaSnapshot[], previous: QuotaSnapshot[], chainGapMs: number): QuotaUse | null => {
+  if (!snapshots.length) return null;
+  const windows = [...new Set(snapshots.map((s) => s.window))];
+  const perWindow = windows.map((window) => {
+    const own = snapshots.filter((s) => s.window === window);
+    const before = previous.find((p) => p.window === window && own[0].at - p.at <= chainGapMs && own[0].at >= p.at);
+    return { window, used: consumed(before ? [before, ...own] : own), last: own.at(-1) as QuotaSnapshot, chained: Boolean(before) };
+  });
+  return {
+    used: Object.fromEntries(perWindow.map((w) => [w.window, w.used])),
+    last: perWindow.map((w) => w.last),
+    chained: perWindow.every((w) => w.chained),
+  };
+};
+
+/** The newest reading per window across the whole ledger. */
+export const lastReadings = (entries: CostEntry[]): QuotaSnapshot[] =>
+  [...Map.groupBy(entries.flatMap((e) => e.quota?.last ?? []), (s) => s.window).values()].map((readings) =>
+    readings.reduce((newest, s) => (s.at > newest.at ? s : newest)),
+  );
 
 export const recordSession = (
   ledger: string,
   cwd: string,
   overrides: Record<string, Price>,
-  run: { sessionID: string; agent: string; title: string; meta: CostMeta },
+  run: { sessionID: string; agent: string; title: string; meta: CostMeta; chainGapMinutes: number },
 ): CostEntry => {
   const base = { at: new Date().toISOString(), agent: run.agent, title: run.title, sessionID: run.sessionID, ...run.meta };
+  const previous = lastReadings(readLedger(ledger));
   const entry: CostEntry = (() => {
     try {
       const sessions = sessionTree(run.sessionID, null, cwd, priceTable(cwd, overrides));
@@ -108,9 +197,17 @@ export const recordSession = (
         reportedCost: sessions.reduce((sum, s) => sum + s.reportedCost, 0),
         apiCost: sessions.reduce((sum, s) => sum + (s.apiCost ?? 0), 0),
         unpriced: sessions.filter((s) => s.apiCost === null).length,
+        quota: (() => {
+          try {
+            return quotaUse(snapshotsOf(sessions.map((s) => s.id), cwd), previous, run.chainGapMinutes * 60_000);
+          } catch (e) {
+            console.warn(`[factory] quota readings unavailable for ${run.sessionID}: ${String(e).slice(0, 200)}`);
+            return null;
+          }
+        })(),
       };
     } catch (e) {
-      return { ...base, sessions: [], tokens: ZERO, reportedCost: 0, apiCost: 0, unpriced: 0, error: String(e).slice(0, 500) };
+      return { ...base, sessions: [], tokens: ZERO, reportedCost: 0, apiCost: 0, unpriced: 0, quota: null, error: String(e).slice(0, 500) };
     }
   })();
   appendFileSync(ledger, `${JSON.stringify(entry)}\n`);
@@ -125,11 +222,21 @@ export const readLedger = (ledger: string): CostEntry[] =>
         .map((line) => JSON.parse(line) as CostEntry)
     : [];
 
-export const usd = (n: number): string => `$${n.toFixed(2)}`;
+export const usd = (n: number): string => `$${n.toFixed(n > 0 && n < 1 ? 4 : 2)}`;
 
 const millions = (n: number): string => `${(n / 1_000_000).toFixed(2)}M`;
 
-type Row = { key: string; runs: number; sessions: number; tokens: Tokens; apiCost: number; reportedCost: number };
+type Row = { key: string; runs: number; sessions: number; tokens: Tokens; apiCost: number; reportedCost: number; quota: Record<string, number> };
+
+export const sumQuota = (entries: CostEntry[]): Record<string, number> =>
+  entries.reduce<Record<string, number>>(
+    (acc, e) => Object.entries(e.quota?.used ?? {}).reduce((a, [w, u]) => ({ ...a, [w]: (a[w] ?? 0) + u }), acc),
+    {},
+  );
+
+export const windowLabel = (window: string): string => window.replace('five_hour', '5h').replace('seven_day', 'week').replaceAll('_', ' ');
+
+export const percent = (n: number): string => `${Math.round(n * 100)}%`;
 
 const group = (entries: CostEntry[], keyOf: (e: CostEntry) => string): Row[] =>
   [...Map.groupBy(entries, keyOf).entries()]
@@ -140,6 +247,7 @@ const group = (entries: CostEntry[], keyOf: (e: CostEntry) => string): Row[] =>
       tokens: es.reduce((t, e) => addTokens(t, e.tokens), ZERO),
       apiCost: es.reduce((n, e) => n + e.apiCost, 0),
       reportedCost: es.reduce((n, e) => n + e.reportedCost, 0),
+      quota: sumQuota(es),
     }))
     .sort((a, b) => b.apiCost - a.apiCost);
 
@@ -153,16 +261,18 @@ const byModel = (entries: CostEntry[]): Row[] =>
       tokens: ss.reduce((t, s) => addTokens(t, s.tokens), ZERO),
       apiCost: ss.reduce((n, s) => n + (s.apiCost ?? 0), 0),
       reportedCost: ss.reduce((n, s) => n + s.reportedCost, 0),
+      quota: {},
     }))
     .sort((a, b) => b.apiCost - a.apiCost);
 
-const table = (title: string, rows: Row[]): string => {
+const table = (title: string, rows: Row[], windows: string[]): string => {
   const width = Math.max(title.length, ...rows.map((r) => r.key.length));
-  const header = `${title.padEnd(width)}  ${'runs'.padStart(5)}  ${'sessions'.padStart(8)}  ${'input'.padStart(8)}  ${'output'.padStart(8)}  ${'cache rd'.padStart(9)}  ${'API cost'.padStart(10)}  ${'billed'.padStart(9)}`;
-  const lines = rows.map(
-    (r) =>
-      `${r.key.padEnd(width)}  ${String(r.runs).padStart(5)}  ${String(r.sessions).padStart(8)}  ${millions(r.tokens.input + r.tokens.cacheWrite).padStart(8)}  ${millions(r.tokens.output + r.tokens.reasoning).padStart(8)}  ${millions(r.tokens.cacheRead).padStart(9)}  ${usd(r.apiCost).padStart(10)}  ${usd(r.reportedCost).padStart(9)}`,
-  );
+  const quotaHeader = windows.map((w) => windowLabel(w).padStart(9)).join('  ');
+  const header = `${title.padEnd(width)}  ${'runs'.padStart(5)}  ${'sessions'.padStart(8)}  ${'input'.padStart(8)}  ${'output'.padStart(8)}  ${'cache rd'.padStart(9)}  ${'API cost'.padStart(10)}  ${'billed'.padStart(9)}${windows.length ? `  ${quotaHeader}` : ''}`;
+  const lines = rows.map((r) => {
+    const quota = windows.map((w) => (Object.keys(r.quota).length ? percent(r.quota[w] ?? 0) : '-').padStart(9)).join('  ');
+    return `${r.key.padEnd(width)}  ${String(r.runs).padStart(5)}  ${String(r.sessions).padStart(8)}  ${millions(r.tokens.input + r.tokens.cacheWrite).padStart(8)}  ${millions(r.tokens.output + r.tokens.reasoning).padStart(8)}  ${millions(r.tokens.cacheRead).padStart(9)}  ${usd(r.apiCost).padStart(10)}  ${usd(r.reportedCost).padStart(9)}${windows.length ? `  ${quota}` : ''}`;
+  });
   return [header, '-'.repeat(header.length), ...lines].join('\n');
 };
 
@@ -171,23 +281,43 @@ export const costReport = (entries: CostEntry[]): string => {
   const total = group(entries, () => 'total')[0];
   const unpriced = entries.reduce((n, e) => n + e.unpriced, 0);
   const errors = entries.filter((e) => e.error).length;
+  const windows = Object.keys(total.quota).sort();
+  const unchained = entries.filter((e) => e.quota && !e.quota.chained).length;
   return [
     `Factory cost: ${usd(total.apiCost)} API-equivalent, ${usd(total.reportedCost)} billed by providers`,
+    ...(windows.length
+      ? [
+          `Subscription quota used: ${windows.map((w) => `${percent(total.quota[w])} of a ${windowLabel(w)} window (${total.quota[w].toFixed(2)} windows)`).join(', ')}`,
+          `Quota now: ${quotaNow(entries)}`,
+          ...(unchained ? [`${unchained} runs started after a gap and were measured from their own first reading, so they may slightly undercount.`] : []),
+        ]
+      : []),
     `${total.runs} agent runs, ${total.sessions} sessions (with subagents), ${entries[0].at.slice(0, 10)} to ${entries.at(-1)?.at.slice(0, 10)}`,
     ...(unpriced ? [`${unpriced} sessions used a model without a price (add it to "pricing" in factory.json); they count as $0.`] : []),
     ...(errors ? [`${errors} runs could not be measured (OpenCode API unreachable); see "error" in the ledger.`] : []),
     '',
-    table('By agent', group(entries, (e) => e.agent)),
+    table('By agent', group(entries, (e) => e.agent), windows),
     '',
-    table('By stage', group(entries, (e) => e.stage.split(':')[0])),
+    table('By stage', group(entries, (e) => e.stage.split(':')[0]), windows),
     '',
-    table('By backlog item', group(entries, (e) => e.item ?? '(none)')),
+    table('By backlog item', group(entries, (e) => e.item ?? '(none)'), windows),
     '',
-    table('By model', byModel(entries)),
+    table('By model', byModel(entries), windows),
     '',
-    table('By day', group(entries, (e) => e.at.slice(0, 10)).sort((a, b) => a.key.localeCompare(b.key))),
+    table('By day', group(entries, (e) => e.at.slice(0, 10)).sort((a, b) => a.key.localeCompare(b.key)), windows),
   ].join('\n');
 };
+
+/** The latest utilization per window, as the provider last reported it. */
+export const quotaNow = (entries: CostEntry[]): string =>
+  lastReadings(entries)
+    .sort((a, b) => a.window.localeCompare(b.window))
+    .map((s) => {
+      const resets = new Date(s.resetsAt * 1000);
+      const stale = resets.getTime() < Date.now();
+      return `${windowLabel(s.window)} ${stale ? '0% (reset since)' : `${percent(s.utilization)} (resets ${resets.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })})`}`;
+    })
+    .join(', ') || 'no readings yet';
 
 export const itemCost = (entries: CostEntry[], item: string): number =>
   entries.filter((e) => e.item === item).reduce((n, e) => n + e.apiCost, 0);

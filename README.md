@@ -57,26 +57,38 @@ is a gate pipeline that fails closed.
 ## Cost tracking
 
 After every OpenCode session (stage, gate, fix, including failed or timed-out attempts), the
-factory reads the session and all of its subagent sessions from the OpenCode API and appends one
-line to `work/costs.jsonl`: agent, stage, backlog item, PR, model, tokens (input, output, reasoning,
-cache read and write), the cost the provider billed, and the **API-equivalent cost**.
+factory reads the session and all of its subagent sessions from the OpenCode API. It appends one
+line to `work/costs.jsonl` with the agent, stage, backlog item, PR, model, tokens (input, output,
+reasoning, cache read and write) and three measures of what it cost:
 
-API-equivalent cost is tokens × the model's list price from OpenCode's model catalog, per million
-tokens, with reasoning priced as output. Subscription providers such as GitHub Copilot bill
-`$0` per request, so this is the number that shows what the migration really consumed. Models
-without a catalog price count as $0 and are flagged. Add them under `pricing` in `factory.json`:
+- **API-equivalent cost**: tokens × the model's list price per million tokens from OpenCode's
+  model catalog, with reasoning priced as output. Subscription models such as `claude-agent/opus`
+  have no catalog price of their own, so they take the price of the catalog model with the same
+  name ("Claude Opus 5.5"). Anything still unpriced counts as $0 and is flagged. Set or override
+  prices under `pricing` in `factory.json`:
 
-```json
-"pricing": { "openai/gpt-6.3-astra": { "input": 8, "output": 40, "cacheRead": 0.4, "cacheWrite": 0 } }
-```
+  ```json
+  "pricing": { "claude-agent/opus": { "input": 4, "output": 20, "cacheRead": 0.2, "cacheWrite": 0 } }
+  ```
+
+- **Subscription quota used**: Claude subscriptions (`claude-agent`) send their usage with each
+  response, as utilization of the 5-hour and the weekly window. The factory records these readings
+  and charges each run the rise in utilization since the previous reading, counting from zero again
+  when a window resets. So "120% of a week window" means the migration used 1.2 weeks of your
+  subscription. Utilization comes in whole percent, so each run is measured from the previous run's
+  last reading when that run ended less than `quota.chainGapMinutes` (90) ago. That way small
+  sessions still add up. After a longer gap, a run starts from its own first reading, so your own
+  daytime use isn't charged to the factory. The readings cover your whole account, though: anything
+  else you run on the subscription during a factory run is counted too.
+- **Billed**: what the provider reported as charged (`$0` on subscriptions).
 
 ```bash
-npm run factory -- costs    # total, then by agent, stage, backlog item, model and day
+npm run factory -- costs    # totals, current quota, then by agent, stage, backlog item, model and day
 ```
 
-`status` shows the running total, and every gate comment on a PR shows the cost of its backlog
-item so far and the factory total. The ledger is plain JSONL, so you can load it into a
-spreadsheet. Keep a copy if you delete `work/`.
+`status` shows the running total and the current quota (with reset times). Every gate comment on a
+PR shows the cost and quota used by its backlog item so far, and the factory totals. The ledger is
+plain JSONL, so you can load it into a spreadsheet. Keep a copy if you delete `work/`.
 
 ## Not repeating the last rollback
 

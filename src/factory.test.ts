@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BACKLOG, changeIdFor, nextItem, readBacklog, readTasks } from './backlog.ts';
 import { itemOf, prKind } from './pr.ts';
-import { apiCost, costReport, itemCost, readLedger } from './costs.ts';
+import { apiCost, consumed, costReport, itemCost, pricesFromCatalog, quotaUse, readLedger } from './costs.ts';
 
 const repo = (files: Record<string, string>): string => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-'));
@@ -86,12 +86,47 @@ test('reports totals and per-item cost from the ledger', () => {
     JSON.stringify({
       at: '2027-01-05T22:10:00.000Z', agent, title: agent, sessionID: 's', stage: 'implement:1.1', item, pr: null,
       sessions: [{ id: 's', parentID: null, model: 'github-copilot/claude-opus-5.6', tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, reportedCost: 0, apiCost: cost }],
-      tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, reportedCost: 0, apiCost: cost, unpriced: 0,
+      tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, reportedCost: 0, apiCost: cost, unpriced: 0, quota: { used: { seven_day: 0.1 }, last: [], chained: true },
     });
   writeFileSync(ledger, [entry('factory-implement', 'F01', 1.5), entry('factory-review-gate', 'F01', 0.25), entry('factory-implement', 'F02', 2)].join('\n') + '\n');
   const entries = readLedger(ledger);
   assert.equal(itemCost(entries, 'F01'), 1.75);
   const report = costReport(entries);
   assert.match(report, /^Factory cost: \$3\.75 API-equivalent/);
-  assert.match(report, /factory-implement\s+2\s+2\s+.*\$3\.50/);
+  assert.match(report, /factory-implement\s+2\s+2\s+.*\$3\.50.*20%/);
+  assert.match(report, /Subscription quota used: 30% of a week window/);
+});
+
+const reading = (at: number, utilization: number, resetsAt = 1000, window = 'seven_day') => ({ window, at, utilization, resetsAt });
+
+test('sums quota rises between readings and restarts from zero in a new window', () => {
+  assert.equal(consumed([reading(1, 0.1), reading(2, 0.12), reading(3, 0.12), reading(4, 0.15)]).toFixed(2), '0.05');
+  assert.equal(consumed([reading(1, 0.9), reading(2, 0.95), reading(3, 0.03, 2000)]).toFixed(2), '0.08');
+  assert.equal(consumed([reading(1, 0.4)]), 0);
+});
+
+test('chains from the previous run only when it ended recently, so outside usage is not charged', () => {
+  const minute = 60_000;
+  const previous = [reading(0, 0.1)];
+  const own = [reading(10 * minute, 0.11), reading(20 * minute, 0.13)];
+  const chained = quotaUse(own, previous, 90 * minute);
+  assert.equal(chained?.used.seven_day.toFixed(2), '0.03');
+  assert.equal(chained?.chained, true);
+  const afterGap = quotaUse([reading(200 * minute, 0.3), reading(210 * minute, 0.32)], previous, 90 * minute);
+  assert.equal(afterGap?.used.seven_day.toFixed(2), '0.02');
+  assert.equal(afterGap?.chained, false);
+  assert.equal(quotaUse([], previous, 90 * minute), null);
+});
+
+test('a subscription model without a price takes the list price of the same model elsewhere in the catalog', () => {
+  const prices = pricesFromCatalog([
+    { id: 'claude-opus-5.5', providerID: 'github-copilot', name: 'Claude Opus 5.5', cost: [{ input: 4, output: 20, cache: { read: 0.2, write: 0 } }] },
+    { id: 'claude-haiku-4.5', providerID: 'github-copilot', name: 'Claude Haiku 4.5 (latest)', cost: [{ input: 1, output: 5 }] },
+    { id: 'opus', providerID: 'claude-agent', name: 'Claude Opus 5.5', cost: [] },
+    { id: 'claude-haiku-4-5-20251001', providerID: 'claude-agent', name: 'Claude Haiku 4.5', cost: [] },
+    { id: 'mystery', providerID: 'claude-agent', name: 'Claude Mystery', cost: [] },
+  ]);
+  assert.deepEqual(prices.get('claude-agent/opus'), { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 });
+  assert.equal(prices.get('claude-agent/claude-haiku-4-5-20251001')?.output, 5);
+  assert.equal(prices.has('claude-agent/mystery'), false);
 });

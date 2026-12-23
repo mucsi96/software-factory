@@ -12,6 +12,7 @@ export type Config = {
   workDir: string;
   models: { author: string | null; implement: string | null; gate: string | null };
   pricing?: Record<string, Price>;
+  quota?: { chainGapMinutes: number };
   opencode: { archiveSessions: boolean };
   budget: {
     maxCyclesPerRun: number;

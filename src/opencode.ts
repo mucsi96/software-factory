@@ -21,7 +21,7 @@ export type AgentRun = {
   archive: boolean;
   logs: string;
   meta: CostMeta;
-  costs: { ledger: string; pricing: Record<string, Price> };
+  costs: { ledger: string; pricing: Record<string, Price>; chainGapMinutes: number };
 };
 
 const sessionIdFrom = (log: string): string | null => {
@@ -50,7 +50,7 @@ export const runAgent = async (spec: AgentRun): Promise<void> => {
     const { code, timedOut } = await runLogged('opencode', args, spec.cwd, log, spec.timeoutMinutes * 60_000);
     const sessionID = sessionIdFrom(log);
     if (sessionID) {
-      const cost = recordSession(spec.costs.ledger, spec.cwd, spec.costs.pricing, { sessionID, agent: spec.agent, title: spec.title, meta: spec.meta });
+      const cost = recordSession(spec.costs.ledger, spec.cwd, spec.costs.pricing, { sessionID, agent: spec.agent, title: spec.title, meta: spec.meta, chainGapMinutes: spec.costs.chainGapMinutes });
       console.log(`[factory] ${spec.agent} ${sessionID}: ${usd(cost.apiCost)} API-equivalent (${cost.sessions.length} sessions)`);
     }
     if (code === 0) {

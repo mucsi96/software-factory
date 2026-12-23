@@ -8,7 +8,7 @@ import type { Pr } from './github.ts';
 import { block, comment, merge, openPrs, prState } from './github.ts';
 import { runGates } from './gates.ts';
 import { runAgent } from './opencode.ts';
-import { itemCost, costReport, readLedger, usd } from './costs.ts';
+import { costReport, itemCost, percent, quotaNow, readLedger, sumQuota, usd, windowLabel } from './costs.ts';
 import type { CostMeta } from './costs.ts';
 import { itemOf, prKind } from './pr.ts';
 import { must } from './sh.ts';
@@ -30,7 +30,7 @@ const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: s
     prompt,
     title,
     meta,
-    costs: { ledger: ctx.paths.costs, pricing: ctx.config.pricing ?? {} },
+    costs: { ledger: ctx.paths.costs, pricing: ctx.config.pricing ?? {}, chainGapMinutes: ctx.config.quota?.chainGapMinutes ?? 90 },
     cwd: ctx.paths.target,
     model: ctx.config.models[role],
     timeoutMinutes: ctx.config.budget.sessionTimeoutMinutes,
@@ -71,7 +71,13 @@ const handlePr = async (ctx: Ctx, pr: Pr, kind: PrKind): Promise<Outcome> => {
   const passed = results.length === config.gates[kind].length && results.every((r) => r.pass);
   const ledger = readLedger(paths.costs);
   const item = itemOf(pr.title);
-  const costLine = `_Cost so far: ${item ? `${item} ${usd(itemCost(ledger, item))}, ` : ''}factory total ${usd(ledger.reduce((n, e) => n + e.apiCost, 0))} (API-equivalent)._`;
+  const quota = (entries: typeof ledger): string =>
+    Object.entries(sumQuota(entries)).map(([w, u]) => `${percent(u)} of a ${windowLabel(w)} window`).join(', ');
+  const itemEntries = item ? ledger.filter((e) => e.item === item) : [];
+  const costLine = [
+    `_Cost so far: ${item ? `${item} ${usd(itemCost(ledger, item))}${quota(itemEntries) ? ` (${quota(itemEntries)})` : ''}, ` : ''}`,
+    `factory total ${usd(ledger.reduce((n, e) => n + e.apiCost, 0))} API-equivalent${quota(ledger) ? ` (${quota(ledger)})` : ''}._`,
+  ].join('');
   comment(config.target.repo, pr.number, [`### Factory gates: ${passed ? 'all passed' : 'failed'}`, ...results.map((r) => r.report), costLine].join('\n\n'), paths.target);
   if (passed) {
     merge(config.target.repo, pr.number, paths.target);
@@ -228,6 +234,7 @@ const status = (ctx: Ctx): void => {
   }
   const ledger = readLedger(paths.costs);
   console.log(`Cost: ${usd(ledger.reduce((n, e) => n + e.apiCost, 0))} API-equivalent over ${ledger.length} agent runs (npm run factory -- costs)`);
+  console.log(`Subscription quota now: ${quotaNow(ledger)}`);
   console.log(`Blocked: ${state.blocked ? `${state.blocked.url} - ${state.blocked.reason.split('\n')[0]}` : 'no'}`);
 };
 

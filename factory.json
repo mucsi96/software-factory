@@ -14,11 +14,14 @@
   },
   "workDir": "work",
   "models": {
-    "author": "github-copilot/claude-opus-5.6",
-    "implement": "github-copilot/claude-opus-5.6",
-    "gate": "github-copilot/gpt-6.3-astra"
+    "author": "claude-agent/opus",
+    "implement": "claude-agent/opus",
+    "gate": "claude-agent/opus"
   },
   "pricing": {},
+  "quota": {
+    "chainGapMinutes": 90
+  },
   "opencode": {
     "archiveSessions": true
   },
