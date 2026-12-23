@@ -7,8 +7,8 @@ An unattended, spec-driven software factory on [OpenCode](https://opencode.ai) a
 
 Its first job is to **rewrite [learn-language](https://github.com/mucsi96/learn-language)
 (Angular + Java/Spring Boot) on the stack of [film-tracker](https://github.com/mucsi96/film-tracker)
-(React + Rust/Axum/Diesel)**, increment by increment, without losing behavior and without
-touching the production database's schema or data.
+(React + Rust/Axum/Diesel)**, increment by increment, without losing behavior. Nothing deploys
+until the whole migration is complete and verified against the legacy database.
 
 Inspired by [pstack](https://github.com/michael-denyer/pstack-claude)'s *plan, delegate, verify*:
 here the planning is OpenSpec, delegation is one fresh OpenCode session per step, and verification
@@ -18,7 +18,7 @@ is a gate pipeline that fails closed.
 
 ```
                        ┌─────────────── bootstrap (once) ───────────────┐
- legacy repo  ───────► │ scaffold ─► db-baseline ─► inventory (backlog) │
+ legacy repo  ───────► │ scaffold ─► inventory (backlog)                │
  (read-only)           └────────────────────────────────────────────────┘
                                              │
              for each backlog item (top to bottom of openspec/migration/FEATURES.md)
@@ -28,8 +28,8 @@ is a gate pipeline that fails closed.
    └──────────┘         └───────────┘         └───────────┘       └──────────┘
         │                     │                     │                   │
         ▼                     ▼                     ▼                   ▼
-   gates: ci, spec      gates: ci, deploy-guard, migration-guard,   gates: ci,
-                        schema-diff, test-guard, review, parity     openspec-validate
+   gates: ci, spec      gates: ci, deploy-guard, test-guard,        gates: ci,
+                        review, parity                              openspec-validate
         │
         ├─ all pass ──► orchestrator squash-merges, next stage starts in a new session
         └─ fail ──────► findings posted on the PR ─► `fix` session (max 3) ─► gates again
@@ -45,8 +45,8 @@ is a gate pipeline that fails closed.
   `openspec/config.yaml` lifecycle (plan PR, then one checkbox per PR, then an archive PR). The
   only difference is that the factory merges instead of a human.
 - **Independent gates.** Gates run cheapest first and stop at the first failure.
-  - Deterministic: CI must be green; nothing can deploy; migrations are append-only and
-    non-destructive; the schema equals the legacy one; no tests are skipped or deleted.
+  - Deterministic: CI must be green; nothing can deploy (every deploy job waits for the
+    `DEPLOY_ENABLED` repository variable, which only you set); no tests are skipped or deleted.
   - Agents: a spec gate for plans; a review gate for correctness, data safety, security and the
     skills; a parity gate for ported-test integrity and side-by-side visual parity.
   - Gates may use a different model family than the authors (`models.gate`), so their blind spots differ.
@@ -54,27 +54,29 @@ is a gate pipeline that fails closed.
   factory labels the PR, opens an issue (GitHub notifies you) and stops. Merge or close that PR
   (after fixing it yourself if you like), and the next run continues.
 
-## Protecting the database
+## Cost tracking
 
-The new app must run on the production database the legacy app uses today. Five layers protect it:
+After every OpenCode session (stage, gate, fix, including failed or timed-out attempts), the
+factory reads the session and all of its subagent sessions from the OpenCode API and appends one
+line to `work/costs.jsonl`: agent, stage, backlog item, PR, model, tokens (input, output, reasoning,
+cache read and write), the cost the provider billed, and the **API-equivalent cost**.
 
-1. **Frozen goldens.** The `db-baseline` stage runs the legacy Liquibase changelog in Podman and
-   commits the resulting schema and seed rows (including sequence positions) as
-   `parity/legacy-schema.sql` and `parity/legacy-seed.sql`. Agents cannot edit them, and the
-   migration guard rejects any change to them.
-2. **`schema-diff` gate**, on every PR. It runs the target's Diesel migrations twice: on an empty
-   database, where they must build exactly the golden schema and seed rows, and on a simulated
-   production database (golden schema and data plus Liquibase's tables), where they must change
-   **nothing**. A migration that re-seeds, alters or drops anything fails.
-3. **`migration-guard` gate.** Merged migrations are never edited. No `down.sql`, `DROP`,
-   `TRUNCATE`, `DELETE`, `UPDATE … SET`, `RENAME` or column type changes.
-4. **Data-format parity through the legacy tests.** Ported legacy E2E tests arrange data with the
-   legacy SQL and keep their database assertions. That proves the new app reads and writes the
-   legacy formats (JSON shapes, enum strings, timestamps). The parity gate rejects weakened ports.
-5. **Nothing deploys.** Every deploy-capable workflow job must be gated by
-   `vars.DEPLOY_ENABLED == 'true'` (`deploy-guard`). Agents can't set variables, run `helm`,
-   `kubectl`, `az` or deploy scripts, or merge (`.opencode/opencode.jsonc`). Cutover is a short
-   human runbook with a rehearsal on a restored backup: [docs/cutover.md](docs/cutover.md).
+API-equivalent cost is tokens × the model's list price from OpenCode's model catalog, per million
+tokens, with reasoning priced as output. Subscription providers such as GitHub Copilot bill
+`$0` per request, so this is the number that shows what the migration really consumed. Models
+without a catalog price count as $0 and are flagged. Add them under `pricing` in `factory.json`:
+
+```json
+"pricing": { "openai/gpt-6.3-astra": { "input": 8, "output": 40, "cacheRead": 0.4, "cacheWrite": 0 } }
+```
+
+```bash
+npm run factory -- costs    # total, then by agent, stage, backlog item, model and day
+```
+
+`status` shows the running total, and every gate comment on a PR shows the cost of its backlog
+item so far and the factory total. The ledger is plain JSONL, so you can load it into a
+spreadsheet. Keep a copy if you delete `work/`.
 
 ## Not repeating the last rollback
 
@@ -111,11 +113,12 @@ npm run factory -- once     # one cycle in the foreground, to watch the first st
 | --- | --- |
 | `npm run factory -- run` | Cycles until the backlog is done, the factory is blocked, the budget (`maxCyclesPerRun`, `maxHoursPerRun`) runs out or the schedule window ends. |
 | `npm run factory -- once` | Exactly one cycle (one stage or one gate pass), ignoring the window. |
-| `npm run factory -- status` | Bootstrap stages, backlog progress, current change and tasks, blocked state. |
+| `npm run factory -- status` | Bootstrap stages, backlog progress, current change and tasks, total cost, blocked state. |
+| `npm run factory -- costs` | The cost report (see [Cost tracking](#cost-tracking)). |
 | `npm run factory -- unblock` | Clears a stop that has no PR attached (for example repeated orchestrator errors), after you fixed the cause. |
 
-Everything is logged: `work/journal.jsonl` (events), `work/logs/*.log` (each OpenCode session's
-output), PR comments (every gate report) and the OpenCode sessions themselves (archived by default;
+Everything is logged: `work/journal.jsonl` (events), `work/costs.jsonl` (cost per agent run),
+`work/logs/*.jsonl` (each OpenCode session's event stream), PR comments (every gate report) and the OpenCode sessions themselves (archived by default;
 set `opencode.archiveSessions` to `false` to see them in the session list).
 
 ### Schedule
@@ -134,16 +137,17 @@ loginctl enable-linger "$USER"   # run even when you're not logged in
 ## Layout
 
 ```
-factory.json                  the migration: repos, db, models, budget, schedule, gates per PR kind
+factory.json                  the migration: repos, models, prices, budget, schedule, gates per PR kind
 src/factory.ts                orchestrator: cycle, stages, gating, merge or fix or block
-src/{backlog,git,github,opencode,gates,state}.ts
-gates/*.sh                    deterministic gates (and the legacy schema capture)
+src/costs.ts                  cost ledger and report
+src/{backlog,git,github,opencode,gates,state,pr}.ts
+gates/*.sh                    deterministic gates
 .opencode/opencode.jsonc      hard permission limits for every factory session
 .opencode/agents/factory-*.md the stages and the three agent gates
-.opencode/skills/             legacy-parity, factory-gate, target-scaffold, db-baseline,
+.opencode/skills/             legacy-parity, factory-gate, target-scaffold,
                               migration-inventory, migration-spec
 templates/openspec-config.yaml the target's OpenSpec workflow (film-tracker's, factory-merged)
-docs/cutover.md               the human cutover runbook
+docs/cutover.md               final database verification and cutover (by hand)
 ```
 
 At run time the orchestrator clones the target into `work/<target>/`. Because that directory is
@@ -156,7 +160,7 @@ target exactly as film-tracker pins them.
 
 ## Reusing it for another migration
 
-Point `factory.json` at another legacy repository, template repository and database schema. Then
+Point `factory.json` at another legacy repository and template repository. Then
 adapt the parts that name learn-language: `templates/openspec-config.yaml` (context) and the
 examples in the skills.
 

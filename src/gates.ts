@@ -3,6 +3,7 @@ import type { Config, Paths, PrKind } from './config.ts';
 import type { Pr } from './github.ts';
 import { waitForChecks } from './github.ts';
 import { clearVerdict, formatVerdict, readVerdict, runAgent } from './opencode.ts';
+import { itemOf } from './pr.ts';
 import { run } from './sh.ts';
 
 export type GateResult = { gate: string; pass: boolean; report: string };
@@ -13,13 +14,10 @@ const AGENT_GATES: Record<string, string> = {
   parity: 'factory-parity-gate',
 };
 
-const SCRIPT_GATES = new Set(['deploy-guard', 'migration-guard', 'schema-diff', 'test-guard']);
+const SCRIPT_GATES = new Set(['deploy-guard', 'test-guard']);
 
 const scriptGate = (gate: string, pr: Pr, config: Config, paths: Paths): GateResult => {
-  const r = run('bash', [join(paths.gates, `${gate}.sh`), paths.target, `origin/${pr.baseRefName}`], paths.target, {
-    DB_SCHEMA: config.db.schema,
-    POSTGRES_IMAGE: config.db.postgresImage,
-  });
+  const r = run('bash', [join(paths.gates, `${gate}.sh`), paths.target, `origin/${pr.baseRefName}`], paths.target);
   const output = `${r.stdout}\n${r.stderr}`.trim().slice(-6000);
   return {
     gate,
@@ -39,6 +37,8 @@ const agentGate = async (gate: string, kind: PrKind, pr: Pr, config: Config, pat
     retries: config.budget.maxAgentRetries,
     archive: config.opencode.archiveSessions,
     logs: paths.logs,
+    meta: { stage: `gate:${gate}`, item: itemOf(pr.title), pr: pr.number },
+    costs: { ledger: paths.costs, pricing: config.pricing ?? {} },
     prompt: [
       `Gate the ${kind} pull request #${pr.number} "${pr.title}" (${pr.url}).`,
       `Its branch \`${pr.headRefName}\` is checked out; the base is \`origin/${pr.baseRefName}\`.`,

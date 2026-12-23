@@ -13,8 +13,8 @@ context: |
   behavior, API contracts used by other systems (KOReader plugin, film-tracker's internal endpoints)
   and persisted data must match the legacy application exactly. No new features, no "fixes" of
   legacy behavior unless the spec's design.md records them as a deliberate, reviewed deviation.
-  Database: the schema is frozen to parity/legacy-schema.sql and parity/legacy-seed.sql (schema
-  `learn_language`). Never change it while the migration runs. Read and write every column in the
+  Database: after the migration the new application takes over the legacy database (schema
+  `learn_language`), so use the legacy tables and columns and read and write every column in the
   exact format the legacy application uses (JSON shapes, enum strings, time zones, nullability).
   Backend: Rust with Axum 0.8 on Tokio, Hyper and Tower, Serde for JSON.
   Cross-cutting concerns are Tower layers and maintained crates (axum-jwt-auth
@@ -59,7 +59,6 @@ rules:
     - When a checkbox cannot be merged on its own, keep it next to the checkboxes it must ship with, in the same group, and write "(ships with N.M)" at its end.
     - Order groups and checkboxes so each one builds only on those before it. Avoid checkboxes that are only scaffolding or only tests; put a behavior's test in the same checkbox as the behavior.
     - Every checkbox names the legacy tests it ports (file and test title), so the gates can check them.
-    - Never add a checkbox that changes the database schema or rewrites stored data.
 
 operations:
   apply:

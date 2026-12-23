@@ -4,7 +4,8 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BACKLOG, changeIdFor, nextItem, readBacklog, readTasks } from './backlog.ts';
-import { prKind } from './pr.ts';
+import { itemOf, prKind } from './pr.ts';
+import { apiCost, costReport, itemCost, readLedger } from './costs.ts';
 
 const repo = (files: Record<string, string>): string => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-'));
@@ -65,4 +66,32 @@ test('classifies only factory pull requests', () => {
   assert.equal(prKind('migrate-f02-card-review-grading - archive'), 'archive');
   assert.equal(prKind('chore(deps): bump axum'), null);
   assert.equal(prKind('responsive-film-cards - plan'), null);
+});
+
+test('prices tokens per million, reasoning at the output price, and flags unpriced models', () => {
+  const tokens = { input: 1_000_000, output: 100_000, reasoning: 100_000, cacheRead: 2_000_000, cacheWrite: 0 };
+  assert.equal(apiCost(tokens, { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 }), 4 + 4 + 0.4);
+  assert.equal(apiCost(tokens, undefined), null);
+});
+
+test('attributes pull requests to backlog items', () => {
+  assert.equal(itemOf('migrate-f12-card-review - 2.1 - Grade'), 'F12');
+  assert.equal(itemOf('factory-bootstrap - inventory'), 'bootstrap');
+  assert.equal(itemOf('chore(deps): bump axum'), null);
+});
+
+test('reports totals and per-item cost from the ledger', () => {
+  const ledger = join(mkdtempSync(join(tmpdir(), 'factory-')), 'costs.jsonl');
+  const entry = (agent: string, item: string, cost: number) =>
+    JSON.stringify({
+      at: '2027-01-05T22:10:00.000Z', agent, title: agent, sessionID: 's', stage: 'implement:1.1', item, pr: null,
+      sessions: [{ id: 's', parentID: null, model: 'github-copilot/claude-opus-5.6', tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, reportedCost: 0, apiCost: cost }],
+      tokens: { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, reportedCost: 0, apiCost: cost, unpriced: 0,
+    });
+  writeFileSync(ledger, [entry('factory-implement', 'F01', 1.5), entry('factory-review-gate', 'F01', 0.25), entry('factory-implement', 'F02', 2)].join('\n') + '\n');
+  const entries = readLedger(ledger);
+  assert.equal(itemCost(entries, 'F01'), 1.75);
+  const report = costReport(entries);
+  assert.match(report, /^Factory cost: \$3\.75 API-equivalent/);
+  assert.match(report, /factory-implement\s+2\s+2\s+.*\$3\.50/);
 });

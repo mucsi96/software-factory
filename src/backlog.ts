@@ -2,7 +2,6 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const BACKLOG = 'openspec/migration/FEATURES.md';
-export const LEGACY_SCHEMA = 'parity/legacy-schema.sql';
 
 export type Item = {
   id: string;

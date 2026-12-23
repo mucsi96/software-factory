@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import type { Price } from './costs.ts';
 
 export type PrKind = 'bootstrap' | 'plan' | 'step' | 'archive';
 
@@ -8,15 +9,9 @@ export type Config = {
   legacy: { repo: string; ref: string };
   template: { repo: string; ref: string };
   target: { repo: string; defaultBranch: string };
-  db: {
-    schema: string;
-    postgresImage: string;
-    legacyChangelogDir: string;
-    legacyChangelogFile: string;
-    liquibaseImage: string;
-  };
   workDir: string;
   models: { author: string | null; implement: string | null; gate: string | null };
+  pricing?: Record<string, Price>;
   opencode: { archiveSessions: boolean };
   budget: {
     maxCyclesPerRun: number;
@@ -39,6 +34,7 @@ export type Paths = {
   out: string;
   logs: string;
   state: string;
+  costs: string;
   gates: string;
 };
 
@@ -58,6 +54,7 @@ export const loadConfig = (file: string): { config: Config; paths: Paths } => {
       out: resolve(target, '.factory/out'),
       logs: resolve(work, 'logs'),
       state: resolve(work, 'state.json'),
+      costs: resolve(work, 'costs.jsonl'),
       gates: resolve(factory, 'gates'),
     },
   };

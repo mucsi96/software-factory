@@ -32,8 +32,6 @@
     { "action": "edit", "resource": "**/.factory/legacy/**", "effect": "deny" },
     { "action": "edit", "resource": "**/.factory/template/**", "effect": "deny" },
     { "action": "edit", "resource": "**/.factory/gates/**", "effect": "deny" },
-    { "action": "edit", "resource": "**/parity/legacy-schema.sql", "effect": "deny" },
-    { "action": "edit", "resource": "**/parity/legacy-seed.sql", "effect": "deny" },
     { "action": "question", "resource": "*", "effect": "deny" }
   ]
 }

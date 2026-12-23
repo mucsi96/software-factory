@@ -1,6 +1,6 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { BACKLOG, LEGACY_SCHEMA, isActive, nextItem, readBacklog, readTasks, isArchived } from './backlog.ts';
+import { BACKLOG, isActive, nextItem, readBacklog, readTasks, isArchived } from './backlog.ts';
 import type { Config, Paths, PrKind } from './config.ts';
 import { loadConfig } from './config.ts';
 import { checkoutPr, isEmptyRepo, prepareWorkspace, syncDefaultBranch } from './git.ts';
@@ -8,7 +8,9 @@ import type { Pr } from './github.ts';
 import { block, comment, merge, openPrs, prState } from './github.ts';
 import { runGates } from './gates.ts';
 import { runAgent } from './opencode.ts';
-import { prKind } from './pr.ts';
+import { itemCost, costReport, readLedger, usd } from './costs.ts';
+import type { CostMeta } from './costs.ts';
+import { itemOf, prKind } from './pr.ts';
 import { must } from './sh.ts';
 import type { State } from './state.ts';
 import { journal, loadState, saveState } from './state.ts';
@@ -19,15 +21,16 @@ type Ctx = { config: Config; paths: Paths; state: State };
 
 const BOOTSTRAP = [
   { id: 'scaffold', agent: 'factory-scaffold', done: (t: string) => existsSync(join(t, 'openspec/config.yaml')) },
-  { id: 'db-baseline', agent: 'factory-db-baseline', done: (t: string) => existsSync(join(t, LEGACY_SCHEMA)) },
   { id: 'inventory', agent: 'factory-inventory', done: (t: string) => existsSync(join(t, BACKLOG)) },
 ] as const;
 
-const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: string, prompt: string): Promise<void> =>
+const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: string, meta: CostMeta, prompt: string): Promise<void> =>
   runAgent({
     agent,
     prompt,
     title,
+    meta,
+    costs: { ledger: ctx.paths.costs, pricing: ctx.config.pricing ?? {} },
     cwd: ctx.paths.target,
     model: ctx.config.models[role],
     timeoutMinutes: ctx.config.budget.sessionTimeoutMinutes,
@@ -66,7 +69,10 @@ const handlePr = async (ctx: Ctx, pr: Pr, kind: PrKind): Promise<Outcome> => {
   journal(paths.state, 'gating', { pr: pr.number, kind });
   const results = await runGates(kind, pr, config, paths);
   const passed = results.length === config.gates[kind].length && results.every((r) => r.pass);
-  comment(config.target.repo, pr.number, [`### Factory gates: ${passed ? 'all passed' : 'failed'}`, ...results.map((r) => r.report)].join('\n\n'), paths.target);
+  const ledger = readLedger(paths.costs);
+  const item = itemOf(pr.title);
+  const costLine = `_Cost so far: ${item ? `${item} ${usd(itemCost(ledger, item))}, ` : ''}factory total ${usd(ledger.reduce((n, e) => n + e.apiCost, 0))} (API-equivalent)._`;
+  comment(config.target.repo, pr.number, [`### Factory gates: ${passed ? 'all passed' : 'failed'}`, ...results.map((r) => r.report), costLine].join('\n\n'), paths.target);
   if (passed) {
     merge(config.target.repo, pr.number, paths.target);
     journal(paths.state, 'merged', { pr: pr.number, title: pr.title });
@@ -85,6 +91,7 @@ const handlePr = async (ctx: Ctx, pr: Pr, kind: PrKind): Promise<Outcome> => {
     'factory-fix',
     kind === 'plan' || kind === 'bootstrap' ? 'author' : 'implement',
     `factory fix #${pr.number} (${attempts + 1})`,
+    { stage: `fix:${kind}`, item: itemOf(pr.title), pr: pr.number },
     [
       `Fix pull request #${pr.number} "${pr.title}" (${pr.url}), a ${kind} pull request. Its branch \`${pr.headRefName}\` is checked out.`,
       `This is fix attempt ${attempts + 1} of ${config.budget.maxFixAttempts}. The gate findings are in \`.factory/out/findings.md\` and in the PR comments.`,
@@ -122,7 +129,7 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   const stage = BOOTSTRAP.find((s) => !s.done(paths.target));
   if (stage) {
     journal(paths.state, 'bootstrap', { stage: stage.id });
-    await session(ctx, stage.agent, 'author', `factory bootstrap ${stage.id}`, `Run the bootstrap stage \`${stage.id}\`. Open the pull request titled \`factory-bootstrap - ${stage.id}\`, then stop.`);
+    await session(ctx, stage.agent, 'author', `factory bootstrap ${stage.id}`, { stage: `bootstrap:${stage.id}`, item: 'bootstrap', pr: null }, `Run the bootstrap stage \`${stage.id}\`. Open the pull request titled \`factory-bootstrap - ${stage.id}\`, then stop.`);
     return expectPr(ctx, `factory-bootstrap - ${stage.id}`, stage.id);
   }
 
@@ -132,7 +139,7 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
 
   if (!isActive(paths.target, item.changeId)) {
     journal(paths.state, 'spec', { item: item.id });
-    await session(ctx, 'factory-spec', 'author', `factory spec ${item.id}`, `${header}\nSpecify and plan it, open its plan pull request, then stop.`);
+    await session(ctx, 'factory-spec', 'author', `factory spec ${item.id}`, { stage: 'spec', item: item.id, pr: null }, `${header}\nSpecify and plan it, open its plan pull request, then stop.`);
     return expectPr(ctx, `${item.changeId} - plan`, `spec:${item.id}`);
   }
 
@@ -140,12 +147,12 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   if (next) {
     journal(paths.state, 'implement', { item: item.id, task: next.id });
     rmSync(join(paths.out, 'screenshots'), { recursive: true, force: true });
-    await session(ctx, 'factory-implement', 'implement', `factory ${item.id} ${next.id}`, `${header}\nImplement the next step (first unchecked checkbox: ${next.id} ${next.text}), open its pull request, then stop.`);
+    await session(ctx, 'factory-implement', 'implement', `factory ${item.id} ${next.id}`, { stage: `implement:${next.id}`, item: item.id, pr: null }, `${header}\nImplement the next step (first unchecked checkbox: ${next.id} ${next.text}), open its pull request, then stop.`);
     return expectPr(ctx, `${item.changeId} - ${next.id}`, `step:${item.id}:${next.id}`);
   }
 
   journal(paths.state, 'archive', { item: item.id });
-  await session(ctx, 'factory-archive', 'author', `factory archive ${item.id}`, `${header}\nAll tasks are done. Archive the change, mark the backlog item done, open the archive pull request, then stop.`);
+  await session(ctx, 'factory-archive', 'author', `factory archive ${item.id}`, { stage: 'archive', item: item.id, pr: null }, `${header}\nAll tasks are done. Archive the change, mark the backlog item done, open the archive pull request, then stop.`);
   return expectPr(ctx, `${item.changeId} - archive`, `archive:${item.id}`);
 };
 
@@ -219,6 +226,8 @@ const status = (ctx: Ctx): void => {
     const tasks = readTasks(paths.target, current.changeId);
     console.log(`Current: ${current.id} ${current.capability} - ${current.title} (${tasks.filter((t) => t.done).length}/${tasks.length} tasks)`);
   }
+  const ledger = readLedger(paths.costs);
+  console.log(`Cost: ${usd(ledger.reduce((n, e) => n + e.apiCost, 0))} API-equivalent over ${ledger.length} agent runs (npm run factory -- costs)`);
   console.log(`Blocked: ${state.blocked ? `${state.blocked.url} - ${state.blocked.reason.split('\n')[0]}` : 'no'}`);
 };
 
@@ -229,8 +238,13 @@ const main = async (): Promise<void> => {
   const { config, paths } = loadConfig(configFile);
   const ctx: Ctx = { config, paths, state: loadState(paths.state) };
 
-  if (!['run', 'once', 'status', 'unblock'].includes(command)) {
-    throw new Error(`Unknown command ${command}. Use run, once, status or unblock.`);
+  if (!['run', 'once', 'status', 'costs', 'unblock'].includes(command)) {
+    throw new Error(`Unknown command ${command}. Use run, once, status, costs or unblock.`);
+  }
+
+  if (command === 'costs') {
+    console.log(costReport(readLedger(paths.costs)));
+    return;
   }
 
   if (command === 'unblock') {

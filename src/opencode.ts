@@ -1,5 +1,7 @@
 import { existsSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import type { CostMeta, Price } from './costs.ts';
+import { recordSession, usd } from './costs.ts';
 import { runLogged, sleep } from './sh.ts';
 
 export type Verdict = {
@@ -18,22 +20,39 @@ export type AgentRun = {
   retries: number;
   archive: boolean;
   logs: string;
+  meta: CostMeta;
+  costs: { ledger: string; pricing: Record<string, Price> };
+};
+
+const sessionIdFrom = (log: string): string | null => {
+  const first = existsSync(log) ? readFileSync(log, 'utf8').split('\n').find((l) => l.startsWith('{')) : undefined;
+  try {
+    return first ? ((JSON.parse(first) as { sessionID?: string }).sessionID ?? null) : null;
+  } catch {
+    return null;
+  }
 };
 
 export const runAgent = async (spec: AgentRun): Promise<void> => {
   mkdirSync(spec.logs, { recursive: true });
-  const log = join(spec.logs, `${new Date().toISOString().replaceAll(':', '-')}-${spec.agent}.log`);
   const args = [
     'run',
     '--agent', spec.agent,
     '--auto',
+    '--format', 'json',
     '--title', spec.title,
     ...(spec.archive ? ['--archived'] : []),
     ...(spec.model ? ['--model', spec.model] : []),
     spec.prompt,
   ];
   const attempt = async (n: number): Promise<void> => {
+    const log = join(spec.logs, `${new Date().toISOString().replaceAll(':', '-')}-${spec.agent}.jsonl`);
     const { code, timedOut } = await runLogged('opencode', args, spec.cwd, log, spec.timeoutMinutes * 60_000);
+    const sessionID = sessionIdFrom(log);
+    if (sessionID) {
+      const cost = recordSession(spec.costs.ledger, spec.cwd, spec.costs.pricing, { sessionID, agent: spec.agent, title: spec.title, meta: spec.meta });
+      console.log(`[factory] ${spec.agent} ${sessionID}: ${usd(cost.apiCost)} API-equivalent (${cost.sessions.length} sessions)`);
+    }
     if (code === 0) {
       return;
     }

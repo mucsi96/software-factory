@@ -1,6 +1,6 @@
 ---
 name: migration-spec
-description: Turn one backlog item of openspec/migration/FEATURES.md into an OpenSpec change for the target stack - a stack-agnostic spec reverse engineered from the legacy application, a design that maps it onto the target stack and the frozen database, and small mergeable implementation tasks that port the item's legacy tests. Adapted from learn-language's reverse-engineer-feature skill. Use in the factory's spec stage and when fixing a plan pull request.
+description: Turn one backlog item of openspec/migration/FEATURES.md into an OpenSpec change for the target stack - a stack-agnostic spec reverse engineered from the legacy application, a design that maps it onto the target stack and the legacy database schema, and small mergeable implementation tasks that port the item's legacy tests. Adapted from learn-language's reverse-engineer-feature skill. Use in the factory's spec stage and when fixing a plan pull request.
 ---
 
 # Migration spec
@@ -41,7 +41,7 @@ legacy code. When this item refines an earlier requirement, use a MODIFIED requi
      `architecture`, `server-stack` and `testing` skills and the `legacy-parity` skill:
      - *Legacy reference*: legacy files, endpoints, tables and columns with their stored formats.
      - *Target design*: modules and files, endpoints, React screens and components, queries
-       (against the frozen schema; no schema changes), external calls and their pod mocks.
+       (tables and columns exactly as in the legacy schema), external calls and their pod mocks.
      - *Test port plan*: each legacy test, the target test file it goes to, and the data helpers it needs.
      - *Observations*: untested legacy behavior, suspected legacy bugs kept as-is, open questions
        resolved by choosing legacy behavior, and what is left to later items (with IDs).

@@ -28,7 +28,7 @@ useful version first, then refinements, edge cases, bulk variants, settings, pol
    - **Tests first**: `test/tests/**` is the best catalogue of user-visible behavior. List every spec file and every `test(...)`/`describe(...)` title.
    - Client routes, pages, dialogs, main components (`client/src/**`).
    - Server endpoints, scheduled jobs, background workers, startup behavior, external integrations (`server/src/**`).
-   - Database: `server/src/main/resources/db/changelog/` and `parity/legacy-schema.sql` in this repo.
+   - Database: `server/src/main/resources/db/changelog/`.
    - Other deliverables: `koreader-plugin/` (its server API is a frozen contract), `mock_*_server/` (test infrastructure to port), `scripts/`, deployment.
    - Cross-cutting: auth (gateway, API tokens), error handling, configuration, health, caching, i18n, responsive behavior, PDF and image processing, cost tracking.
 

@@ -37,10 +37,10 @@ the `migration-spec` skill (what a good plan contains). Then check, with evidenc
    referenced or MODIFIED.
 4. **Stack-agnostic specs.** No frameworks, libraries or class names in `specs/`.
 5. **Design.** A sound plan on the target stack that follows the project skills: the legacy
-   reference with stored formats, no schema change, a test port plan covering every listed test,
+   reference with stored formats, tables and columns as in the legacy app, a test port plan covering every listed test,
    and the external calls mocked in the pod.
 6. **Tasks.** Small, mergeable vertical slices per `openspec/config.yaml` `rules.tasks`, each
-   naming the legacy tests it ports, none changing the schema.
+   naming the legacy tests it ports.
 7. `openspec validate <change> --strict` passes.
 
 Write the verdict and stop.

@@ -27,13 +27,12 @@ changed files (`architecture`, `server-stack`, `testing`, `delivery`, and the in
 skills). Read `AGENTS.md`'s code review rules. Then review the diff against its base
 (`git diff origin/main...HEAD`) and the change's spec, design and tasks in `openspec/changes/`:
 
-1. **Data safety first.** For every query or write: does it read and write the exact legacy format
-   for each column (compare with the legacy entity, serializer or native query)? Transactions,
-   locking, cascades, materialized view refresh. Any path that could delete, overwrite or duplicate
-   production rows is a blocker.
-2. **Behavior.** Does the code implement the step's checkboxes and the matching spec scenarios
+1. **Behavior.** Does the code implement the step's checkboxes and the matching spec scenarios
    exactly as the legacy application behaves? Check texts, status codes, JSON field names and
    null handling against legacy code.
+2. **Persistence.** Tables, columns and stored formats match the legacy application (compare with
+   the legacy entity, serializer or native query), so the new app can take over the legacy
+   database after the migration.
 3. **Security.** JWT validation, roles and scopes, CSRF on unsafe methods, API-token auth on external
    endpoints, no secrets in code or logs, input validation, injection.
 4. **Delivery.** Nothing can deploy (`DEPLOY_ENABLED` gating), images and pipeline follow the

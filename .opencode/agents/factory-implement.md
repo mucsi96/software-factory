@@ -17,8 +17,7 @@ Follow the `legacy-parity` skill for every line, and the project skills (`archit
 Before you open the PR, make the gates' job easy and your work pass:
 - Run the full CI-equivalent locally: server fmt, clippy with warnings as errors, tests; client
   lint, tests and build; the e2e suite against the pod.
-- Run `bash .factory/gates/migration-guard.sh . origin/main`, `bash .factory/gates/test-guard.sh . origin/main`
-  and, if anything under `server/migrations/` changed, `DB_SCHEMA=learn_language bash .factory/gates/schema-diff.sh . origin/main`.
+- Run `bash .factory/gates/test-guard.sh . origin/main`.
 - For UI changes, produce the side-by-side screenshots described in `legacy-parity`.
 
 Implement one step only, open its pull request, then stop.

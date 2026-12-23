@@ -18,7 +18,7 @@ name (`learn-language`) is what users know, so the UI title, page titles and the
 
 | From `.factory/template/` | Into the target | Adapt |
 | --- | --- | --- |
-| `AGENTS.md.reference` | `AGENTS.md` | Learn Language values; add a "Migration" section pointing to the `legacy-parity` rules summarized in `openspec/config.yaml`, the frozen schema and `openspec/migration/FEATURES.md`. Drop film-specific parts (extension, NLP, RTL+). |
+| `AGENTS.md.reference` | `AGENTS.md` | Learn Language values; add a "Migration" section pointing to the `legacy-parity` rules summarized in `openspec/config.yaml` and `openspec/migration/FEATURES.md`. Drop film-specific parts (extension, NLP, RTL+). |
 | `skills.config.yaml`, `skills-lock.json` | same | Drop skills for components the target doesn't have (for example `chrome-extensions`). Then run `npx skills install` and check `.gitignore` keeps them uncommitted, as in the template. |
 | `.agents/skills/{architecture,server-stack,testing}` (committed project skills) | same | Replace film-tracker names, the schema `film_tracker` with `learn_language`, and film examples with neutral ones. Keep every rule. |
 | `.agents/skills/openspec*` | same | Copy as is. |
@@ -26,7 +26,7 @@ name (`learn-language`) is what users know, so the UI title, page titles and the
 | `DESIGN.md`, `design/` | same | As is (same personal design system). |
 | `.github/workflows/pipeline.yml`, `.github/dependabot.yml` | same | Per the `delivery` skill. Remove jobs for components the target lacks (nlp, extension). **Gate every deploy-capable job with `if: vars.DEPLOY_ENABLED == 'true'`** (in addition to its main-branch condition), so merges never reach production until the owner switches it on at cutover. |
 | `scripts/` | same | App name `learn-language` where it names Kubernetes releases, images and hosts, exactly as the legacy deployment does (read `.factory/legacy/scripts/` and `.factory/legacy/.github/workflows/`) so cutover replaces the legacy release in place. |
-| `server/` | same | Keep: `main.rs` (`--version`, `--healthcheck`, config, pool, migrations, auth, serve), `lib.rs`, `db.rs`, `error.rs`, `extract.rs`, `auth.rs`, `/healthz`, Dockerfile, toolchain file, `Cargo.toml` (crate renamed). Remove every film feature module and **every migration** (the db-baseline stage adds the baseline). |
+| `server/` | same | Keep: `main.rs` (`--version`, `--healthcheck`, config, pool, migrations, auth, serve), `lib.rs`, `db.rs`, `error.rs`, `extract.rs`, `auth.rs`, `/healthz`, Dockerfile, toolchain file, `Cargo.toml` (crate renamed). Remove every film feature module and every film migration. Set the Diesel schema to `learn_language`. The first feature that needs a table adds it. |
 | `client/` | same | The app shell (layout, header with profile menu, routing, React Query, shadcn theme, error and not-found pages). Remove film screens. The home page shows the legacy app's title. |
 | `test/` | same | The harness: pod, fixtures, auth, `db.ts` (reset only), Traefik, nginx, mock OIDC, config. Remove film mocks and tests. Add one UI test: a signed-in user sees the app shell with the legacy app's title. |
 | `.nvmrc`, `.gitignore`, `.editorconfig` | same | As is. |
