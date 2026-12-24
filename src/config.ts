@@ -21,8 +21,6 @@ export type Config = {
   pricing?: Record<string, Price>;
   quota?: { chainGapMinutes: number };
   ui?: { host: string; port: number };
-  /** Review bots to wait for before the `comments` gate judges a PR (GitHub logins without [bot]). */
-  comments?: { waitFor: string[]; waitMinutes: number };
   opencode: { archiveSessions: boolean };
   budget: {
     /** How often a blocked factory checks whether its blocking pull request was merged or closed. */

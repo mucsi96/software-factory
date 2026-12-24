@@ -37,9 +37,9 @@ is a gate pipeline that fails closed.
  └──────────────┘              └────────┘         └───────────┘               └─────────┘
         │                          │                    │                          │
         ▼                          ▼                    ▼                          ▼
-   ci, comments,              ci, comments,        ci, comments, deploy-guard,  ci, comments,
-   leak-guard,                leak-guard, plan     test-guard, leak-guard,      leak-guard,
-   requirements                                    review, acceptance           openspec-validate
+   ci, leak-guard,            ci, leak-guard,      ci, deploy-guard,            ci, leak-guard,
+   requirements,              plan, comments       test-guard, leak-guard,      openspec-validate,
+   comments                                        review, acceptance, comments comments
         │
         ├─ all pass ──► orchestrator merges (always a merge commit, never squash or rebase), deletes the branch, next stage starts in a new session
         └─ fail ──────► findings posted on the PR ─► `fix` session (max 3) ─► gates again
@@ -82,9 +82,10 @@ is a gate pipeline that fails closed.
     design and the skills; an acceptance gate (does every scenario have a faithful, passing test,
     and do the screens show what the specs require at desktop and phone size?).
   - Gates may use a different model family than the authors (`models.gate`), so their blind spots differ.
-- **Review comments are never ignored.** The `comments` gate first waits for the review bots in
-  `comments.waitFor` (Codex: until its review-state comment says completed, or up to
-  `comments.waitMinutes` after the PR opened if it hasn't shown up). It then fails while any review
+- **Review comments are never ignored.** The `comments` gate runs last, right before the merge. It
+  doesn't wait for reviewers: it looks once at what is there by then, so reviews (Codex's included)
+  that arrived while CI and the other gates ran are caught, and a PR nobody commented on merges
+  at once. It fails while any review
   thread is unresolved, from a person or a bot, whatever its priority. It also fails while a
   person's top-level comment or review has no reply. Threads left open on already merged PRs of
   the same change count too, so the next PR of that change fixes them. The fix agent handles each
@@ -272,7 +273,8 @@ While it is held (or stopped), you can change:
 
 And while it runs:
 
-- **Comment on a factory PR.** The `comments` gate holds the PR until every comment is answered.
+- **Comment on a factory PR** before its gates finish. The `comments` gate, checked just before the
+  merge, holds the PR until every comment is answered.
   The fix agent treats a comment of the repository owner as an instruction that outranks the
   specs' wording for that PR, and replies with what it changed.
 - **Open your own PR** against `rewrite`. Titled like a factory PR (`<change> - <N.M> follow-up -

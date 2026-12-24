@@ -67,12 +67,7 @@ export const runGate = async (gate: string, kind: PrKind, pr: Pr, config: Config
     return { gate, pass: r.pass, report: `#### Gate \`ci\`: ${r.pass ? 'PASS' : 'FAIL'}\n${r.findings}` };
   }
   if (gate === 'comments') {
-    const r = await commentsGate(config.target.repo, pr, paths.target, {
-      waitFor: config.comments?.waitFor ?? [],
-      waitMinutes: config.comments?.waitMinutes ?? 20,
-      pollSeconds: config.ci.pollSeconds,
-    });
-    return { gate, ...r };
+    return { gate, ...commentsGate(config.target.repo, pr, paths.target) };
   }
   if (gate === 'openspec-validate') {
     const r = run('openspec', ['validate', '--all', '--strict', '--no-interactive'], paths.target);

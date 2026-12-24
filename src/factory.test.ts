@@ -8,7 +8,7 @@ import { currentHold, pause, readCheckpoints, resume } from './checkpoints.ts';
 import type { Config, Paths } from './config.ts';
 import type { Progress } from './progress.ts';
 import { describeEvent, readVerdict } from './opencode.ts';
-import { openItems, pendingReviewers } from './comments.ts';
+import { openItems } from './comments.ts';
 import { duration, readRuntime, totalRuntime } from './runtime.ts';
 import { FACTORY_BRANCH, reset, resetPlan } from './reset.ts';
 import { readJournal } from './progress.ts';
@@ -217,12 +217,6 @@ test('comments gate: unresolved threads and unanswered human comments stay open;
     reviews: { nodes: [{ ...c(20, 'chatgpt-codex-connector', 'Bot', 'receipt'), state: 'COMMENTED' }] },
   };
   assert.deepEqual(openItems(d).map((o) => `${o.kind}:${o.id}`), ['thread:T1', 'comment:12']);
-  assert.deepEqual(pendingReviewers(d, ['chatgpt-codex-connector'], 20), []);
-  const running = { ...d, comments: { nodes: [c(10, 'chatgpt-codex-connector', 'Bot', '<!-- codex-review-state:v1 {"code_review":{"status":"in_progress"}} -->')] }, reviews: { nodes: [] } };
-  assert.deepEqual(pendingReviewers(running, ['chatgpt-codex-connector'], 20), ['chatgpt-codex-connector']);
-  const silent = { ...d, comments: { nodes: [] }, reviews: { nodes: [] } };
-  assert.deepEqual(pendingReviewers(silent, ['chatgpt-codex-connector'], 20, Date.parse('2026-12-23T10:05:00Z')), ['chatgpt-codex-connector']);
-  assert.deepEqual(pendingReviewers(silent, ['chatgpt-codex-connector'], 20, Date.parse('2026-12-23T10:30:00Z')), []);
 });
 
 test('running time sums the factory runs, counting the live one up to now', () => {
