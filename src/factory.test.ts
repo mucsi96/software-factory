@@ -12,6 +12,7 @@ import { openItems, pendingReviewers } from './comments.ts';
 import { duration, readRuntime, totalRuntime } from './runtime.ts';
 import { FACTORY_BRANCH, reset, resetPlan } from './reset.ts';
 import { readJournal } from './progress.ts';
+import { pipelineOf } from './pipeline.ts';
 import { join } from 'node:path';
 import { BACKLOG, changeIdFor, nextItem, readBacklog, readTasks } from './backlog.ts';
 import { itemOf, prKind } from './pr.ts';
@@ -361,4 +362,44 @@ test('starting over deletes only branches the factory creates', () => {
     assert.equal(FACTORY_BRANCH.test(b), true, b),
   );
   ['main', 'openspec/add-dark-mode/plan', 'factory/other', 'feature/f01-thing'].forEach((b) => assert.equal(FACTORY_BRANCH.test(b), false, b));
+});
+
+test('pipelineOf replays the journal into the factory floor', () => {
+  const gates = { scaffold: [], inventory: [], requirements: [], plan: [], step: ['ci', 'comments', 'review', 'acceptance'], archive: [] } as Config['gates'];
+  const ev = (event: string, data: Record<string, unknown> = {}) => ({ at: '2026-01-01T00:00:00Z', event, ...data });
+  const authoring = [ev('implement', { item: 'F02', task: '1.2' })];
+  assert.deepEqual(
+    (({ stage, item, task, step }) => ({ stage, item, task, step }))(pipelineOf(authoring, gates)),
+    { stage: 'implement', item: 'F02', task: '1.2', step: 'author' },
+  );
+
+  const gating = [
+    ...authoring,
+    ev('pr-opened', { pr: 7, title: 'f02-card-review - 1.2' }),
+    ev('gating', { pr: 7, kind: 'step', title: 'f02-card-review - 1.2', url: 'u' }),
+    ev('gate-started', { pr: 7, gate: 'ci' }),
+    ev('gate-finished', { pr: 7, gate: 'ci', pass: true }),
+    ev('gate-started', { pr: 7, gate: 'comments' }),
+  ];
+  const g = pipelineOf(gating, gates);
+  assert.equal(g.step, 'gates');
+  assert.equal(g.pr?.number, 7);
+  assert.deepEqual(g.gates.map((x) => `${x.id}:${x.status}`), ['ci:pass', 'comments:running', 'review:pending', 'acceptance:pending']);
+  assert.deepEqual(g.gates.map((x) => x.type), ['ci', 'check', 'agent', 'agent']);
+
+  const failed = pipelineOf([...gating, ev('gate-finished', { pr: 7, gate: 'comments', pass: false }), ev('fixing', { pr: 7, attempt: 1, failed: ['comments'] })], gates);
+  assert.equal(failed.step, 'fix');
+  assert.deepEqual(failed.fix, { attempt: 1, failed: ['comments'] });
+  assert.deepEqual(failed.gates.map((x) => x.status), ['pass', 'fail', 'skipped', 'skipped']);
+
+  // Gating the same PR again after the fix keeps the attempt but starts the gates over.
+  const again = pipelineOf([...gating, ev('fixing', { pr: 7, attempt: 1, failed: ['comments'] }), ev('fixed', { pr: 7 }), ev('gating', { pr: 7, kind: 'step', title: 'f02-card-review - 1.2' })], gates);
+  assert.equal(again.fix?.attempt, 1);
+  assert.ok(again.gates.every((x) => x.status === 'pending'));
+
+  assert.equal(pipelineOf([...gating, ev('merged', { pr: 7 })], gates).step, 'merged');
+
+  // Journals from before gates were journaled one by one: the running gate agent tells how far they got.
+  const old = pipelineOf([...authoring, ev('gating', { pr: 7, kind: 'step', title: 'f02-card-review - 1.2' })], gates, 'factory-review-gate');
+  assert.deepEqual(old.gates.map((x) => x.status), ['pass', 'pass', 'running', 'pending']);
 });

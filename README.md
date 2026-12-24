@@ -302,19 +302,34 @@ recreates `rewrite` from `main` with an empty tree. If branch protection prevent
 Open **http://127.0.0.1:4545** while `run` is running, or start it alone with `npm run factory --
 ui` to look at the factory while it's stopped. It refreshes by itself.
 
-![The dashboard while the spec agent works on backlog item F03: live cost and actions, agent runs, quota, backlog, cost per agent and per item, events](docs/images/dashboard-full.png)
+![The dashboard while the code review gate checks the PR of step 2.1 of backlog item F04: the factory floor on top, then the backlog, agent runs, quota, cost per agent and per item, events](docs/images/dashboard-full.png)
 
 It shows:
+
+- the **factory floor**, an animated diagram of what is going on, so one look tells you who is
+  working. The top lane is the current backlog item's stages (requirements, design, implement with
+  its step progress, archive; scaffold and inventory while bootstrapping), with the stages that see
+  the legacy application marked. The lane below follows the current pull request from its author
+  agent to the PR, through each of its gates in order (passed, running, failed or skipped) to the
+  merge, with the fix loop back to the PR and its attempt count. The node that is working glows,
+  the running agent is named on it with its running time, and a one-line ticker under the floor
+  shows its live cost and its newest action. While the factory waits for CI, the CI gate lists
+  every GitHub check with its state and link. A strip of squares in the corner is the whole
+  backlog (done, current, skipped, to do). The animation stops when the factory is held, paused,
+  blocked or stopped;
+
+  ![The CI gate running: the GitHub checks of the PR, three of six finished](docs/images/floor-ci.png)
+
+  ![The review gate failed: the fix agent works on attempt 1 of 3 while the loop leads back to the PR](docs/images/floor-fix.png)
 
 - the state (working, held, paused, blocked, stopped, done). When **held** at a checkpoint or
   paused, a banner says why and what you can change, with a **Resume** button; **Pause** in the
   header stops the factory before its next session, and **Start over…** in the header's **⋯** menu resets it (below). When **blocked**, a red banner shows the
   reason, the PR and issue links and what to do, and the tab title changes. "Notify me" turns on
   desktop notifications for blocks;
-- **now**: which agent is running, what it's working on (stage, backlog item and step, or the PR it
-  gates or fixes), for how long, and its **live cost** and tokens including subagents, with the
-  agent's actions streaming in (every command, file and message). Pick any earlier session from
-  the list to replay its log;
+- the **agent log**, folded away under the other panels: open it to see the running agent's
+  actions streaming in (every command, file and message), or pick any earlier session to replay
+  its log;
 - subscription quota bars with reset times, and how much of it the factory used;
 - backlog progress with the current item's tasks, open factory PRs, cost per agent and per backlog
   item, every finished agent run with its cost, and the event journal.
@@ -352,6 +367,7 @@ src/factory.ts                orchestrator: cycle, stages, gating, merge or fix 
 src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report
 src/ui.ts, ui/index.html      the dashboard
+src/pipeline.ts               the factory floor: the journal replayed into stage, PR, gates and fix loop
 src/{backlog,git,github,opencode,gates,state,pr}.ts
 gates/*.sh, gates/leak-terms.txt  deterministic gates
 .opencode/opencode.jsonc      hard permission limits for every factory session

@@ -12,7 +12,13 @@ export const openPrs = (repo: string, cwd: string): Pr[] =>
     ),
   ) as Pr[];
 
-type Check = { name: string; bucket: 'pass' | 'fail' | 'pending' | 'skipping' | 'cancel' };
+export type Check = { name: string; bucket: 'pass' | 'fail' | 'pending' | 'skipping' | 'cancel'; link?: string };
+
+/** The CI checks of a pull request as GitHub reports them now (`gh pr checks` exits non-zero while some are pending). */
+export const prChecks = (repo: string, pr: number, cwd: string): Check[] => {
+  const r = run('gh', ['pr', 'checks', String(pr), '--repo', repo, '--json', 'name,bucket,link'], cwd);
+  return r.stdout.trim() ? (JSON.parse(r.stdout) as Check[]) : [];
+};
 
 export const waitForChecks = async (
   repo: string,
@@ -23,8 +29,7 @@ export const waitForChecks = async (
   const started = Date.now();
   const elapsedMin = () => (Date.now() - started) / 60_000;
   const poll = async (): Promise<{ pass: boolean; findings: string }> => {
-    const r = run('gh', ['pr', 'checks', String(pr), '--repo', repo, '--json', 'name,bucket'], cwd);
-    const checks = r.stdout.trim() ? (JSON.parse(r.stdout) as Check[]) : [];
+    const checks = prChecks(repo, pr, cwd);
     const pending = checks.filter((c) => c.bucket === 'pending');
     const failed = checks.filter((c) => c.bucket === 'fail' || c.bucket === 'cancel');
     if (failed.length) {

@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import type { Config, Paths } from './config.ts';
 import type { CostEntry } from './costs.ts';
 import { groupCosts, lastReadings, measureSession, readLedger, sumQuota } from './costs.ts';
-import { openPrs } from './github.ts';
+import type { Check } from './github.ts';
+import { openPrs, prChecks } from './github.ts';
+import { pipelineOf } from './pipeline.ts';
 import { parseEvent } from './opencode.ts';
 import { prKind } from './pr.ts';
 import type { JournalEvent } from './progress.ts';
@@ -47,6 +49,17 @@ const agentOf = (name: string): string => /-(factory-[a-z-]+)\.jsonl$/.exec(name
 
 const startedAt = (name: string): number => Date.parse(name.slice(0, 24).replace(/T(\d\d)-(\d\d)-(\d\d)/, 'T$1:$2:$3'));
 
+/** The newest agent action of a session log, read from its tail, for the one-line ticker on the factory floor. */
+const lastAction = (file: string) => {
+  const size = statSync(file).size;
+  const tail = readFileSync(file).subarray(Math.max(0, size - 256 * 1024)).toString('utf8').split('\n');
+  for (let i = tail.length - 1; i >= 0; i--) {
+    const a = parseEvent(tail[i], 200);
+    if (a) return a;
+  }
+  return null;
+};
+
 const WORK_EVENTS = new Set(['bootstrap', 'requirements', 'design', 'implement', 'archive', 'gating', 'fixing']);
 
 type Phase = 'working' | 'held' | 'paused' | 'blocked' | 'stopped' | 'done';
@@ -88,6 +101,11 @@ export const serveUi = (config: Config, paths: Paths, host: string, port: number
       .filter((pr) => prKind(pr.title) !== null)
       .map((pr) => ({ number: pr.number, title: pr.title, url: pr.url, kind: prKind(pr.title), base: pr.baseRefName })),
   );
+  const checks = new Map<number, () => Check[] | null>();
+  const ciOf = (pr: number) => {
+    if (!checks.has(pr)) checks.set(pr, cached(15_000, () => prChecks(config.target.repo, pr, paths.target)));
+    return (checks.get(pr) as () => Check[] | null)();
+  };
   const live = new Map<string, () => ReturnType<typeof measureSession> | null>();
   const measure = (sessionID: string) => {
     if (!live.has(sessionID)) live.set(sessionID, cached(10_000, () => measureSession(sessionID, paths.target, pricing)));
@@ -105,6 +123,11 @@ export const serveUi = (config: Config, paths: Paths, host: string, port: number
     const newestSession = newest ? sessionOf(join(paths.logs, newest)) : null;
     const activeRunning = Boolean(pid && newest && (!newestSession || !finished.has(newestSession)));
     const context = [...journal].reverse().find((e) => WORK_EVENTS.has(e.event)) ?? null;
+    const activeAgent = activeRunning && newest ? agentOf(newest) : null;
+    const pipeline = pipelineOf(journal, config.gates, activeAgent);
+    const ciGate = pipeline.gates.find((g) => g.id === 'ci');
+    // CI is looked up only while the PR is at the gates: that's when the factory waits for it.
+    const ci = pipeline.pr && pipeline.step === 'gates' && ciGate ? ciOf(pipeline.pr.number) : null;
     return {
       now: Date.now(),
       factory: {
@@ -115,6 +138,7 @@ export const serveUi = (config: Config, paths: Paths, host: string, port: number
         ...phaseOf(pid, factoryState.blocked !== null, hold, journal),
         blocked: factoryState.blocked,
         hold,
+        maxFixAttempts: config.budget.maxFixAttempts,
         blockedPollMinutes: config.budget.blockedPollMinutes,
         errorRetryMinutes: config.budget.errorRetryMinutes,
       },
@@ -127,8 +151,10 @@ export const serveUi = (config: Config, paths: Paths, host: string, port: number
               startedAt: startedAt(newest),
               context,
               live: newestSession ? measure(newestSession) : null,
+              lastAction: lastAction(join(paths.logs, newest)),
             }
           : null,
+      pipeline: { ...pipeline, ci },
       progress: progress(),
       prs: prs(),
       costs: {
