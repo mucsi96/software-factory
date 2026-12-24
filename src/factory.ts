@@ -1,33 +1,42 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { isActive, nextItem, readTasks } from './backlog.ts';
+import { isActive, isPlanned, nextItem, readTasks } from './backlog.ts';
 import { BOOTSTRAP, lockedPid, readJournal, readProgress } from './progress.ts';
+import { currentHold, pause, resume } from './checkpoints.ts';
 import type { Config, Paths, PrKind } from './config.ts';
 import { loadConfig } from './config.ts';
-import { checkoutPr, ensureBranch, prepareWorkspace, syncBranch } from './git.ts';
+import { checkoutPr, ensureBranch, exposeLegacy, prepareWorkspace, syncBranch } from './git.ts';
 import type { Pr } from './github.ts';
 import { block, comment, merge, openPrs, prState, mergeable, retarget } from './github.ts';
 import { runGates } from './gates.ts';
 import { describeEvent, runAgent } from './opencode.ts';
 import { costReport, itemCost, lastReadings, percent, quotaNow, readLedger, sumQuota, usd, windowLabel } from './costs.ts';
 import type { CostMeta } from './costs.ts';
-import { itemOf, prKind } from './pr.ts';
+import { LEGACY_AWARE, itemOf, prKind } from './pr.ts';
 import { must, sleep } from './sh.ts';
 import type { State } from './state.ts';
 import { journal, loadState, saveState } from './state.ts';
 import { serveUi } from './ui.ts';
 import { duration, readRuntime, totalRuntime, trackRuntime } from './runtime.ts';
 
-type Outcome = 'continue' | 'blocked' | 'done';
+type Outcome = 'continue' | 'blocked' | 'held' | 'done';
 
-type Ctx = { config: Config; paths: Paths; state: State };
+type Ctx = { config: Config; paths: Paths; state: State; configFile: string };
 
 
 const branchRule = (branch: string): string =>
-  `All migration work happens on the branch \`${branch}\` (it replaces \`main\` only at cutover). Create your branch from \`origin/${branch}\` and open pull requests against it (\`gh pr create --base ${branch}\`). Never commit to, push to or open pull requests against \`main\`.`;
+  `All work happens on the branch \`${branch}\`. Create your branch from \`origin/${branch}\` and open pull requests against it (\`gh pr create --base ${branch}\`). Never commit to, push to or open pull requests against any other branch.`;
 
-const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: string, meta: CostMeta, prompt: string): Promise<string> =>
-  runAgent({
+type Access = { legacy: boolean };
+
+/**
+ * One fresh agent session. `legacy` decides whether the legacy checkout is in the workspace: only
+ * the stages that extract requirements see it; everything that designs or builds the new
+ * application works from the specs alone (see exposeLegacy).
+ */
+const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: string, meta: CostMeta, prompt: string, access: Access): Promise<string> => {
+  exposeLegacy(ctx.paths, access.legacy);
+  return runAgent({
     agent,
     prompt: `${prompt}\n\n${branchRule(ctx.config.target.branch)}`,
     title,
@@ -40,6 +49,7 @@ const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: s
     archive: ctx.config.opencode.archiveSessions,
     logs: ctx.paths.logs,
   });
+};
 
 const stop = (ctx: Ctx, pr: Pr | null, reason: string): Outcome => {
   const url = pr
@@ -111,24 +121,46 @@ const fixPr = async (ctx: Ctx, pr: Pr, kind: PrKind, findings: string, failed: s
   mkdirSync(paths.out, { recursive: true });
   writeFileSync(join(paths.out, 'findings.md'), findings);
   journal(paths.state, 'fixing', { pr: pr.number, title: pr.title, attempt: attempts + 1, failed });
+  const legacy = LEGACY_AWARE.has(kind);
   await session(
     ctx,
-    'factory-fix',
-    kind === 'plan' || kind === 'bootstrap' ? 'author' : 'implement',
+    legacy ? 'factory-requirements-fix' : 'factory-fix',
+    kind === 'step' || kind === 'archive' ? 'implement' : 'author',
     `factory fix #${pr.number} (${attempts + 1})`,
     { stage: `fix:${kind}`, item: itemOf(pr.title), pr: pr.number },
     [
       `Fix pull request #${pr.number} "${pr.title}" (${pr.url}), a ${kind} pull request. Its branch \`${pr.headRefName}\` is checked out.`,
       `This is fix attempt ${attempts + 1} of ${config.budget.maxFixAttempts}. What to fix (failed gates or a merge conflict) is in \`.factory/out/findings.md\`; gate reports are also in the PR comments.`,
     ].join('\n'),
+    { legacy },
   );
   journal(paths.state, 'fixed', { pr: pr.number, attempt: attempts + 1 });
   return 'continue';
 };
 
+/**
+ * Copies the gate scripts, templates and config into the target's `.factory/`, and the firewall
+ * permissions into the work directory, before every cycle, so
+ * edits made while the factory is held take effect on resume without a restart (agents and skills in
+ * .opencode/ are read by every new session anyway).
+ */
+const installFactoryFiles = (ctx: Ctx): void => {
+  const { config, paths } = ctx;
+  cpSync(paths.gates, join(paths.target, '.factory/gates'), { recursive: true });
+  cpSync(join(paths.factory, 'templates'), join(paths.target, '.factory/templates'), { recursive: true });
+  const openspecConfig = join(paths.target, '.factory/templates/openspec-config.yaml');
+  writeFileSync(
+    openspecConfig,
+    readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch).replaceAll('{{PRODUCT}}', `${config.product.title}, ${config.product.summary}`),
+  );
+  copyFileSync(ctx.configFile, join(paths.target, '.factory/factory.json'));
+  copyFileSync(join(paths.factory, 'templates/firewall.opencode.jsonc'), join(paths.work, 'opencode.jsonc'));
+};
+
 const cycle = async (ctx: Ctx): Promise<Outcome> => {
   const { config, paths, state } = ctx;
   const repo = config.target.repo;
+  installFactoryFiles(ctx);
 
   if (state.blocked) {
     const errorBlockExpired = state.blocked.pr === 0 && Date.now() - Date.parse(state.blocked.since) > config.budget.errorRetryMinutes * 60_000;
@@ -137,6 +169,9 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
     journal(paths.state, 'unblocked', { pr: state.blocked.pr });
     state.blocked = null;
   }
+
+  const paused = currentHold(config, paths, null);
+  if (paused) return hold(ctx, paused);
 
   const branch = config.target.branch;
   if (ensureBranch(paths.target, branch, config.legacy.ref)) {
@@ -160,10 +195,14 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
     return handlePr(ctx, open[0].pr, open[0].kind);
   }
 
+  // Checkpoints are reached when a PR merges, so they are checked once no PR is open.
+  const checkpoint = currentHold(config, paths, readProgress(paths.target, branch));
+  if (checkpoint) return hold(ctx, checkpoint);
+
   const stage = BOOTSTRAP.find((s) => !s.done(paths.target));
   if (stage) {
     journal(paths.state, 'bootstrap', { stage: stage.id });
-    await session(ctx, stage.agent, 'author', `factory bootstrap ${stage.id}`, { stage: `bootstrap:${stage.id}`, item: 'bootstrap', pr: null }, `Run the bootstrap stage \`${stage.id}\`. Open the pull request titled \`factory-bootstrap - ${stage.id}\`, then stop.`);
+    await session(ctx, stage.agent, 'author', `factory bootstrap ${stage.id}`, { stage: `bootstrap:${stage.id}`, item: 'bootstrap', pr: null }, `Run the bootstrap stage \`${stage.id}\`. Open the pull request titled \`factory-bootstrap - ${stage.id}\`, then stop.`, { legacy: stage.legacy });
     return expectPr(ctx, `factory-bootstrap - ${stage.id}`, stage.id);
   }
 
@@ -172,22 +211,37 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   const header = `Backlog item **${item.id} \`${item.capability}\` (${item.kind})** - ${item.title}. Change name: \`${item.changeId}\`.`;
 
   if (!isActive(paths.target, item.changeId)) {
-    journal(paths.state, 'spec', { item: item.id });
-    await session(ctx, 'factory-spec', 'author', `factory spec ${item.id}`, { stage: 'spec', item: item.id, pr: null }, `${header}\nSpecify and plan it, open its plan pull request, then stop.`);
-    return expectPr(ctx, `${item.changeId} - plan`, `spec:${item.id}`);
+    journal(paths.state, 'requirements', { item: item.id });
+    await session(ctx, 'factory-requirements', 'author', `factory requirements ${item.id}`, { stage: 'requirements', item: item.id, pr: null }, `${header}\nWrite its requirements (proposal and specs), open the requirements pull request, then stop.`, { legacy: true });
+    return expectPr(ctx, `${item.changeId} - requirements`, `requirements:${item.id}`);
+  }
+
+  if (!isPlanned(paths.target, item.changeId)) {
+    journal(paths.state, 'design', { item: item.id });
+    await session(ctx, 'factory-design', 'author', `factory design ${item.id}`, { stage: 'design', item: item.id, pr: null }, `${header}\nIts requirements are merged in \`openspec/changes/${item.changeId}/\`. Design it and break it into tasks, open its plan pull request, then stop.`, { legacy: false });
+    return expectPr(ctx, `${item.changeId} - plan`, `design:${item.id}`);
   }
 
   const next = readTasks(paths.target, item.changeId).find((t) => !t.done);
   if (next) {
     journal(paths.state, 'implement', { item: item.id, task: next.id });
     rmSync(join(paths.out, 'screenshots'), { recursive: true, force: true });
-    await session(ctx, 'factory-implement', 'implement', `factory ${item.id} ${next.id}`, { stage: `implement:${next.id}`, item: item.id, pr: null }, `${header}\nImplement the next step (first unchecked checkbox: ${next.id} ${next.text}), open its pull request, then stop.`);
+    await session(ctx, 'factory-implement', 'implement', `factory ${item.id} ${next.id}`, { stage: `implement:${next.id}`, item: item.id, pr: null }, `${header}\nImplement the next step (first unchecked checkbox: ${next.id} ${next.text}), open its pull request, then stop.`, { legacy: false });
     return expectPr(ctx, `${item.changeId} - ${next.id}`, `step:${item.id}:${next.id}`);
   }
 
   journal(paths.state, 'archive', { item: item.id });
-  await session(ctx, 'factory-archive', 'author', `factory archive ${item.id}`, { stage: 'archive', item: item.id, pr: null }, `${header}\nAll tasks are done. Archive the change, mark the backlog item done, open the archive pull request, then stop.`);
+  await session(ctx, 'factory-archive', 'author', `factory archive ${item.id}`, { stage: 'archive', item: item.id, pr: null }, `${header}\nAll tasks are done. Archive the change, mark the backlog item done, open the archive pull request, then stop.`, { legacy: false });
   return expectPr(ctx, `${item.changeId} - archive`, `archive:${item.id}`);
+};
+
+/** Journals a hold once (not on every poll) and tells the loop to wait for `resume`. */
+const hold = (ctx: Ctx, h: { id: string; reason: string }): Outcome => {
+  const last = readJournal(ctx.paths, 50).reverse().find((e) => e.event === 'held' || e.event === 'resumed');
+  if (!(last?.event === 'held' && last.checkpoint === h.id)) {
+    journal(ctx.paths.state, 'held', { checkpoint: h.id, reason: h.reason });
+  }
+  return 'held';
 };
 
 const minutes = (hhmm: string): number => {
@@ -260,6 +314,8 @@ const pauseReason = (ctx: Ctx): { ms: number; reason: string } | null => {
   };
 };
 
+const HOLD_POLL_MS = 10_000;
+
 /** Runs until the backlog is done. Waits out blocks, the schedule window and exhausted quota instead of exiting. */
 const runForever = async (ctx: Ctx): Promise<Outcome> => {
   for (;;) {
@@ -274,6 +330,7 @@ const runForever = async (ctx: Ctx): Promise<Outcome> => {
     saveState(ctx.paths.state, ctx.state);
     if (outcome === 'done') return outcome;
     if (outcome === 'blocked') await sleep(ctx.config.budget.blockedPollMinutes * 60_000);
+    if (outcome === 'held') await sleep(HOLD_POLL_MS);
   }
 };
 
@@ -284,12 +341,13 @@ const runForever = async (ctx: Ctx): Promise<Outcome> => {
 const status = (ctx: Ctx): void => {
   const { paths, config, state } = ctx;
   const branch = config.target.branch;
-  console.log(`Target: ${config.target.repo}, branch ${branch} (legacy: ${config.legacy.ref})`);
+  console.log(`Target: ${config.target.repo}, branch ${branch} (requirements from ${config.legacy.repo}@${config.legacy.ref})`);
   if (!existsSync(join(paths.target, '.git'))) {
     console.log('Not started yet: run `npm run factory -- run`.');
     return;
   }
   const progress = readProgress(paths.target, branch);
+  const held = currentHold(config, paths, progress);
   console.log(`Bootstrap: ${progress.bootstrap.map((s) => `${s.id} ${s.done ? 'done' : 'todo'}`).join(', ')}`);
   console.log(`Backlog: ${progress.items.filter((i) => i.done).length}/${progress.items.length} increments done`);
   if (progress.current) {
@@ -307,6 +365,7 @@ const status = (ctx: Ctx): void => {
   console.log(`Running time: ${duration(totalRuntime(readRuntime(paths), pid !== null))}`);
   console.log(`Subscription quota now: ${quotaNow(ledger)}`);
   console.log(`Blocked: ${state.blocked ? `${state.blocked.url} - ${state.blocked.reason.split('\n')[0]}` : 'no'}`);
+  console.log(`Held: ${held ? `${held.id} - ${held.reason} Resume with \`npm run factory -- resume\`.` : 'no'}`);
 };
 
 /** Follows the newest agent session's log, switching to the next session when one starts. */
@@ -342,10 +401,23 @@ const main = async (): Promise<void> => {
   const configIndex = rest.indexOf('--config');
   const configFile = resolve(configIndex >= 0 ? rest[configIndex + 1] : join(import.meta.dirname, '..', 'factory.json'));
   const { config, paths } = loadConfig(configFile);
-  const ctx: Ctx = { config, paths, state: loadState(paths.state) };
+  const ctx: Ctx = { config, paths, state: loadState(paths.state), configFile };
 
-  if (!['run', 'once', 'status', 'costs', 'watch', 'ui', 'unblock'].includes(command)) {
-    throw new Error(`Unknown command ${command}. Use run, once, status, costs, watch, ui or unblock.`);
+  const commands = ['run', 'once', 'status', 'costs', 'watch', 'ui', 'unblock', 'pause', 'resume'];
+  if (!commands.includes(command)) {
+    throw new Error(`Unknown command ${command}. Use ${commands.join(', ')}.`);
+  }
+
+  if (command === 'pause') {
+    pause(paths, rest.filter((a) => !a.startsWith('--')).join(' ') || undefined);
+    console.log(`Paused: the factory stops before its next session${lockedPid(paths) ? ' (the running session finishes first)' : ''}. Resume with \`npm run factory -- resume\`.`);
+    return;
+  }
+
+  if (command === 'resume') {
+    const id = resume(config, paths);
+    console.log(id ? `Resumed ${id}.${lockedPid(paths) ? ' The factory continues within seconds.' : ' Start the factory with `npm run factory -- run`.'}` : 'Nothing to resume: the factory is not held.');
+    return;
   }
 
   if (command === 'ui') {
@@ -375,11 +447,6 @@ const main = async (): Promise<void> => {
 
   await withLock(paths, async () => {
     prepareWorkspace(paths, { target: config.target.repo, legacy: config.legacy, template: config.template });
-    cpSync(paths.gates, join(paths.target, '.factory/gates'), { recursive: true });
-    cpSync(join(paths.factory, 'templates'), join(paths.target, '.factory/templates'), { recursive: true });
-    const openspecConfig = join(paths.target, '.factory/templates/openspec-config.yaml');
-    writeFileSync(openspecConfig, readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch));
-    copyFileSync(configFile, join(paths.target, '.factory/factory.json'));
     if (command === 'run') {
       trackRuntime(paths);
       serveUi(config, paths, config.ui?.host ?? '127.0.0.1', config.ui?.port ?? 4545);

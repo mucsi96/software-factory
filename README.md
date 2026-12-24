@@ -2,15 +2,19 @@
 
 An unattended, spec-driven software factory on [OpenCode](https://opencode.ai) and
 [OpenSpec](https://github.com/Fission-AI/OpenSpec). It runs a chain of fresh OpenCode sessions
-(spec, implement, fix, archive), each opening one small pull request, and a set of quality gates
-(deterministic scripts plus independent reviewer agents) that decide whether that pull request merges.
+(requirements, design, implement, fix, archive), each opening one small pull request, and a set of
+quality gates (deterministic scripts plus independent reviewer agents) that decide whether that pull
+request merges.
 
-Its first job is to **rewrite [learn-language](https://github.com/mucsi96/learn-language)
+Its first job is to **rebuild [learn-language](https://github.com/mucsi96/learn-language)
 (Angular + Java/Spring Boot) on the stack of [film-tracker](https://github.com/mucsi96/film-tracker)
-(React + Rust/Axum/Diesel)**, increment by increment, without losing behavior. The rewrite
-happens on a `rewrite` branch of learn-language itself, next to the untouched `main`. Nothing
-deploys until the whole migration is complete and verified against the legacy database, and
-cutover is merging `rewrite` into `main`.
+(React + Rust/Axum/Diesel)**, increment by increment, without losing behavior. It is a **clean-room
+rebuild**, not a port: the legacy application is reduced to business-logic requirements, and the
+new application is designed and built from those requirements alone, so it reads as if written from
+scratch, idiomatically for its stack (see [The information firewall](#the-information-firewall)).
+The rebuild happens on a `rewrite` branch of learn-language itself, next to the untouched `main`.
+Nothing deploys until the whole migration is complete and verified, and cutover is merging
+`rewrite` into `main`.
 
 Inspired by [pstack](https://github.com/michael-denyer/pstack-claude)'s *plan, delegate, verify*:
 here the planning is OpenSpec, delegation is one fresh OpenCode session per step, and verification
@@ -19,19 +23,23 @@ is a gate pipeline that fails closed.
 ## How it works
 
 ```
-                       ┌─────────────── bootstrap (once) ───────────────┐
- legacy repo  ───────► │ scaffold ─► inventory (backlog)                │
- (read-only)           └────────────────────────────────────────────────┘
-                                             │
-             for each backlog item (top to bottom of openspec/migration/FEATURES.md)
-                                             ▼
-   ┌──────────┐ plan PR ┌───────────┐ step PR ┌───────────┐  ...  ┌──────────┐ archive PR
-   │   spec   │───────► │ implement │───────► │ implement │ ────► │ archive  │──────────►
-   └──────────┘         └───────────┘         └───────────┘       └──────────┘
-        │                     │                     │                   │
-        ▼                     ▼                     ▼                   ▼
-   gates: ci,           gates: ci, comments, deploy-guard,          gates: ci, comments,
-   comments, spec       test-guard, review, parity                  openspec-validate
+                 bootstrap (once)
+                 scaffold ──► ✋ checkpoint ──► inventory (openspec/backlog.md)
+                 (template)   (you adjust the   (legacy-aware)
+                               skills, resume)
+                                        │
+             for each backlog item (top to bottom of openspec/backlog.md)
+                                        ▼
+ legacy-aware │ legacy-blind: the specs and the project skills are all they see
+ ─────────────┼─────────────────────────────────────────────────────────────────────────────
+ ┌──────────────┐ requirements ┌────────┐ plan PR ┌───────────┐ step PR  ...  ┌─────────┐ archive PR
+ │ requirements │─────PR──────►│ design │───────► │ implement │ ────────────► │ archive │──────────►
+ └──────────────┘              └────────┘         └───────────┘               └─────────┘
+        │                          │                    │                          │
+        ▼                          ▼                    ▼                          ▼
+   ci, comments,              ci, comments,        ci, comments, deploy-guard,  ci, comments,
+   leak-guard,                leak-guard, plan     test-guard, leak-guard,      leak-guard,
+   requirements                                    review, acceptance           openspec-validate
         │
         ├─ all pass ──► orchestrator merges (always a merge commit, never squash or rebase), deletes the branch, next stage starts in a new session
         └─ fail ──────► findings posted on the PR ─► `fix` session (max 3) ─► gates again
@@ -41,18 +49,20 @@ is a gate pipeline that fails closed.
 - **One repository, two branches.** On its first run the factory creates `rewrite` from `main`
   with one commit that empties the tree (only `LICENSE` stays), because the new app reuses paths
   like `server/`, `client/` and `test/`. The legacy app keeps living on `main`, where you can
-  keep working on it. The factory reads it from a separate read-only checkout. Every factory
+  keep working on it. The factory reads it from a separate read-only checkout, which only the
+  legacy-aware stages see. Every factory
   branch and pull request is based on `rewrite`. A factory PR opened against `main` by mistake
   is retargeted, and the orchestrator refuses to merge anything that doesn't target `rewrite`.
   Other pull requests (yours, Dependabot's) are ignored.
 - **Code owns the control flow, agents own the work.** `src/factory.ts` is a small,
   dependency-free state machine. It decides what happens next from the state of the `rewrite`
-  branch (backlog, active OpenSpec change, `tasks.md` checkboxes, open PRs). It is
-  restartable at any point and needs no database of its own.
+  branch (backlog, active OpenSpec change, whether it has its design and tasks yet, `tasks.md`
+  checkboxes, open PRs). It is restartable at any point and needs no database of its own.
 - **One session, one step, one pull request.** Every stage is a new `opencode run --agent
-  <stage>` session with clean context. This is the same workflow as film-tracker's
-  `openspec/config.yaml` lifecycle (plan PR, then one checkbox per PR, then an archive PR). The
-  only difference is that the factory merges instead of a human.
+  <stage>` session with clean context. This is film-tracker's `openspec/config.yaml` lifecycle
+  (plan, then one checkbox per PR, then an archive PR) with two differences: the factory merges
+  instead of a human, and the plan is two PRs (requirements, then design and tasks) written by
+  sessions on either side of the firewall.
 - **Every step is a new, clean session.** Each stage, each implementation step, each gate and each
   fix is its own `opencode run` (no `--session`, `--continue` or `--fork`), so it starts with empty
   context and one prompt. A retry is a new session too. The only child sessions are subagents an
@@ -64,9 +74,13 @@ is a gate pipeline that fails closed.
   session. The verdict file is deleted before every gate.
 - **Independent gates.** Gates run cheapest first and stop at the first failure.
   - Deterministic: CI must be green; every review comment is answered (below); nothing can deploy (every deploy job waits for the
-    `DEPLOY_ENABLED` repository variable, which only you set); no tests are skipped or deleted.
-  - Agents: a spec gate for plans; a review gate for correctness, data safety, security and the
-    skills; a parity gate for ported-test integrity and side-by-side visual parity.
+    `DEPLOY_ENABLED` repository variable, which only you set); no tests are skipped or deleted;
+    nothing of the old implementation leaks in (`leak-guard`, below).
+  - Agents: a requirements gate (legacy-aware: are the specs complete in business logic and free
+    of implementation?); a plan gate (does the design cover every scenario and follow the project
+    skills?); a review gate for correctness against the specs, data safety, security, idiomatic
+    design and the skills; an acceptance gate (does every scenario have a faithful, passing test,
+    and do the screens show what the specs require at desktop and phone size?).
   - Gates may use a different model family than the authors (`models.gate`), so their blind spots differ.
 - **Review comments are never ignored.** The `comments` gate first waits for the review bots in
   `comments.waitFor` (Codex: until its review-state comment says completed, or up to
@@ -128,13 +142,50 @@ npm run factory -- costs    # totals, current quota, then by agent, stage, backl
 PR shows the cost and quota used by its backlog item so far, and the factory totals. The ledger is
 plain JSONL, so you can load it into a spreadsheet. Keep a copy if you delete `work/`.
 
-## Not repeating the last rollback
+## The information firewall
 
-learn-language's earlier React migration was rolled back over visual regressions
-(`docs/stack-rollback.md` there). Every UI step therefore attaches **legacy versus new**
-screenshot pairs at desktop and phone size. The parity gate compares information, controls, texts,
-states and layout, and fails on missing content or broken layouts. Styling may differ, because
-the new design system is shadcn/ui themed from film-tracker's `DESIGN.md`.
+The new application must not be a translation of the old one: no Java-shaped Rust, no Angular-shaped
+React, no legacy enums, tables or endpoints carried over because they were there. So the legacy
+application is turned into **requirements that contain only business logic** (what users can do and
+see, the domain rules, what the product remembers, in domain words), and everything after that is
+done by sessions that never see the legacy application.
+
+| Legacy-aware (reads `.factory/legacy/`) | Legacy-blind (specs and project skills only) |
+| --- | --- |
+| inventory, requirements, requirements gate, requirements fix | scaffold, design, implement, archive, fix, plan gate, review gate, acceptance gate |
+
+- **Specs carry business logic only.** No endpoints, payloads, status codes, tables, columns,
+  stored formats, enum constants, components, frameworks or libraries, and no wording about a
+  legacy or old application. The one exception is an interface that a system outside the product
+  calls (KOReader, film-tracker): it is stated exactly, as `External interface - <caller>`.
+  Legacy tests become scenarios in domain terms with their concrete values. The
+  `requirements-extraction` skill has the rules; the requirements gate enforces them with the
+  legacy code at hand, checking completeness as well.
+- **Design is free, within the project skills.** API, data model, modules and screens are decided
+  per change by the design stage, idiomatically for the stack. The project skills are the owner's
+  lever: whatever a skill defines (for example a database schema you add at the scaffold
+  checkpoint) is followed exactly.
+- **The legacy checkout is physically absent from blind sessions.** The orchestrator keeps it in
+  `work/.legacy-sealed/` and moves it into the target's `.factory/legacy/` only for the duration of
+  a legacy-aware session. The firewall permissions (`templates/firewall.opencode.jsonc`, installed
+  as `work/opencode.jsonc`, so they bind only the factory's sessions) deny every agent the sealed
+  location and the target's `main` branch through git. Blind agents can't load the requirements
+  skills. The inventory's map from backlog items to legacy tests and sources
+  (`BACKLOG-SOURCES.md`) is never committed and lives inside the legacy checkout.
+- **`leak-guard` checks every PR.** It fails on the terms in `gates/leak-terms.txt` (the old
+  stacks' names, "legacy" and similar wording) in any added line or file path, and lists names that
+  also exist in the legacy code (types, enum constants) as hints, which the review gate judges: a
+  natural domain name is fine, a cluster of translated names is not. Edit `leak-terms.txt` to tune it.
+
+What the firewall can't do: the `rewrite` branch shares history with `main`, so a blind agent
+determined to dig through `git log` past the branch's first commit could still find legacy code.
+The instructions forbid it, the permissions block the obvious paths, and `leak-guard` and the
+review gate catch what would come out of it.
+
+The earlier React migration of learn-language was rolled back over visual regressions. Now that the
+new UI isn't compared with the old one, the specs carry the information, controls, texts and states
+each screen must show, and the acceptance gate checks every affected screen at desktop and phone
+size for missing content and broken layouts.
 
 ## Setup (once)
 
@@ -145,7 +196,8 @@ in), `podman`, `git`, plus the target stack's toolchains (Rust, Node) for the ag
 git clone https://github.com/mucsi96/software-factory && cd software-factory
 npm install            # only TypeScript, for `npm run typecheck`
 
-# 1. Review factory.json: repo and branch, models per role, budget, schedule window, gates.
+# 1. Review factory.json: repo and branch, product (name, title, summary: all the blind scaffold
+#    knows about the product), models per role, budget, schedule window, checkpoints, gates.
 
 # Then: npm run factory -- run   (see "Run" below)
 
@@ -195,6 +247,38 @@ It doesn't exit to wait for something:
 
 It exits only when the backlog is complete.
 
+### Checkpoints, pausing and intervening
+
+The factory is meant to run unattended, but you can steer it at any time.
+
+- **Checkpoints.** `pauseAfter` in `factory.json` lists where the factory stops and waits for you:
+  `scaffold` (default: the walking skeleton, project skills, `AGENTS.md` and `openspec/config.yaml`
+  are merged; adjust them, for example add the database schema to a skill, before any feature is
+  built), `inventory` (the backlog is merged) or a backlog item ID such as `F01` (that item is
+  archived: a good moment to review the first real feature). The process keeps running while held.
+- **Pause** any time with the dashboard's **Pause** button or `npm run factory -- pause [reason]`.
+  The running agent session finishes; the factory stops before the next one.
+- **Resume** with the dashboard's **Resume** button or `npm run factory -- resume`. It works whether
+  or not the factory is running; held, it continues within seconds.
+
+While it is held (or stopped), you can change:
+
+| What | Where | Takes effect |
+| --- | --- | --- |
+| Project skills, `AGENTS.md`, `openspec/config.yaml`, specs, the backlog (reorder, edit, skip with `[-]`) | the `rewrite` branch: push, or merge your own PR | the next session |
+| The factory's agents and skills | `.opencode/agents/`, `.opencode/skills/` | the next session |
+| Gate scripts, leak terms, firewall permissions, workflow template | `gates/`, `templates/` | the next cycle |
+| `factory.json` | here | the next `run` (restart it) |
+
+And while it runs:
+
+- **Comment on a factory PR.** The `comments` gate holds the PR until every comment is answered.
+  The fix agent treats a comment of the repository owner as an instruction that outranks the
+  specs' wording for that PR, and replies with what it changed.
+- **Open your own PR** against `rewrite`. Titled like a factory PR (`<change> - <N.M> follow-up -
+  ...`), it is gated, fixed and merged like one. Any other title is ignored by the factory: merge
+  it yourself, and an open factory PR that then conflicts gets a fix session.
+
 ### Dashboard
 
 Open **http://127.0.0.1:4545** while `run` is running, or start it alone with `npm run factory --
@@ -204,7 +288,9 @@ ui` to look at the factory while it's stopped. It refreshes by itself.
 
 It shows:
 
-- the state (working, paused, blocked, stopped, done). When **blocked**, a red banner shows the
+- the state (working, held, paused, blocked, stopped, done). When **held** at a checkpoint or
+  paused, a banner says why and what you can change, with a **Resume** button; **Pause** in the
+  header stops the factory before its next session. When **blocked**, a red banner shows the
   reason, the PR and issue links and what to do, and the tab title changes. "Notify me" turns on
   desktop notifications for blocks;
 - **now**: which agent is running, what it's working on (stage, backlog item and step, or the PR it
@@ -225,10 +311,12 @@ don't expose it publicly.
 | Command | What it does |
 | --- | --- |
 | `npm run factory -- run` | The factory, with the dashboard. |
-| `npm run factory -- status` | Bootstrap stages, backlog progress, current change and tasks, open factory PRs, whether the factory is running, last event, cost, quota, blocked state. Read-only, safe while it runs. |
+| `npm run factory -- status` | Bootstrap stages, backlog progress, current change and tasks, open factory PRs, whether the factory is running, last event, cost, quota, blocked and held state. Read-only, safe while it runs. |
 | `npm run factory -- ui` | Only the dashboard, for when the factory isn't running. |
 | `npm run factory -- watch` | Follows the current agent session live in the terminal. |
 | `npm run factory -- costs` | The cost report (see [Cost tracking](#cost-tracking)). |
+| `npm run factory -- pause [reason]` | Stops the factory before its next session (see [Checkpoints](#checkpoints-pausing-and-intervening)). |
+| `npm run factory -- resume` | Lifts a pause or the pending checkpoint. |
 | `npm run factory -- unblock` | Clears a block without a PR right away, instead of waiting for `errorRetryMinutes`. |
 | `npm run factory -- once` | Debugging only: one cycle (one stage or one gate pass), then exit. |
 
@@ -240,33 +328,36 @@ session list).
 ## Layout
 
 ```
-factory.json                  the migration: repos, models, prices, budget, schedule, gates per PR kind
-src/factory.ts                orchestrator: cycle, stages, gating, merge or fix or block
+factory.json                  the migration: repos, product, models, prices, budget, schedule, checkpoints, gates per PR kind
+src/factory.ts                orchestrator: cycle, stages, gating, merge or fix or block, holds
+src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report
 src/ui.ts, ui/index.html      the dashboard
 src/{backlog,git,github,opencode,gates,state,pr}.ts
-gates/*.sh                    deterministic gates
+gates/*.sh, gates/leak-terms.txt  deterministic gates
 .opencode/opencode.jsonc      hard permission limits for every factory session
-.opencode/agents/factory-*.md the stages and the three agent gates
-.opencode/skills/             legacy-parity, factory-gate, target-scaffold,
-                              migration-inventory, migration-spec
+.opencode/agents/factory-*.md the stages, the fixes and the four agent gates
+.opencode/skills/             legacy-aware: requirements-extraction, backlog-inventory
+                              legacy-blind: clean-room, feature-design, target-scaffold
+                              both: factory-gate
 templates/openspec-config.yaml the target's OpenSpec workflow (film-tracker's, factory-merged)
-docs/cutover.md               final database verification and cutover (by hand)
+templates/firewall.opencode.jsonc  firewall permissions, installed as work/opencode.jsonc
+docs/cutover.md               final verification and cutover (by hand)
 ```
 
 At run time the orchestrator clones the repository into `work/target/` (on `rewrite`). Because
 that directory is under this repository, OpenCode picks up the factory's agents, skills and permissions from
 `.opencode/` without copying them into the target. Inside the target, `.factory/` (git-excluded)
-holds the read-only legacy and template checkouts, the gate scripts, the config and the gates'
-output. The stack skills the agents follow (Rust, Axum, Diesel, React, shadcn, Playwright,
+holds the read-only template checkout (and the legacy checkout during legacy-aware sessions), the
+gate scripts, the config and the gates' output. The stack skills the agents follow (Rust, Axum, Diesel, React, shadcn, Playwright,
 delivery, architecture, testing) are film-tracker's. The scaffold stage installs them on `rewrite`
 exactly as film-tracker pins them.
 
 ## Reusing it for another migration
 
 Point `factory.json` at another repository (and migration branch) and template repository. Then
-adapt the parts that name learn-language: `templates/openspec-config.yaml` (context) and the
-examples in the skills.
+adapt `product` in `factory.json`, `gates/leak-terms.txt` (the old stack's names) and the parts that
+name learn-language: the examples in the skills.
 
 ## License
 

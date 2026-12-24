@@ -6,9 +6,10 @@ import { BACKLOG, isArchived, nextItem, readBacklog, readTasks } from './backlog
 import type { Paths } from './config.ts';
 import { run } from './sh.ts';
 
+/** `legacy`: whether the stage may see the legacy application (only to extract requirements). */
 export const BOOTSTRAP = [
-  { id: 'scaffold', agent: 'factory-scaffold', done: (t: string) => existsSync(join(t, 'openspec/config.yaml')) },
-  { id: 'inventory', agent: 'factory-inventory', done: (t: string) => existsSync(join(t, BACKLOG)) },
+  { id: 'scaffold', agent: 'factory-scaffold', legacy: false, done: (t: string) => existsSync(join(t, 'openspec/config.yaml')) },
+  { id: 'inventory', agent: 'factory-inventory', legacy: true, done: (t: string) => existsSync(join(t, BACKLOG)) },
 ] as const;
 
 export type Progress = {

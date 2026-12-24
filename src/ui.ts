@@ -10,6 +10,8 @@ import { prKind } from './pr.ts';
 import type { JournalEvent } from './progress.ts';
 import { lockedPid, readJournal, readProgress } from './progress.ts';
 import { loadState } from './state.ts';
+import type { Hold } from './checkpoints.ts';
+import { currentHold, pause, resume } from './checkpoints.ts';
 import { readRuntime, totalRuntime } from './runtime.ts';
 
 /** Caches a slow lookup (git, GitHub, OpenCode API) for a while, keeping the last good value on errors. */
@@ -44,14 +46,17 @@ const agentOf = (name: string): string => /-(factory-[a-z-]+)\.jsonl$/.exec(name
 
 const startedAt = (name: string): number => Date.parse(name.slice(0, 24).replace(/T(\d\d)-(\d\d)-(\d\d)/, 'T$1:$2:$3'));
 
-const WORK_EVENTS = new Set(['bootstrap', 'spec', 'implement', 'archive', 'gating', 'fixing']);
+const WORK_EVENTS = new Set(['bootstrap', 'requirements', 'design', 'implement', 'archive', 'gating', 'fixing']);
 
-type Phase = 'working' | 'paused' | 'blocked' | 'stopped' | 'done';
+type Phase = 'working' | 'held' | 'paused' | 'blocked' | 'stopped' | 'done';
 
-const phaseOf = (pid: number | null, blocked: boolean, journal: JournalEvent[]): { phase: Phase; until?: string; reason?: string } => {
+const phaseOf = (pid: number | null, blocked: boolean, hold: Hold | null, journal: JournalEvent[]): { phase: Phase; until?: string; reason?: string } => {
   const last = journal.at(-1);
   if (blocked) return { phase: 'blocked' };
   if (!pid) return { phase: last?.event === 'run-finished' && last.outcome === 'done' ? 'done' : 'stopped' };
+  // A requested pause takes effect after the running session; until then the factory is still working.
+  const holding = [...journal].reverse().find((e) => e.event === 'held' || e.event === 'resumed' || WORK_EVENTS.has(e.event));
+  if (hold && holding?.event === 'held') return { phase: 'held' };
   const pause = [...journal].reverse().find((e) => e.event === 'paused' || WORK_EVENTS.has(e.event));
   if (pause?.event === 'paused' && Date.parse(String(pause.until)) > Date.now()) {
     return { phase: 'paused', until: String(pause.until), reason: String(pause.reason) };
@@ -94,6 +99,7 @@ export const serveUi = (config: Config, paths: Paths, host: string, port: number
     const journal = readJournal(paths, 300);
     const factoryState = loadState(paths.state);
     const pid = lockedPid(paths);
+    const hold = currentHold(config, paths, progress());
     const newest = logFiles(paths).at(-1);
     const newestSession = newest ? sessionOf(join(paths.logs, newest)) : null;
     const activeRunning = Boolean(pid && newest && (!newestSession || !finished.has(newestSession)));
@@ -105,8 +111,9 @@ export const serveUi = (config: Config, paths: Paths, host: string, port: number
         branch: config.target.branch,
         legacy: config.legacy.ref,
         pid,
-        ...phaseOf(pid, factoryState.blocked !== null, journal),
+        ...phaseOf(pid, factoryState.blocked !== null, hold, journal),
         blocked: factoryState.blocked,
+        hold,
         blockedPollMinutes: config.budget.blockedPollMinutes,
         errorRetryMinutes: config.budget.errorRetryMinutes,
       },
@@ -167,6 +174,16 @@ export const serveUi = (config: Config, paths: Paths, host: string, port: number
     try {
       if (url.pathname === '/') return send(200, 'text/html; charset=utf-8', readFileSync(html, 'utf8'));
       if (url.pathname === '/api/state') return send(200, 'application/json', JSON.stringify(state()));
+      if (req.method === 'POST' && (url.pathname === '/api/pause' || url.pathname === '/api/resume')) {
+        // A custom header can't be sent cross-origin without a preflight this server never answers,
+        // so other websites open in the browser can't pause or resume the factory.
+        if (req.headers['x-factory'] !== '1') return send(403, 'text/plain', 'Forbidden');
+        if (url.pathname === '/api/pause') {
+          pause(paths, 'Paused from the dashboard.');
+          return send(200, 'application/json', JSON.stringify({ paused: true }));
+        }
+        return send(200, 'application/json', JSON.stringify({ resumed: resume(config, paths) }));
+      }
       if (url.pathname === '/api/feed') {
         return send(200, 'application/json', JSON.stringify(feed(url.searchParams.get('file'), Number(url.searchParams.get('offset') ?? 0))));
       }

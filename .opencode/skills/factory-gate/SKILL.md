@@ -1,6 +1,6 @@
 ---
 name: factory-gate
-description: How a software-factory quality gate reviews a pull request and writes its verdict to .factory/out/verdict.json. Use in every factory gate session (spec gate, review gate, parity gate). Covers independence, evidence, severity, the verdict file format and what a gate must never do.
+description: How a software-factory quality gate reviews a pull request and writes its verdict to .factory/out/verdict.json. Use in every factory gate session (requirements, plan, review and acceptance gates). Covers independence, evidence, severity, the verdict file format and what a gate must never do.
 ---
 
 # Factory gate
@@ -10,8 +10,9 @@ request before it merges. If you pass it, it merges. Treat your verdict as the f
 
 ## Conduct
 
-- **Independent.** Judge the pull request against the spec, the legacy application and the skills,
-  not against the author's description of what they did. Verify claims yourself.
+- **Independent.** Judge the pull request against the reference your gate's instructions name
+  (the legacy application for the requirements gate; the specs and the project skills for every
+  other gate), not against the author's description of what they did. Verify claims yourself.
 - **Evidence or it didn't happen.** Every finding cites a file and line (or a test, screenshot or
   command output) and states the concrete impact.
 - **Read-only.** Never edit, commit, push, comment on or merge anything. The only file you write is
@@ -28,8 +29,8 @@ request before it merges. If you pass it, it merges. Treat your verdict as the f
 
 | Severity | Meaning | Effect |
 | --- | --- | --- |
-| `blocker` | Data loss or corruption risk, security or auth regression, deploy risk, behavior differs from legacy, a weakened or missing ported test, spec scenario not implemented | fails the gate |
-| `major` | Wrong or incomplete against the spec or a project skill, missing coverage that would catch a specific regression, layout broken at a viewport | fails the gate |
+| `blocker` | Data loss or corruption risk, security or auth regression, deploy risk, behavior differs from the spec, a spec scenario not implemented or without a faithful test, a weakened test, legacy implementation details in a spec, code evidently copied or translated from another application | fails the gate |
+| `major` | Wrong or incomplete against the spec or a project skill, business logic missing from a spec, missing coverage that would catch a specific regression, layout broken at a viewport, a design carried over from another stack instead of this stack's idioms | fails the gate |
 | `minor` | Worth fixing later; doesn't change behavior | reported, doesn't fail |
 
 ## Verdict file
@@ -38,15 +39,15 @@ Write exactly one JSON object to `.factory/out/verdict.json` (create the folder 
 
 ```json
 {
-  "verdict": "pass",
+  "verdict": "fail",
   "summary": "One or two sentences: what you checked and the outcome.",
   "findings": [
     {
       "severity": "major",
-      "file": "server/src/cards/store.rs",
+      "file": "server/src/study/session.rs",
       "line": 42,
-      "issue": "Writes `due` as UTC timestamptz; the legacy app stores local time in a timestamp column (CardEntity.java:57).",
-      "fix": "Store a naive timestamp in Europe/Zurich like the legacy code."
+      "issue": "The session takes the cards due before the end of the server's day; the spec (card-study, Scenario: Due later today) uses the end of the learner's day in their time zone.",
+      "fix": "Compute the end of the day in the time zone the client sends, as design.md's Decisions section says."
     }
   ]
 }
