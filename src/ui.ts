@@ -12,6 +12,7 @@ import { lockedPid, readJournal, readProgress } from './progress.ts';
 import { loadState } from './state.ts';
 import type { Hold } from './checkpoints.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
+import { describePlan, reset, resetPlan } from './reset.ts';
 import { readRuntime, totalRuntime } from './runtime.ts';
 
 /** Caches a slow lookup (git, GitHub, OpenCode API) for a while, keeping the last good value on errors. */
@@ -174,6 +175,19 @@ export const serveUi = (config: Config, paths: Paths, host: string, port: number
     try {
       if (url.pathname === '/') return send(200, 'text/html; charset=utf-8', readFileSync(html, 'utf8'));
       if (url.pathname === '/api/state') return send(200, 'application/json', JSON.stringify(state()));
+      if (url.pathname === '/api/reset-plan') {
+        const plan = resetPlan(config, paths);
+        return send(200, 'application/json', JSON.stringify({ ...plan, text: describePlan(plan, paths) }));
+      }
+      if (req.method === 'POST' && url.pathname === '/api/reset') {
+        if (req.headers['x-factory'] !== '1') return send(403, 'text/plain', 'Forbidden');
+        try {
+          const archive = reset(config, paths, url.searchParams.get('confirm') ?? '');
+          return send(200, 'application/json', JSON.stringify({ archive }));
+        } catch (e) {
+          return send(409, 'text/plain', e instanceof Error ? e.message : String(e));
+        }
+      }
       if (req.method === 'POST' && (url.pathname === '/api/pause' || url.pathname === '/api/resume')) {
         // A custom header can't be sent cross-origin without a preflight this server never answers,
         // so other websites open in the browser can't pause or resume the factory.

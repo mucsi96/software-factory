@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { ensureBranch, exposeLegacy } from './git.ts';
@@ -9,7 +9,9 @@ import type { Config, Paths } from './config.ts';
 import type { Progress } from './progress.ts';
 import { describeEvent, readVerdict } from './opencode.ts';
 import { openItems, pendingReviewers } from './comments.ts';
-import { duration, totalRuntime } from './runtime.ts';
+import { duration, readRuntime, totalRuntime } from './runtime.ts';
+import { FACTORY_BRANCH, reset, resetPlan } from './reset.ts';
+import { readJournal } from './progress.ts';
 import { join } from 'node:path';
 import { BACKLOG, changeIdFor, nextItem, readBacklog, readTasks } from './backlog.ts';
 import { itemOf, prKind } from './pr.ts';
@@ -304,4 +306,59 @@ test('leak-guard fails on old-stack wording and hints at names shared with the l
   assert.match(leaky.out, /server\/src\/cards\.rs:1: \[\(\?i\)\\blegacy\\b\]/);
   assert.match(leaky.out, /IN_REVIEW/);
   assert.equal(readFileSync(join(root, '.factory/out/leak-guard.txt'), 'utf8'), leaky.out);
+});
+
+test('starting over archives the history, zeroes state, cost and running time, and needs the branch name', () => {
+  const work = mkdtempSync(join(tmpdir(), 'factory-reset-'));
+  const p = {
+    work,
+    target: join(work, 'target'),
+    logs: join(work, 'logs'),
+    out: join(work, 'target/.factory/out'),
+    legacy: join(work, 'target/.factory/legacy'),
+    legacySealed: join(work, '.legacy-sealed'),
+    state: join(work, 'state.json'),
+    checkpoints: join(work, 'checkpoints.json'),
+    costs: join(work, 'costs.jsonl'),
+  } as Paths;
+  const config = { target: { repo: 'o/r', branch: 'rewrite' } } as Config;
+  mkdirSync(p.logs, { recursive: true });
+  mkdirSync(p.out, { recursive: true });
+  mkdirSync(p.legacySealed, { recursive: true });
+  writeFileSync(join(p.logs, 'a-factory-scaffold.jsonl'), '{}\n');
+  writeFileSync(join(p.out, 'verdict.json'), '{}');
+  writeFileSync(join(p.legacySealed, 'BACKLOG-SOURCES.md'), '# map');
+  writeFileSync(p.costs, '{"apiCost":1}\n');
+  writeFileSync(join(work, 'journal.jsonl'), '{"at":"x","event":"merged"}\n');
+  writeFileSync(join(work, 'runtime.json'), '{"runs":[{"start":0,"last":60000}]}');
+  writeFileSync(p.state, JSON.stringify({ fixAttempts: { 12: 3 }, blocked: null }));
+
+  const plan = resetPlan(config, p);
+  assert.equal(plan.blocker, null);
+  assert.deepEqual(plan.archive.map((f) => f.replace(`${work}/`, '')).sort(), ['.legacy-sealed/BACKLOG-SOURCES.md', 'costs.jsonl', 'journal.jsonl', 'logs', 'runtime.json', 'target/.factory/out'].sort());
+  assert.throws(() => reset(config, p, 'main'), /type the branch name `rewrite`/);
+  assert.equal(existsSync(p.costs), true);
+
+  writeFileSync(join(work, '.lock'), String(process.pid));
+  writeFileSync(join(work, 'journal.jsonl'), '{"at":"x","event":"implement"}\n');
+  assert.match(resetPlan(config, p).blocker ?? '', /working/);
+  writeFileSync(join(work, 'journal.jsonl'), '{"at":"x","event":"held","checkpoint":"scaffold"}\n');
+  assert.equal(resetPlan(config, p).blocker, null);
+
+  const archive = reset(config, p, 'rewrite');
+  assert.deepEqual(readdirSync(archive).sort(), ['.legacy-sealed_BACKLOG-SOURCES.md', 'costs.jsonl', 'journal.jsonl', 'logs', 'runtime.json', 'target_.factory_out'].sort());
+  assert.equal(existsSync(p.costs), false);
+  assert.deepEqual(readRuntime(p), []);
+  assert.deepEqual(JSON.parse(readFileSync(p.state, 'utf8')), { fixAttempts: {}, blocked: null });
+  // The running factory stays held until the owner resumes.
+  assert.equal(currentHold({} as Config, p, null)?.id, 'pause');
+  assert.equal(existsSync(p.out), true);
+  assert.equal(readJournal(p, 5).map((e) => e.event).join(), 'reset');
+});
+
+test('starting over deletes only branches the factory creates', () => {
+  ['factory/bootstrap-scaffold', 'openspec/f03-card-study/step-1.2', 'openspec/f12-x/requirements', 'openspec/migrate-f11-source-management/step-2.1'].forEach((b) =>
+    assert.equal(FACTORY_BRANCH.test(b), true, b),
+  );
+  ['main', 'openspec/add-dark-mode/plan', 'factory/other', 'feature/f01-thing'].forEach((b) => assert.equal(FACTORY_BRANCH.test(b), false, b));
 });
