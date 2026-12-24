@@ -1,5 +1,10 @@
 {
   "name": "learn-language-to-rust-react",
+  "product": {
+    "name": "learn-language",
+    "title": "Learn Language",
+    "summary": "a personal web app for learning German with spaced-repetition flashcards created from learning sources such as PDF textbooks"
+  },
   "legacy": {
     "repo": "mucsi96/learn-language",
     "ref": "main"
@@ -37,34 +42,53 @@
     }
   },
   "schedule": null,
+  "pauseAfter": [
+    "scaffold"
+  ],
   "ci": {
     "timeoutMinutes": 75,
     "pollSeconds": 30,
     "noChecksGraceMinutes": 5
   },
   "gates": {
-    "bootstrap": [
+    "scaffold": [
       "ci",
       "comments",
       "deploy-guard",
+      "leak-guard",
       "review"
+    ],
+    "inventory": [
+      "ci",
+      "comments",
+      "leak-guard",
+      "requirements"
+    ],
+    "requirements": [
+      "ci",
+      "comments",
+      "leak-guard",
+      "requirements"
     ],
     "plan": [
       "ci",
       "comments",
-      "spec"
+      "leak-guard",
+      "plan"
     ],
     "step": [
       "ci",
       "comments",
       "deploy-guard",
       "test-guard",
+      "leak-guard",
       "review",
-      "parity"
+      "acceptance"
     ],
     "archive": [
       "ci",
       "comments",
+      "leak-guard",
       "openspec-validate"
     ]
   },

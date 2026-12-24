@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { ensureBranch } from './git.ts';
+import { ensureBranch, exposeLegacy } from './git.ts';
+import { currentHold, pause, readCheckpoints, resume } from './checkpoints.ts';
+import type { Config, Paths } from './config.ts';
+import type { Progress } from './progress.ts';
 import { describeEvent, readVerdict } from './opencode.ts';
 import { openItems, pendingReviewers } from './comments.ts';
 import { duration, totalRuntime } from './runtime.ts';
@@ -21,12 +24,12 @@ const repo = (files: Record<string, string>): string => {
   return dir;
 };
 
-const backlog = `# Migration backlog
+const backlog = `# Backlog
 
 ## Milestone 1 - First study loop
 
 - [x] **F01 \`sources\` (new)** - Create a source: a user adds a PDF source.
-  - Tests: \`test/tests/sources.spec.ts\` › "creates source"
+  - Scope: a learner adds a source with its PDF.
 - [ ] **F02 \`card-review/grading\` (new)** - Grade a card: four grades.
   - Notes: Depends on: F01.
 - [-] **F03 \`koreader\` (new)** - Skipped: out of scope.
@@ -37,18 +40,18 @@ test('parses backlog items and derives change ids', () => {
   const dir = repo({ [BACKLOG]: backlog });
   const items = readBacklog(dir);
   assert.deepEqual(items.map((i) => [i.id, i.status, i.kind, i.changeId]), [
-    ['F01', 'x', 'new', 'migrate-f01-sources'],
-    ['F02', ' ', 'new', 'migrate-f02-card-review-grading'],
-    ['F03', '-', 'new', 'migrate-f03-koreader'],
-    ['F04', ' ', 'extend', 'migrate-f04-sources'],
+    ['F01', 'x', 'new', 'f01-sources'],
+    ['F02', ' ', 'new', 'f02-card-review-grading'],
+    ['F03', '-', 'new', 'f03-koreader'],
+    ['F04', ' ', 'extend', 'f04-sources'],
   ]);
-  assert.equal(changeIdFor('F07', 'identity/user-auth'), 'migrate-f07-identity-user-auth');
+  assert.equal(changeIdFor('F07', 'identity/user-auth'), 'f07-identity-user-auth');
 });
 
 test('next item is the first one neither archived nor skipped, whatever its checkbox says', () => {
   const dir = repo({
     [BACKLOG]: backlog,
-    'openspec/changes/archive/2027-01-02-migrate-f01-sources/proposal.md': 'x',
+    'openspec/changes/archive/2027-01-02-f01-sources/proposal.md': 'x',
   });
   assert.equal(nextItem(dir)?.id, 'F02');
   const notArchived = repo({ [BACKLOG]: backlog });
@@ -57,18 +60,20 @@ test('next item is the first one neither archived nor skipped, whatever its chec
 
 test('reads tasks in order with their done state', () => {
   const dir = repo({
-    'openspec/changes/migrate-f02-card-review-grading/tasks.md': `## 1. Grade\n\n- [x] 1.1 Show grades\n- [ ] 1.2 Save grade (ships with 1.3)\n- [ ] 1.3 Schedule next review\n\n## 2. Undo\n\n- [ ] 2.1 Undo last grade\n`,
+    'openspec/changes/f02-card-review-grading/tasks.md': `## 1. Grade\n\n- [x] 1.1 Show grades\n- [ ] 1.2 Save grade (ships with 1.3)\n- [ ] 1.3 Schedule next review\n\n## 2. Undo\n\n- [ ] 2.1 Undo last grade\n`,
   });
-  const tasks = readTasks(dir, 'migrate-f02-card-review-grading');
+  const tasks = readTasks(dir, 'f02-card-review-grading');
   assert.deepEqual(tasks.map((t) => [t.id, t.done]), [['1.1', true], ['1.2', false], ['1.3', false], ['2.1', false]]);
   assert.equal(tasks.find((t) => !t.done)?.text, 'Save grade (ships with 1.3)');
 });
 
 test('classifies only factory pull requests', () => {
-  assert.equal(prKind('factory-bootstrap - scaffold'), 'bootstrap');
-  assert.equal(prKind('migrate-f02-card-review-grading - plan'), 'plan');
-  assert.equal(prKind('migrate-f02-card-review-grading - 1.2-1.3 - Save and schedule'), 'step');
-  assert.equal(prKind('migrate-f02-card-review-grading - archive'), 'archive');
+  assert.equal(prKind('factory-bootstrap - scaffold'), 'scaffold');
+  assert.equal(prKind('factory-bootstrap - inventory'), 'inventory');
+  assert.equal(prKind('f02-card-review-grading - requirements'), 'requirements');
+  assert.equal(prKind('f02-card-review-grading - plan'), 'plan');
+  assert.equal(prKind('f02-card-review-grading - 1.2-1.3 - Save and schedule'), 'step');
+  assert.equal(prKind('f02-card-review-grading - archive'), 'archive');
   assert.equal(prKind('chore(deps): bump axum'), null);
   assert.equal(prKind('responsive-film-cards - plan'), null);
 });
@@ -80,7 +85,7 @@ test('prices tokens per million, reasoning at the output price, and flags unpric
 });
 
 test('attributes pull requests to backlog items', () => {
-  assert.equal(itemOf('migrate-f12-card-review - 2.1 - Grade'), 'F12');
+  assert.equal(itemOf('f12-card-review - 2.1 - Grade'), 'F12');
   assert.equal(itemOf('factory-bootstrap - inventory'), 'bootstrap');
   assert.equal(itemOf('chore(deps): bump axum'), null);
 });
@@ -223,4 +228,80 @@ test('running time sums the factory runs, counting the live one up to now', () =
   assert.equal(totalRuntime(runs, true, 1_000_000), 960_000);
   assert.equal(duration(26 * 3_600_000 + 5 * 60_000), '1d 2h');
   assert.equal(duration(3_900_000), '1h 5m');
+});
+
+test('holds: a manual pause first, then the first reached checkpoint that was not resumed', () => {
+  const work = mkdtempSync(join(tmpdir(), 'factory-hold-'));
+  const p = { checkpoints: join(work, 'checkpoints.json'), state: join(work, 'state.json') } as Paths;
+  const config = { pauseAfter: ['scaffold', 'inventory', 'F01'] } as Config;
+  const progress = (scaffold: boolean, inventory: boolean, f01: boolean) =>
+    ({
+      bootstrap: [{ id: 'scaffold', done: scaffold }, { id: 'inventory', done: inventory }],
+      items: [{ id: 'F01', done: f01 }],
+      current: null,
+    }) as unknown as Progress;
+
+  assert.equal(currentHold(config, p, progress(false, false, false)), null);
+  assert.equal(currentHold(config, p, progress(true, false, false))?.id, 'scaffold');
+  writeFileSync(p.checkpoints, JSON.stringify({ resumed: { scaffold: 'x' } }));
+  assert.equal(currentHold(config, p, progress(true, false, false)), null);
+  assert.equal(currentHold(config, p, progress(true, true, true))?.id, 'inventory');
+  assert.equal(currentHold({} as Config, p, progress(true, true, true)), null);
+
+  pause(p, 'Tuning the testing skill.');
+  assert.deepEqual(currentHold({} as Config, p, null), { id: 'pause', reason: 'Tuning the testing skill.', since: readCheckpoints(p).pause?.since });
+  assert.equal(resume({} as Config, p), 'pause');
+  assert.equal(currentHold({} as Config, p, null), null);
+  assert.deepEqual(readCheckpoints(p).resumed, { scaffold: 'x' });
+});
+
+test('the legacy checkout is in the workspace only while legacy-aware sessions run', () => {
+  const work = mkdtempSync(join(tmpdir(), 'factory-seal-'));
+  const p = { legacy: join(work, 'target/.factory/legacy'), legacySealed: join(work, '.legacy-sealed') };
+  mkdirSync(join(p.legacySealed, 'server'), { recursive: true });
+  writeFileSync(join(p.legacySealed, 'server/Card.java'), 'class Card {}');
+  exposeLegacy(p, true);
+  assert.equal(existsSync(join(p.legacy, 'server/Card.java')), true);
+  assert.equal(existsSync(p.legacySealed), false);
+  exposeLegacy(p, false);
+  exposeLegacy(p, false);
+  assert.equal(existsSync(p.legacy), false);
+  assert.equal(existsSync(join(p.legacySealed, 'server/Card.java')), true);
+});
+
+test('leak-guard fails on old-stack wording and hints at names shared with the legacy code', () => {
+  const root = mkdtempSync(join(tmpdir(), 'factory-leak-'));
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, encoding: 'utf8' });
+  const legacy = join(root, '.legacy');
+  mkdirSync(join(legacy, 'server/model'), { recursive: true });
+  writeFileSync(join(legacy, 'server/model/CardReadiness.java'), 'public enum CardReadiness {\n  IN_REVIEW,\n  READY;\n}\n');
+  git('init', '-q');
+  writeFileSync(join(root, '.gitignore'), '.legacy/\n.factory/\n');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  const guard = (): { code: number; out: string } => {
+    try {
+      return { code: 0, out: execFileSync('bash', [join(import.meta.dirname, '../gates/leak-guard.sh'), root, 'HEAD~1', legacy], { cwd: root, encoding: 'utf8' }) };
+    } catch (e) {
+      const err = e as { status: number; stdout: string };
+      return { code: err.status, out: err.stdout };
+    }
+  };
+
+  mkdirSync(join(root, 'server/src'), { recursive: true });
+  writeFileSync(join(root, 'server/src/cards.rs'), '/// Whether a card can be studied.\npub enum CardReadiness { InReview, Ready }\n');
+  git('add', '-A');
+  git('commit', '-qm', 'clean');
+  const clean = guard();
+  assert.equal(clean.code, 0, clean.out);
+  assert.match(clean.out, /HINT[\s\S]*1 CardReadiness/);
+
+  writeFileSync(join(root, 'server/src/cards.rs'), '/// Stored as the legacy constant name, as Jackson writes it.\npub const IN_REVIEW: &str = "IN_REVIEW";\n');
+  git('add', '-A');
+  git('commit', '-qm', 'leaky');
+  const leaky = guard();
+  assert.equal(leaky.code, 1, leaky.out);
+  assert.match(leaky.out, /server\/src\/cards\.rs:1: \[\(\?i\)\\blegacy\\b\]/);
+  assert.match(leaky.out, /IN_REVIEW/);
+  assert.equal(readFileSync(join(root, '.factory/out/leak-guard.txt'), 'utf8'), leaky.out);
 });

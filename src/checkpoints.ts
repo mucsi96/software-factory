@@ -1,0 +1,70 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import type { Config, Paths } from './config.ts';
+import type { Progress } from './progress.ts';
+import { readProgress } from './progress.ts';
+import { journal } from './state.ts';
+
+/**
+ * Holds let the owner stop the factory between sessions, adjust skills, instructions or the
+ * backlog, and resume. A hold is either a configured checkpoint (after the scaffold has installed
+ * the project skills, after the backlog is written, after a backlog item is archived) or a manual
+ * pause. Only `pause` and `resume` (CLI or dashboard) write this file; the factory only reads it,
+ * so they never race with the running factory's own state file.
+ */
+type Checkpoints = {
+  resumed: Record<string, string>;
+  /** A manual pause: the factory stops before its next session. */
+  pause?: { since: string; reason: string } | null;
+};
+
+export type Hold = { id: string; reason: string; since?: string };
+
+export const readCheckpoints = (paths: Paths): Checkpoints => {
+  const stored = existsSync(paths.checkpoints) ? (JSON.parse(readFileSync(paths.checkpoints, 'utf8')) as Partial<Checkpoints>) : {};
+  return { ...stored, resumed: stored.resumed ?? {} };
+};
+
+const writeCheckpoints = (paths: Paths, c: Checkpoints): void => writeFileSync(paths.checkpoints, `${JSON.stringify(c, null, 2)}\n`);
+
+/** Whether the checkpoint's milestone is on the migration branch. */
+const reached = (progress: Progress, id: string): boolean => {
+  const stage = progress.bootstrap.find((s) => s.id === id);
+  if (stage) return stage.done;
+  return progress.items.some((i) => i.id === id && i.done);
+};
+
+const describeCheckpoint = (id: string): string =>
+  id === 'scaffold'
+    ? 'Checkpoint after the scaffold: the project skills, AGENTS.md and openspec/config.yaml are on the migration branch. Adjust them (and the factory instructions) now.'
+    : id === 'inventory'
+      ? 'Checkpoint after the inventory: the backlog (openspec/backlog.md) is on the migration branch.'
+      : `Checkpoint after backlog item ${id}: it is archived.`;
+
+/** What the factory waits for before its next session, if anything: a manual pause or the first reached, unresumed checkpoint. */
+export const currentHold = (config: Config, paths: Paths, progress: Progress | null): Hold | null => {
+  const c = readCheckpoints(paths);
+  if (c.pause) return { id: 'pause', reason: c.pause.reason, since: c.pause.since };
+  const id = progress ? (config.pauseAfter ?? []).find((cp) => reached(progress, cp) && !c.resumed[cp]) : undefined;
+  return id ? { id, reason: describeCheckpoint(id) } : null;
+};
+
+/** Pauses the factory before its next session (the running session finishes). */
+export const pause = (paths: Paths, reason = 'Paused by the owner.'): void => {
+  writeCheckpoints(paths, { ...readCheckpoints(paths), pause: { since: new Date().toISOString(), reason } });
+  journal(paths.state, 'pause-requested', { reason });
+};
+
+/** Lifts a manual pause, or else resumes the pending checkpoint. Works whether or not the factory runs. */
+export const resume = (config: Config, paths: Paths): string | null => {
+  const current = readCheckpoints(paths);
+  if (current.pause) {
+    writeCheckpoints(paths, { ...current, pause: null });
+    journal(paths.state, 'resumed', { checkpoint: 'pause' });
+    return 'pause';
+  }
+  const hold = currentHold(config, paths, readProgress(paths.target, config.target.branch));
+  if (!hold) return null;
+  writeCheckpoints(paths, { ...current, resumed: { ...current.resumed, [hold.id]: new Date().toISOString() } });
+  journal(paths.state, 'resumed', { checkpoint: hold.id });
+  return hold.id;
+};

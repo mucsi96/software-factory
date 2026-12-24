@@ -1,22 +1,22 @@
 schema: spec-driven
 skillsScope: project
 
-# Installed on the migration branch by the factory's scaffold stage. Derived from
-# mucsi96/film-tracker's openspec/config.yaml. The workflow differences: the software factory, not a
-# human, merges each pull request after its gates pass, and every branch and pull request is based
-# on the migration branch `{{BRANCH}}`, not `main`. Every session still stops after opening one
-# pull request.
+# Installed by the software factory's scaffold stage. Derived from mucsi96/film-tracker's
+# openspec/config.yaml. The workflow differences: the software factory, not a human, merges each
+# pull request after its gates pass; every branch and pull request is based on `{{BRANCH}}`; and a
+# change is planned in two pull requests, its requirements (proposal and specs) and then its plan
+# (design and tasks), by different sessions. Every session stops after opening one pull request.
 
 context: |
-  The `{{BRANCH}}` branch is a behavior-preserving rewrite of this repository's `main` (Angular +
-  Java/Spring Boot) on the stack of mucsi96/film-tracker. It replaces `main` at cutover. While the
-  migration runs, the legacy application (`main`) is checked out read-only in `.factory/legacy/`. Follow the legacy-parity skill: user-observable
-  behavior, API contracts used by other systems (KOReader plugin, film-tracker's internal endpoints)
-  and persisted data must match the legacy application exactly. No new features, no "fixes" of
-  legacy behavior unless the spec's design.md records them as a deliberate, reviewed deviation.
-  Database: after the migration the new application takes over the legacy database (schema
-  `learn_language`), so use the legacy tables and columns and read and write every column in the
-  exact format the legacy application uses (JSON shapes, enum strings, time zones, nullability).
+  {{PRODUCT}}, built from its specifications. `openspec/specs/` holds the behavior that is built;
+  `openspec/backlog.md` lists the increments still to come, top to bottom.
+  Specs are business logic only: what users can do and see, the domain rules, and what the
+  product remembers, in domain words. They never prescribe architecture, API, data model or UI
+  technology. The design of each change decides those, idiomatically for this stack and following
+  the project skills (AGENTS.md and .agents/skills/). Where a project skill defines something (the
+  database schema, for example), the design follows it exactly.
+  Write everything (code, comments, tests, docs, commit messages) as for a product created from
+  scratch.
   Backend: Rust with Axum 0.8 on Tokio, Hyper and Tower, Serde for JSON.
   Cross-cutting concerns are Tower layers and maintained crates (axum-jwt-auth
   for tokens, tower-sec-fetch for CSRF). Follow the server-stack skill, the axum skill and
@@ -25,20 +25,20 @@ context: |
   bb8 pool, generated schema.rs, embedded forward-only migrations), following
   the rust-diesel skill.
   CI, hosting, versioning and deployment follow the delivery skill. Every job that can deploy is
-  gated by `if: vars.DEPLOY_ENABLED == 'true'`, which only the owner sets at cutover.
+  gated by `if: vars.DEPLOY_ENABLED == 'true'`, which only the owner sets.
   Frontend: React with TanStack Query for all server state, and shadcn/ui
   themed from DESIGN.md (design/shadcn-theme.css). Do not hard-code colors.
   Layouts are mobile-first and responsive (responsive-design skill): Tailwind
-  breakpoints and container queries, one layout per screen. Screens keep the legacy
-  application's information, controls, texts and accessible names.
+  breakpoints and container queries, one layout per screen. Screens show the
+  information, controls and texts the specs require.
   Markup is semantic and accessible (accessibility skill), so UI tests can find
   every element by role and accessible name.
   Testing follows the testing skill (Testing Trophy):
   behavior is tested e2e against the Podman test pod (podman kube play), UI tests
   in Playwright Test with role-based locators, and API tests in Vitest (Node)
-  only for what no UI can reach, with state reset before every test. The legacy
-  Playwright suite in `.factory/legacy/test/` is the behavioral oracle: port its tests with
-  their data arrangement (SQL against the same schema) and assertions intact.
+  only for what no UI can reach, with state reset before every test. Every spec
+  scenario is covered by a test that uses the scenario's concrete values and
+  asserts every THEN. External services are mocked in the test pod.
   The only other tests are unit tests for complex utilities
   (Vitest on the client, cargo test on the server). No component tests, no MSW.
   Every design, task list and implementation follows the architecture skill:
@@ -47,54 +47,55 @@ context: |
 
 rules:
   proposal:
-    - Name the backlog item (ID and capability) from openspec/migration/FEATURES.md that this change migrates.
+    - Name the backlog item (ID and capability) from openspec/backlog.md that this change delivers. Explain why in product terms.
   specs:
-    - Specs are stack-agnostic behavior contracts reverse engineered from the legacy application. Never name frameworks, libraries or internal classes.
-    - Every legacy E2E test the backlog item lists appears as at least one scenario, with the concrete values the test uses.
+    - Business logic only, in the domain's words. Describe what users can do and see, the rules the product applies, and what it remembers. Never name an endpoint, payload, status code, table, column, stored format, enum constant, component, module, framework or library.
+    - Every scenario uses concrete example values (names, words, numbers, dates relative to today) and observable outcomes, so a test can be written from it alone.
+    - The only exception is an interface that a system outside this product calls. State it exactly (method, path, authentication, fields) in a requirement named "External interface - <caller>".
   design:
-    - Include a "Legacy reference" section that maps the behavior to legacy files, endpoints, tables and columns (with the stored formats).
-    - Include an "Observations" section with untested legacy behavior, suspected legacy bugs (kept as-is) and anything deliberately left to later backlog items.
+    - Include a "Decisions" section: modules, API (routes, payloads, status codes), data model (following the project skills), screens and components, external services and how the test pod mocks them, each with a one-line reason.
+    - Include a "Scenario coverage" section that maps every scenario of the change's specs to the test that will prove it (file and test title).
+    - Include an "Open questions" section with what the specs left open and the simplest choice made for it.
   tasks:
     - Each top-level numbered group (`## N. ...`) is a vertical slice that leaves {{BRANCH}} green when finished.
     - Write each checkbox (`- [ ] N.M ...`) as a small change that can be reviewed and merged as its own pull request and leaves {{BRANCH}} green (builds, tests pass, no half-wired user-facing behavior). Split a checkbox that would make a large diff.
     - When a checkbox cannot be merged on its own, keep it next to the checkboxes it must ship with, in the same group, and write "(ships with N.M)" at its end.
     - Order groups and checkboxes so each one builds only on those before it. Avoid checkboxes that are only scaffolding or only tests; put a behavior's test in the same checkbox as the behavior.
-    - Every checkbox names the legacy tests it ports (file and test title), so the gates can check them.
+    - Every checkbox names the spec scenarios it makes pass, so the gates can check them.
 
 operations:
   apply:
     guidance:
       - Implement exactly one step. Start with the first unchecked checkbox in tasks.md. If it can be merged on its own ({{BRANCH}} stays green and no half-wired behavior reaches users), the step is that checkbox alone. Otherwise add the following unchecked checkboxes of the same group, one at a time, only until the step can be merged. Never cross into another group, and never add a checkbox only because it looks small.
       - If a step needs more than one checkbox, say which and why before starting.
-      - Work test-first. Port the step's legacy tests first and watch them fail against the new application, then implement until they pass. Keep each ported test's data arrangement and assertions; change only locators the new markup genuinely needs, and record every such change in the PR body.
-      - When the step's checkboxes are all ticked, run the tests, commit on the step branch, push it, and open a pull request with `gh pr create --base {{BRANCH}}`. Title it "<change-name> - <N.M> - <checkbox summary>" (for several checkboxes, "<N.M>-<N.K>"). In the body, list the ticked items, the legacy tests ported (and any locator changes), say why they were bundled if more than one, and give progress as "group N of G, checkbox M of K".
-      - When the step changes what a user sees, show every affected screen and state as screenshots in the PR description, next to the same screen in the legacy application, as the legacy-parity skill describes. Delete the throwaway screenshot script afterwards and don't commit it or the PNGs.
+      - Work test-first. Write the tests for the step's scenarios first, with the scenarios' concrete values and an assertion for every THEN, and watch them fail. Then implement until they pass.
+      - When the step's checkboxes are all ticked, run the tests, commit on the step branch, push it, and open a pull request with `gh pr create --base {{BRANCH}}`. Title it "<change-name> - <N.M> - <checkbox summary>" (for several checkboxes, "<N.M>-<N.K>"). In the body, list the ticked items, the scenarios covered and their tests, the decisions made beyond design.md, say why checkboxes were bundled if more than one, and give progress as "group N of G, checkbox M of K".
+      - When the step changes what a user sees, show every affected screen and state as screenshots in the PR description, at desktop (1400x900) and phone (390x844) size, using the screenshot script. Save the PNGs under `.factory/out/screenshots/` as well, named `<screen>-<state>-<viewport>.png`. Delete the throwaway screenshot script afterwards and don't commit it or the PNGs.
       - Then stop. Report the PR URL. The factory gates and merges it, and starts the next step in a new session. Do not continue in this session.
   archive:
     guidance:
-      - After the change is moved to the archive, mark its backlog item `[x]` in openspec/migration/FEATURES.md. Commit only `openspec/` on the archive branch, push it, and open a pull request with `gh pr create --base {{BRANCH}}`. Title it "<change-name> - archive". In the body, list the main specs created or updated by the sync, the archive path, and any warnings (incomplete tasks or skipped sync).
+      - After the change is moved to the archive, mark its backlog item `[x]` in openspec/backlog.md. Commit only `openspec/` on the archive branch, push it, and open a pull request with `gh pr create --base {{BRANCH}}`. Title it "<change-name> - archive". In the body, list the main specs created or updated by the sync, the archive path, and any warnings (incomplete tasks or skipped sync).
       - Then stop. Report the PR URL.
 
 lifecycle:
   actions:
-    plan-review-pr:
-      title: Plan review pull request
-      description: Plans each new change on its own branch and opens a pull request for the plan when it is complete.
+    requirements-review-pr:
+      title: Requirements review pull request
+      description: Writes each new change's requirements (proposal and specs) on their own branch and opens a pull request for them. Design and tasks follow in a separate plan pull request.
       instructions: |
-        Each plan goes into its own pull request, which the factory's spec gate reviews.
+        The requirements go into their own pull request, which the factory's requirements gate
+        reviews. A later session designs the change from them.
         Pause and report, without changing files, if a check fails.
         1. Make sure the working tree is clean. Then run
            `git fetch origin && git switch {{BRANCH}} && git pull --ff-only` and
-           create the plan branch with `git switch -c openspec/<change-name>/plan`.
-        2. Write the planning artifacts on that branch as the workflow says.
-        3. When every planning artifact the workflow requires is written, run
-           `openspec validate "<change-name>" --strict` and fix what it reports.
-        4. Commit only `openspec/changes/<change-name>/` (and the backlog file if you
-           split the item), push the branch and run `gh pr create`. Title it
-           "<change-name> - plan". In the body, summarize the proposal in two or three
-           sentences, list the capabilities, the legacy tests covered and the task
-           groups (`## N. ...`) from tasks.md. Use `--base {{BRANCH}}`.
-        5. Report the pull request URL and stop. Do not start implementation.
+           create the branch with `git switch -c openspec/<change-name>/requirements`.
+        2. Write only the proposal and the specs. Stop before the design artifact.
+        3. Run `openspec validate "<change-name>" --strict` and fix what it reports.
+        4. Commit only `openspec/changes/<change-name>/` (and openspec/backlog.md if you
+           split the item), push the branch and run `gh pr create --base {{BRANCH}}`. Title it
+           "<change-name> - requirements". In the body, summarize the proposal in two or three
+           sentences and list the capabilities and the requirements with their scenario counts.
+        5. Report the pull request URL and stop. Do not design or implement.
     one-step-per-pr-gate:
       title: One step per session and pull request
       description: Checks that the previous step's PR is merged and starts the next step (ideally one checkbox) on a fresh branch from {{BRANCH}}.
@@ -105,7 +106,7 @@ lifecycle:
         2. Run `git status --porcelain`. If it prints anything, stop and show the list.
            Never stash, commit, reset or delete those files yourself.
         3. Run `gh pr list --state open --search "<change-name> - in:title"`.
-           If a PR for this change is open (its plan or a step), stop and give its URL.
+           If a PR for this change is open (its requirements, plan or a step), stop and give its URL.
         4. Run `git fetch origin && git switch {{BRANCH}} && git pull --ff-only`.
            If the pull fails, stop. Then check that `git rev-parse HEAD` equals
            `git rev-parse origin/{{BRANCH}}` and `git status --porcelain` is still
@@ -133,7 +134,7 @@ lifecycle:
            as the workflow says, following the archive guidance.
   triggers:
     - on: change.create.before
-      action: plan-review-pr
+      action: requirements-review-pr
       mode: auto
     - on: change.apply.before
       action: one-step-per-pr-gate

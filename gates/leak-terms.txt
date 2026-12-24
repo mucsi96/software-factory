@@ -1,0 +1,36 @@
+# Terms that must never appear in what the factory adds to the migration branch (code, tests, specs,
+# design, tasks, skills, docs). The new application is built from business requirements alone and
+# must read as if written from scratch, so these are evidence that the old implementation leaked in.
+# One Perl-compatible regular expression per line; (?i) makes a line case-insensitive.
+# Lines starting with # and empty lines are ignored. Edit freely; the factory copies this file into
+# the target before every cycle.
+
+# Talking about an old application at all
+(?i)\blegacy\b
+(?i)\b(old|previous|original|former|prior) (app|application|implementation|codebase|server|client|frontend|backend|system|stack)\b
+(?i)\bcutover\b
+(?i)\bparity\b
+
+# The old server stack
+(?i)\bjava\b
+\.java\b
+\bSpring\b
+(?i)springframework|spring[ -]?boot
+(?i)\bliquibase\b
+(?i)\bhibernate\b
+\bJPA\b
+(?i)\bjdbc\b
+(?i)\bjackson\b
+(?i)\blombok\b
+@(RestController|Entity|Autowired|JsonInclude|Transactional|PreAuthorize)\b
+
+# The old client stack
+(?i)\bangular\b
+(?i)\brxjs\b
+(?i)\bngrx\b
+\bngOn(Init|Destroy|Changes)\b
+@(Component|Injectable|NgModule)\(
+\.component\.(ts|html|scss)\b
+\bHttpErrorResponse\b
+(?i)\bmat-(menu|snack-?bar|dialog|table|button|icon|form-field|toolbar)\b
+(?i)\bsnack ?bar\b

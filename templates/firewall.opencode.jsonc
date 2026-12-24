@@ -1,0 +1,25 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Installed by the factory as <workDir>/opencode.jsonc before every cycle, so it applies to every
+  // session the factory starts in <workDir>/target, subagents included, and to nothing else.
+  // Edit templates/firewall.opencode.jsonc in the factory, not the installed copy.
+  //
+  // The information firewall (see exposeLegacy in src/git.ts). While a legacy-blind session runs,
+  // the legacy checkout is moved out of the target to <workDir>/.legacy-sealed: nobody may look
+  // there. The legacy application is also the target repository's main branch, so its code is off
+  // limits through git as well. Only the requirements stages see it, at .factory/legacy/.
+  "permissions": [
+    { "action": "external_directory", "resource": "*legacy-sealed*", "effect": "deny" },
+    { "action": "read", "resource": "*legacy-sealed*", "effect": "deny" },
+    { "action": "edit", "resource": "*legacy-sealed*", "effect": "deny" },
+    { "action": "glob", "resource": "*legacy-sealed*", "effect": "deny" },
+    { "action": "shell", "resource": "*legacy-sealed*", "effect": "deny" },
+    { "action": "shell", "resource": "*origin/main*", "effect": "deny" },
+    { "action": "shell", "resource": "git show main*", "effect": "deny" },
+    { "action": "shell", "resource": "git log main*", "effect": "deny" },
+    { "action": "shell", "resource": "git diff main*", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout main*", "effect": "deny" },
+    { "action": "shell", "resource": "git switch main*", "effect": "deny" },
+    { "action": "shell", "resource": "git worktree*", "effect": "deny" }
+  ]
+}

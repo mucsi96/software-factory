@@ -16,7 +16,7 @@
   header h1 { font-size: 16px; margin: 0; font-weight: 600; }
   .pill { padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
   .working { background: #1f6feb33; color: var(--accent); } .paused { background: #d2992233; color: var(--warn); }
-  .blocked { background: #f8514933; color: var(--bad); } .stopped { background: #8b93a333; color: var(--muted); } .done { background: #3fb95033; color: var(--ok); }
+  .blocked { background: #f8514933; color: var(--bad); } .held { background: #a371f733; color: #a371f7; } .stopped { background: #8b93a333; color: var(--muted); } .done { background: #3fb95033; color: var(--ok); }
   .spacer { flex: 1; }
   .kpi { display: flex; flex-direction: column; align-items: flex-end; } .kpi b { font-size: 18px; } .kpi span { color: var(--muted); font-size: 12px; }
   main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); gap: 16px; padding: 16px 20px; }
@@ -27,6 +27,8 @@
   .banner { grid-column: 1 / -1; border-radius: 10px; padding: 14px 16px; }
   .banner.blocked { background: #f851491a; border: 1px solid var(--bad); color: var(--text); }
   .banner.paused { background: #d299221a; border: 1px solid var(--warn); color: var(--text); }
+  .banner.held { background: #a371f71a; border: 1px solid #a371f7; color: var(--text); }
+  .banner button { margin-top: 6px; }
   .banner h3 { margin: 0 0 6px; font-size: 15px; }
   .banner pre { white-space: pre-wrap; max-height: 220px; overflow: auto; background: #0008; padding: 8px; border-radius: 6px; font: 12px var(--mono); }
   .now-head { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; margin-bottom: 10px; }
@@ -69,7 +71,8 @@
   <div class="kpi" id="kpi-runtime-box"><b id="kpi-runtime">–</b><span>running time</span></div>
   <div class="kpi"><b id="kpi-week">–</b><span>of a weekly quota used</span></div>
   <div class="kpi"><b id="kpi-progress">–</b><span>backlog items done</span></div>
-  <button id="notify" title="Get a desktop notification when the factory is blocked">Notify me</button>
+  <button id="pause" title="Stop before the next agent session (the running one finishes), to adjust skills, instructions or the backlog">Pause</button>
+  <button id="notify" title="Get a desktop notification when the factory is blocked or held">Notify me</button>
 </header>
 <main>
   <div id="banner" class="banner" hidden></div>
@@ -130,7 +133,8 @@ const tokens = (t) => t ? `${((t.input + t.cacheWrite) / 1e6).toFixed(2)}M in ·
 
 const ACTIVITY = {
   bootstrap: (e) => `bootstrap stage <b>${esc(e.stage)}</b>`,
-  spec: (e) => `specifying backlog item <b>${esc(e.item)}</b>`,
+  requirements: (e) => `writing the requirements of backlog item <b>${esc(e.item)}</b>`,
+  design: (e) => `designing backlog item <b>${esc(e.item)}</b>`,
   implement: (e) => `implementing <b>${esc(e.item)}</b> step <b>${esc(e.task)}</b>`,
   archive: (e) => `archiving <b>${esc(e.item)}</b>`,
   gating: (e) => `gating ${e.kind} PR <a href="${esc(e.url)}" target="_blank">#${e.pr}</a> ${esc(e.title ?? '')}`,
@@ -138,6 +142,12 @@ const ACTIVITY = {
 };
 
 let lastPhase = null;
+
+async function post(path) {
+  const r = await fetch(path, { method: 'POST', headers: { 'x-factory': '1' } });
+  if (!r.ok) alert(`${path} failed: ${await r.text()}`);
+  refreshState();
+}
 let current = { file: null, offset: 0, pinned: false };
 
 async function refreshState() {
@@ -145,11 +155,15 @@ async function refreshState() {
   const f = s.factory;
   $('phase').className = 'pill ' + f.phase;
   $('phase').textContent = f.phase;
-  $('where').innerHTML = `${esc(f.repo)} · <code>${esc(f.branch)}</code> ← legacy <code>${esc(f.legacy)}</code>${f.pid ? ` · pid ${f.pid}` : ''}`;
-  document.title = (f.phase === 'blocked' ? '⛔ BLOCKED · ' : f.phase === 'paused' ? '⏸ ' : '') + 'Software factory';
+  $('where').innerHTML = `${esc(f.repo)} · <code>${esc(f.branch)}</code> ← requirements from <code>${esc(f.legacy)}</code>${f.pid ? ` · pid ${f.pid}` : ''}`;
+  document.title = (f.phase === 'blocked' ? '⛔ BLOCKED · ' : f.phase === 'held' ? '✋ HELD · ' : f.phase === 'paused' ? '⏸ ' : '') + 'Software factory';
   if (f.phase === 'blocked' && lastPhase && lastPhase !== 'blocked' && Notification.permission === 'granted') {
     new Notification('Software factory is blocked', { body: (f.blocked?.reason ?? '').split('\n')[0] });
   }
+  if (f.phase === 'held' && lastPhase && lastPhase !== 'held' && Notification.permission === 'granted') {
+    new Notification('Software factory is waiting for you', { body: f.hold?.reason ?? '' });
+  }
+  $('pause').hidden = !f.pid || Boolean(f.hold);
   lastPhase = f.phase;
 
   const banner = $('banner');
@@ -161,6 +175,15 @@ async function refreshState() {
     banner.className = 'banner blocked';
     banner.innerHTML = `<h3>⛔ Blocked since ${when(b.since)}</h3><p>${what} <a href="${esc(b.url)}" target="_blank">Open the issue</a></p><pre>${esc(b.reason)}</pre>`;
     banner.hidden = false;
+  } else if (f.hold) {
+    const pending = f.phase !== 'held' && f.pid;
+    banner.className = 'banner held';
+    banner.innerHTML = `<h3>✋ ${pending ? 'Pausing after the running session' : f.hold.id === 'pause' ? `Paused${f.hold.since ? ` since ${when(f.hold.since)}` : ''}` : 'Waiting at a checkpoint'}</h3>
+      <p>${esc(f.hold.reason)}</p>
+      <p class="muted">Adjust what you like: project skills and <code>openspec/</code> on <code>${esc(f.branch)}</code> (push or merge your own PR), the factory's agents and skills in <code>.opencode/</code>, the gates in <code>gates/</code>. Then resume here or with <code>npm run factory -- resume</code>.${f.pid ? '' : ' The factory is not running: resuming only records it, start it with <code>npm run factory -- run</code>.'}</p>
+      <button id="resume">Resume</button>`;
+    banner.hidden = false;
+    $('resume').onclick = () => post('/api/resume');
   } else if (f.phase === 'paused') {
     banner.className = 'banner paused';
     banner.innerHTML = `<h3>⏸ Paused until ${when(f.until)}</h3><p>${esc(f.reason)}</p>`;
@@ -184,7 +207,7 @@ async function refreshState() {
         <span class="muted"><code>${esc(a.sessionID ?? '')}</code></span>
       </div>`;
   } else {
-    $('now').innerHTML = `<p class="muted">${f.phase === 'working' ? 'Between sessions (checking CI, merging or preparing the next stage).' : f.phase === 'stopped' ? 'The factory is not running. Start it with <code>systemctl --user start software-factory</code>.' : f.phase === 'done' ? 'The backlog is complete. 🎉' : 'No agent is running.'}</p>`;
+    $('now').innerHTML = `<p class="muted">${f.phase === 'working' ? 'Between sessions (checking CI, merging or preparing the next stage).' : f.phase === 'stopped' ? 'The factory is not running. Start it with <code>npm run factory -- run</code> (in tmux).' : f.phase === 'held' ? 'Waiting to be resumed.' : f.phase === 'done' ? 'The backlog is complete. 🎉' : 'No agent is running.'}</p>`;
   }
 
   const c = s.costs;
@@ -267,6 +290,7 @@ $('log-select').addEventListener('change', (e) => {
 });
 $('follow').addEventListener('change', (e) => { if (e.target.checked) { current.pinned = false; refreshFeed(); } });
 $('show-text').addEventListener('change', () => { current.offset = 0; $('feed').innerHTML = ''; refreshFeed(); });
+$('pause').addEventListener('click', () => confirm('Pause the factory before its next session? The running session finishes first.') && post('/api/pause'));
 $('notify').addEventListener('click', () => Notification.requestPermission().then((p) => { $('notify').textContent = p === 'granted' ? 'Notifications on' : 'Notifications blocked'; }));
 if (window.Notification?.permission === 'granted') $('notify').textContent = 'Notifications on';
 

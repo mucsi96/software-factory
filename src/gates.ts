@@ -3,22 +3,31 @@ import type { Config, Paths, PrKind } from './config.ts';
 import type { Pr } from './github.ts';
 import { waitForChecks } from './github.ts';
 import { commentsGate } from './comments.ts';
+import { exposeLegacy } from './git.ts';
 import { clearVerdict, formatVerdict, readVerdict, runAgent } from './opencode.ts';
 import { itemOf } from './pr.ts';
 import { run } from './sh.ts';
 
 export type GateResult = { gate: string; pass: boolean; report: string };
 
-const AGENT_GATES: Record<string, string> = {
-  spec: 'factory-spec-gate',
-  review: 'factory-review-gate',
-  parity: 'factory-parity-gate',
+/**
+ * Agent gates. Only the requirements gate sees the legacy application (it checks that the specs
+ * capture its behavior completely and nothing of its implementation); every other gate judges the
+ * new application against the specs and the project skills alone.
+ */
+const AGENT_GATES: Record<string, { agent: string; legacy: boolean }> = {
+  requirements: { agent: 'factory-requirements-gate', legacy: true },
+  plan: { agent: 'factory-plan-gate', legacy: false },
+  review: { agent: 'factory-review-gate', legacy: false },
+  acceptance: { agent: 'factory-acceptance-gate', legacy: false },
 };
 
-const SCRIPT_GATES = new Set(['deploy-guard', 'test-guard']);
+const SCRIPT_GATES = new Set(['deploy-guard', 'test-guard', 'leak-guard']);
 
+/** Script gates run outside any agent session, so leak-guard may read the sealed legacy checkout for its identifier hints. */
 const scriptGate = (gate: string, pr: Pr, config: Config, paths: Paths): GateResult => {
-  const r = run('bash', [join(paths.gates, `${gate}.sh`), paths.target, `origin/${pr.baseRefName}`], paths.target);
+  exposeLegacy(paths, false);
+  const r = run('bash', [join(paths.gates, `${gate}.sh`), paths.target, `origin/${pr.baseRefName}`, paths.legacySealed], paths.target);
   const output = `${r.stdout}\n${r.stderr}`.trim().slice(-6000);
   return {
     gate,
@@ -29,8 +38,9 @@ const scriptGate = (gate: string, pr: Pr, config: Config, paths: Paths): GateRes
 
 const agentGate = async (gate: string, kind: PrKind, pr: Pr, config: Config, paths: Paths): Promise<GateResult> => {
   clearVerdict(paths.out);
+  exposeLegacy(paths, AGENT_GATES[gate].legacy);
   const log = await runAgent({
-    agent: AGENT_GATES[gate],
+    agent: AGENT_GATES[gate].agent,
     cwd: paths.target,
     title: `factory gate ${gate} #${pr.number}`,
     model: config.models.gate,

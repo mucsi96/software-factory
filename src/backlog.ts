@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const BACKLOG = 'openspec/migration/FEATURES.md';
+export const BACKLOG = 'openspec/backlog.md';
 
 export type Item = {
   id: string;
@@ -15,7 +15,7 @@ export type Item = {
 const ITEM = /^- \[( |~|x|-)\] \*\*(F\d+) `([^`]+)` \((new|extend)\)\*\* - (.+)$/;
 
 export const changeIdFor = (id: string, capability: string): string =>
-  `migrate-${id.toLowerCase()}-${capability.replaceAll('/', '-')}`;
+  `${id.toLowerCase()}-${capability.replaceAll('/', '-')}`;
 
 export const readBacklog = (target: string): Item[] =>
   (existsSync(join(target, BACKLOG)) ? readFileSync(join(target, BACKLOG), 'utf8') : '')
@@ -38,6 +38,10 @@ export const isArchived = (target: string, changeId: string): boolean => {
 
 export const isActive = (target: string, changeId: string): boolean =>
   existsSync(join(target, 'openspec/changes', changeId));
+
+/** The change has its design and tasks (the plan PR merged), so implementation can start. */
+export const isPlanned = (target: string, changeId: string): boolean =>
+  existsSync(join(target, 'openspec/changes', changeId, 'tasks.md'));
 
 export type Task = { id: string; text: string; done: boolean; group: string };
 

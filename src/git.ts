@@ -2,6 +2,9 @@ import { existsSync, mkdirSync, appendFileSync, readFileSync, renameSync } from 
 import { dirname, join } from 'node:path';
 import { must, run } from './sh.ts';
 
+/** Untracked files kept across refreshes: the inventory's private map stays with the legacy checkout, behind the firewall. */
+const KEEP_IN_CHECKOUT = ['/BACKLOG-SOURCES.md'];
+
 const cloneOrUpdate = (repo: string, ref: string, dir: string): void => {
   if (!existsSync(join(dir, '.git'))) {
     mkdirSync(dirname(dir), { recursive: true });
@@ -9,7 +12,7 @@ const cloneOrUpdate = (repo: string, ref: string, dir: string): void => {
   }
   must('git', ['fetch', '--quiet', 'origin', ref], dir);
   must('git', ['checkout', '--quiet', '--force', 'FETCH_HEAD'], dir);
-  must('git', ['clean', '-fdxq'], dir);
+  must('git', ['clean', '-fdxq', ...KEEP_IN_CHECKOUT.flatMap((p) => ['-e', p])], dir);
 };
 
 const hideInstructions = (dir: string): void =>
@@ -27,8 +30,25 @@ const exclude = (target: string, patterns: string[]): void => {
   }
 };
 
+type LegacyPaths = { legacy: string; legacySealed: string };
+
+/**
+ * The information firewall. The legacy checkout is visible (at `.factory/legacy/`) only to the
+ * sessions that extract requirements from it. For every other session it is moved out of the
+ * target to `legacySealed`, which the permissions in .opencode/opencode.jsonc deny to every agent,
+ * so the new application is built from the specs alone. A rename is atomic and instant, and
+ * unlike a symlink it keeps search tools working inside the checkout.
+ */
+export const exposeLegacy = (paths: LegacyPaths, visible: boolean): void => {
+  const [from, to] = visible ? [paths.legacySealed, paths.legacy] : [paths.legacy, paths.legacySealed];
+  if (existsSync(from) && !existsSync(to)) {
+    mkdirSync(dirname(to), { recursive: true });
+    renameSync(from, to);
+  }
+};
+
 export const prepareWorkspace = (
-  paths: { target: string; legacy: string; template: string; out: string },
+  paths: { target: string; template: string; out: string } & LegacyPaths,
   repos: { target: string; legacy: { repo: string; ref: string }; template: { repo: string; ref: string } },
 ): void => {
   if (!existsSync(join(paths.target, '.git'))) {
@@ -36,9 +56,10 @@ export const prepareWorkspace = (
     must('gh', ['repo', 'clone', repos.target, paths.target, '--', '--quiet'], dirname(paths.target));
   }
   exclude(paths.target, ['.factory/']);
-  cloneOrUpdate(repos.legacy.repo, repos.legacy.ref, paths.legacy);
+  exposeLegacy(paths, false);
+  cloneOrUpdate(repos.legacy.repo, repos.legacy.ref, paths.legacySealed);
   cloneOrUpdate(repos.template.repo, repos.template.ref, paths.template);
-  hideInstructions(paths.legacy);
+  hideInstructions(paths.legacySealed);
   hideInstructions(paths.template);
   mkdirSync(paths.out, { recursive: true });
 };
