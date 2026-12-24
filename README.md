@@ -304,7 +304,7 @@ recreates `rewrite` from `main` with an empty tree. If branch protection prevent
 Open **http://127.0.0.1:4545** while `run` is running, or start it alone with `npm run factory --
 ui` to look at the factory while it's stopped. It refreshes by itself.
 
-![The dashboard while the code review gate checks the PR of step 2.1 of backlog item F04: the factory floor on top, then the backlog, agent runs, quota, cost per agent and per item, events](docs/images/dashboard-full.png)
+![The dashboard while the implement agent works on step 3.1 of backlog item F01: the factory floor on top, then the backlog, agent runs, quota, open pull requests, cost per agent and per item, events](docs/images/dashboard-full.png)
 
 It shows:
 
