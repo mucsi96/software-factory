@@ -1,4 +1,4 @@
-import { must, sleep } from './sh.ts';
+import { must } from './sh.ts';
 
 /** Every comment the factory (orchestrator or agent) posts carries this, so it isn't mistaken for a reviewer's. */
 export const FACTORY_MARKER = '<!-- software-factory -->';
@@ -46,7 +46,6 @@ export const fetchDiscussion = (repo: string, pr: number, cwd: string): PrDiscus
 
 const isBot = (a: Author): boolean => a?.__typename === 'Bot' || Boolean(a?.login.endsWith('[bot]'));
 const isFactory = (body: string): boolean => body.includes(FACTORY_MARKER) || /^#{2,4} Factory /.test(body.trimStart());
-const botLogin = (a: Author): string => (a?.login ?? '').replace(/\[bot\]$/, '');
 
 export type Open = { kind: 'thread' | 'comment'; id: string; pr: number; author: string; where: string; url: string; body: string };
 
@@ -88,27 +87,6 @@ export const openItems = (d: PrDiscussion): Open[] => {
   return [...threads, ...comments];
 };
 
-/** Codex's summary comment carries `codex-review-state:v1 {json}`; anything but completed means it's still reviewing. */
-const codexStatus = (body: string): string | null => {
-  const m = /codex-review-state:v1 (\{.*?\}) -->/s.exec(body);
-  if (!m) return null;
-  try {
-    return (JSON.parse(m[1]) as { code_review?: { status?: string | null } }).code_review?.status ?? null;
-  } catch {
-    return null;
-  }
-};
-
-/** Bots we expect to review that haven't finished yet. */
-export const pendingReviewers = (d: PrDiscussion, bots: string[], waitMinutes: number, now = Date.now()): string[] =>
-  bots.filter((bot) => {
-    const mine = [...d.comments.nodes, ...d.reviews.nodes].filter((c) => botLogin(c.author) === bot);
-    const statuses = mine.map((c) => codexStatus(c.body)).filter((s) => s !== null);
-    if (statuses.some((s) => s !== 'completed')) return true;
-    if (mine.length > 0) return false;
-    return now - Date.parse(d.createdAt) < waitMinutes * 60_000;
-  });
-
 const prsOfChange = (repo: string, prefix: string, cwd: string): number[] =>
   (
     JSON.parse(
@@ -128,30 +106,17 @@ const describe = (o: Open): string =>
 export type CommentsGate = { pass: boolean; report: string };
 
 /**
- * The `comments` gate: waits for the expected bot reviews, then fails while anything on this PR (or
- * on an already merged PR of the same change) is unanswered. Nothing a reviewer says is dropped.
+ * The `comments` gate: a one-shot look (no waiting for reviewers) that fails while anything on this
+ * PR (or on an already merged PR of the same change) is unanswered. It runs last, right before the
+ * merge, so reviews that arrived while the other gates ran are seen. Nothing a reviewer says is dropped.
  */
-export const commentsGate = async (
-  repo: string,
-  pr: { number: number; title: string },
-  cwd: string,
-  opts: { waitFor: string[]; waitMinutes: number; pollSeconds: number },
-): Promise<CommentsGate> => {
-  const deadline = Date.now() + opts.waitMinutes * 60_000;
-  const poll = async (): Promise<{ d: PrDiscussion; pending: string[] }> => {
-    const d = fetchDiscussion(repo, pr.number, cwd);
-    const pending = pendingReviewers(d, opts.waitFor, opts.waitMinutes);
-    if (pending.length === 0 || Date.now() > deadline) return { d, pending };
-    await sleep(opts.pollSeconds * 1000);
-    return poll();
-  };
-  const { d, pending } = await poll();
+export const commentsGate = (repo: string, pr: { number: number; title: string }, cwd: string): CommentsGate => {
+  const d = fetchDiscussion(repo, pr.number, cwd);
   const prefix = pr.title.split(' - ')[0];
   const earlier = prsOfChange(repo, prefix, cwd).filter((n) => n !== pr.number);
   const open = [...openItems(d), ...earlier.flatMap((n) => openItems(fetchDiscussion(repo, n, cwd)).filter((o) => o.kind === 'thread'))];
-  const waited = pending.length ? `\n\n_Stopped waiting for ${pending.join(', ')} after ${opts.waitMinutes} minutes._` : '';
   if (open.length === 0) {
-    return { pass: true, report: `#### Gate \`comments\`: PASS\n\nNo unresolved review threads or unanswered comments.${waited}` };
+    return { pass: true, report: '#### Gate `comments`: PASS\n\nNo unresolved review threads or unanswered comments.' };
   }
   return {
     pass: false,
@@ -159,6 +124,6 @@ export const commentsGate = async (
       `#### Gate \`comments\`: FAIL`,
       `${open.length} review comment${open.length > 1 ? 's' : ''} not answered yet. Fix each one, or reply with evidence why not; then resolve the thread (or, for a top-level comment, reply with \`<!-- factory-addressed: <id> -->\`).`,
       ...open.map(describe),
-    ].join('\n\n') + waited,
+    ].join('\n\n'),
   };
 };

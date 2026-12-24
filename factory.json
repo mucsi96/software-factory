@@ -53,53 +53,47 @@
   "gates": {
     "scaffold": [
       "ci",
-      "comments",
       "deploy-guard",
       "leak-guard",
-      "review"
+      "review",
+      "comments"
     ],
     "inventory": [
       "ci",
-      "comments",
       "leak-guard",
-      "requirements"
+      "requirements",
+      "comments"
     ],
     "requirements": [
       "ci",
-      "comments",
       "leak-guard",
-      "requirements"
+      "requirements",
+      "comments"
     ],
     "plan": [
       "ci",
-      "comments",
       "leak-guard",
-      "plan"
+      "plan",
+      "comments"
     ],
     "step": [
       "ci",
-      "comments",
       "deploy-guard",
       "test-guard",
       "leak-guard",
       "review",
-      "acceptance"
+      "acceptance",
+      "comments"
     ],
     "archive": [
       "ci",
-      "comments",
       "leak-guard",
-      "openspec-validate"
+      "openspec-validate",
+      "comments"
     ]
   },
   "ui": {
     "host": "127.0.0.1",
     "port": 4545
-  },
-  "comments": {
-    "waitFor": [
-      "chatgpt-codex-connector"
-    ],
-    "waitMinutes": 20
   }
 }
