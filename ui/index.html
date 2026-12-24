@@ -29,7 +29,13 @@
   .banner.paused { background: #d299221a; border: 1px solid var(--warn); color: var(--text); }
   .banner.held { background: #a371f71a; border: 1px solid #a371f7; color: var(--text); }
   .banner button { margin-top: 6px; }
-  button.danger { border-color: var(--bad); color: var(--bad); }
+  .menu { position: relative; }
+  .menu > button { padding: 4px 10px; }
+  .menu [role="menu"] { position: absolute; left: 0; top: calc(100% + 4px); z-index: 10; min-width: 220px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px #0008; }
+  .menu [role="menuitem"] { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 6px; }
+  .menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus { background: #ffffff12; outline: none; }
+  .menu .danger { color: var(--bad); }
+  .menu small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
   .banner h3 { margin: 0 0 6px; font-size: 15px; }
   .banner pre { white-space: pre-wrap; max-height: 220px; overflow: auto; background: #0008; padding: 8px; border-radius: 6px; font: 12px var(--mono); }
   .now-head { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; margin-bottom: 10px; }
@@ -74,7 +80,12 @@
   <div class="kpi"><b id="kpi-progress">–</b><span>backlog items done</span></div>
   <button id="pause" title="Stop before the next agent session (the running one finishes), to adjust skills, instructions or the backlog">Pause</button>
   <button id="notify" title="Get a desktop notification when the factory is blocked or held">Notify me</button>
-  <button id="start-over" class="danger" title="Close the factory's PRs, delete its branches, archive its history and start again from the scaffold stage">Start over…</button>
+  <div class="menu">
+    <button id="menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-items" aria-label="More actions" title="More actions">⋯</button>
+    <div id="menu-items" role="menu" aria-labelledby="menu" hidden>
+      <button id="start-over" role="menuitem" class="danger">Start over…<small>Close the factory's PRs, delete its branches, archive its history</small></button>
+    </div>
+  </div>
 </header>
 <main>
   <div id="banner" class="banner" hidden></div>
@@ -292,7 +303,16 @@ $('log-select').addEventListener('change', (e) => {
 });
 $('follow').addEventListener('change', (e) => { if (e.target.checked) { current.pinned = false; refreshFeed(); } });
 $('show-text').addEventListener('change', () => { current.offset = 0; $('feed').innerHTML = ''; refreshFeed(); });
+function toggleMenu(open = $('menu-items').hidden) {
+  $('menu-items').hidden = !open;
+  $('menu').setAttribute('aria-expanded', String(open));
+  if (open) $('menu-items').querySelector('[role="menuitem"]').focus();
+}
+$('menu').addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(); });
+document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) toggleMenu(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('menu-items').hidden) { toggleMenu(false); $('menu').focus(); } });
 $('start-over').addEventListener('click', async () => {
+  toggleMenu(false);
   const plan = await (await fetch('/api/reset-plan')).json();
   if (plan.blocker) return alert(plan.blocker);
   const typed = prompt(`${plan.text}\n\nThis can't be undone on GitHub. Type the branch name (${plan.branch}) to start over:`);

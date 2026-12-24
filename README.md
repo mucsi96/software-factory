@@ -281,7 +281,7 @@ And while it runs:
 
 ### Starting over
 
-`npm run factory -- reset`, or **Start over…** on the dashboard, undoes everything the factory did
+`npm run factory -- reset`, or **Start over…** in the dashboard's **⋯** menu, undoes everything the factory did
 and starts again from the scaffold stage. It shows what it will do first and asks you to type the
 branch name (`rewrite`) to confirm:
 
@@ -308,7 +308,7 @@ It shows:
 
 - the state (working, held, paused, blocked, stopped, done). When **held** at a checkpoint or
   paused, a banner says why and what you can change, with a **Resume** button; **Pause** in the
-  header stops the factory before its next session, and **Start over…** resets it (below). When **blocked**, a red banner shows the
+  header stops the factory before its next session, and **Start over…** in the header's **⋯** menu resets it (below). When **blocked**, a red banner shows the
   reason, the PR and issue links and what to do, and the tab title changes. "Notify me" turns on
   desktop notifications for blocks;
 - **now**: which agent is running, what it's working on (stage, backlog item and step, or the PR it
