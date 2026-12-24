@@ -7,27 +7,30 @@
 <style>
   :root {
     --bg: #0f1115; --panel: #171a21; --line: #262a33; --text: #e6e8ec; --muted: #8b93a3;
-    --accent: #6ea8fe; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    --accent: #6ea8fe; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --held: #a371f7; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
   a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
   header { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; white-space: nowrap; }
+  #where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (min-width: 1200px) { header { flex-wrap: nowrap; } }
   .pill { padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
   .working { background: #1f6feb33; color: var(--accent); } .paused { background: #d2992233; color: var(--warn); }
-  .blocked { background: #f8514933; color: var(--bad); } .held { background: #a371f733; color: #a371f7; } .stopped { background: #8b93a333; color: var(--muted); } .done { background: #3fb95033; color: var(--ok); }
+  .blocked { background: #f8514933; color: var(--bad); } .held { background: #a371f733; color: var(--held); } .stopped { background: #8b93a333; color: var(--muted); } .done { background: #3fb95033; color: var(--ok); }
   .spacer { flex: 1; }
   .kpi { display: flex; flex-direction: column; align-items: flex-end; } .kpi b { font-size: 18px; } .kpi span { color: var(--muted); font-size: 12px; }
-  main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); gap: 16px; padding: 16px 20px; }
+  main { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr); gap: 16px; padding: 16px 20px; }
   @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
-  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  section h2, details.log > summary { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
   .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .wide { grid-column: 1 / -1; }
   .banner { grid-column: 1 / -1; border-radius: 10px; padding: 14px 16px; }
   .banner.blocked { background: #f851491a; border: 1px solid var(--bad); color: var(--text); }
   .banner.paused { background: #d299221a; border: 1px solid var(--warn); color: var(--text); }
-  .banner.held { background: #a371f71a; border: 1px solid #a371f7; color: var(--text); }
+  .banner.held { background: #a371f71a; border: 1px solid var(--held); color: var(--text); }
   .banner button { margin-top: 6px; }
   .menu { position: relative; }
   .menu > button { padding: 4px 10px; }
@@ -38,10 +41,12 @@
   .menu small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
   .banner h3 { margin: 0 0 6px; font-size: 15px; }
   .banner pre { white-space: pre-wrap; max-height: 220px; overflow: auto; background: #0008; padding: 8px; border-radius: 6px; font: 12px var(--mono); }
-  .now-head { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; margin-bottom: 10px; }
-  .now-head .agent { font-size: 20px; font-weight: 700; }
   .muted { color: var(--muted); }
-  .feed { height: 460px; overflow: auto; background: #0b0d11; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: 12px/1.5 var(--mono); }
+  details.log > summary { cursor: pointer; margin: 0; list-style: none; display: flex; align-items: center; gap: 8px; }
+  details.log > summary::before { content: '▸'; transition: transform .15s; }
+  details.log[open] > summary::before { transform: rotate(90deg); }
+  details.log[open] > summary { margin-bottom: 10px; }
+  .feed { height: 420px; overflow: auto; background: #0b0d11; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: 12px/1.5 var(--mono); }
   .feed div { padding: 2px 0; border-bottom: 1px solid #ffffff08; word-break: break-word; }
   .feed .t { color: var(--muted); margin-right: 8px; }
   .feed .tool { color: var(--accent); margin-right: 6px; }
@@ -66,6 +71,100 @@
   .scroll { max-height: 340px; overflow: auto; }
   code { font: 12px var(--mono); }
   .nowrap { white-space: nowrap; }
+
+  /* ---------- The factory floor ---------- */
+  .floor { position: relative; overflow: hidden; background: radial-gradient(1200px 300px at 30% 0%, #1f6feb14, transparent 70%), var(--panel); }
+  .floor-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+  .floor-head h2 { margin: 0; }
+  .floor-head .what { font-size: 17px; font-weight: 650; }
+  .floor-head .what code { font-size: 13px; color: var(--muted); }
+  .state-badge { padding: 4px 12px; border-radius: 999px; font-weight: 700; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
+  .strip { display: flex; flex-wrap: wrap; gap: 3px; max-width: 420px; }
+  .strip i { width: 11px; height: 11px; border-radius: 3px; background: #ffffff14; display: block; }
+  .strip i.done { background: var(--ok); opacity: .75; }
+  .strip i.skip { background: repeating-linear-gradient(45deg, #ffffff22 0 2px, transparent 2px 4px); }
+  .strip i.cur { background: var(--accent); box-shadow: 0 0 0 2px #6ea8fe55; animation: blink 1.4s ease-in-out infinite; }
+  .strip i.gap { width: 6px; background: none; }
+
+  .lane-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 4px 0 8px; }
+  .lane { display: flex; align-items: center; gap: 0; overflow-x: auto; padding: 6px 4px 10px; }
+  .node { position: relative; flex: 0 0 auto; min-width: 118px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: #0d1016; text-align: center; transition: border-color .3s, background .3s, opacity .3s; }
+  .node .ico { font-size: 22px; line-height: 1; display: block; margin-bottom: 4px; }
+  .node .name { font-weight: 650; font-size: 13px; }
+  .node .sub { font-size: 11px; color: var(--muted); margin-top: 2px; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .node .tag { position: absolute; top: -8px; right: 8px; font-size: 10px; padding: 0 6px; border-radius: 999px; background: #d2992233; color: var(--warn); border: 1px solid #d2992255; }
+  .node.todo { opacity: .45; }
+  .node.done { border-color: #3fb95066; }
+  .node.done .name::after { content: ' ✓'; color: var(--ok); }
+  .node.active { border-color: var(--accent); background: #1f6feb1f; animation: glow 1.8s ease-in-out infinite; }
+  .node.fail { border-color: var(--bad); background: #f8514914; }
+  .node.merged { border-color: var(--ok); background: #3fb9501f; animation: glow-ok 1.8s ease-in-out infinite; }
+  .node.fixing { border-color: var(--warn); background: #d299221a; animation: glow-warn 1.8s ease-in-out infinite; }
+  .stage.node { min-width: 140px; padding: 12px 14px; }
+  .stage .meter { height: 4px; border-radius: 2px; background: #ffffff12; margin-top: 8px; overflow: hidden; }
+  .stage .meter > i { display: block; height: 100%; background: var(--ok); transition: width .5s; }
+
+  .worker { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font: 11px var(--mono); color: var(--accent); background: #0b0d11; border: 1px solid #6ea8fe44; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .worker::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: blink 1s ease-in-out infinite; }
+  .fixing .worker { color: var(--warn); border-color: #d2992244; } .fixing .worker::before { background: var(--warn); }
+
+  .link { flex: 1 1 28px; min-width: 28px; height: 2px; background: var(--line); position: relative; margin: 0 2px; }
+  .link::after { content: ''; position: absolute; right: -2px; top: -4px; border: 5px solid transparent; border-left: 7px solid var(--line); border-right: 0; }
+  .link.done { background: #3fb95066; } .link.done::after { border-left-color: #3fb95066; }
+  .link.flow { background: repeating-linear-gradient(90deg, var(--accent) 0 8px, transparent 8px 14px); background-size: 14px 2px; animation: flow .7s linear infinite; }
+  .link.flow::after { border-left-color: var(--accent); }
+  .link.flow.ok { background: repeating-linear-gradient(90deg, var(--ok) 0 8px, transparent 8px 14px); background-size: 14px 2px; }
+  .link.flow.ok::after { border-left-color: var(--ok); }
+
+  .station { position: relative; padding-bottom: 66px; }
+  .gates { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 380px; margin-top: 2px; }
+  .gates.node { min-width: 200px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); background: #0b0d11; white-space: nowrap; }
+  .chip .d { width: 12px; height: 12px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; }
+  .chip.pending { color: var(--muted); } .chip.pending .d::before { content: '○'; }
+  .chip.skipped { color: var(--muted); opacity: .45; text-decoration: line-through; } .chip.skipped .d::before { content: '–'; }
+  .chip.pass { border-color: #3fb95066; color: var(--ok); } .chip.pass .d::before { content: '✓'; }
+  .chip.fail { border-color: var(--bad); color: var(--bad); background: #f8514914; } .chip.fail .d::before { content: '✗'; }
+  .chip.running { border-color: var(--accent); color: var(--text); background: #1f6feb26; box-shadow: 0 0 0 3px #6ea8fe1f; }
+  .chip.running .d { border: 2px solid #6ea8fe44; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+  .chip .k { font-size: 10px; color: var(--muted); }
+  .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: center; margin-top: 8px; font-size: 11px; color: var(--muted); max-width: 380px; }
+  .checks a, .checks span { color: var(--muted); white-space: nowrap; }
+  .checks .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; background: var(--muted); }
+  .checks .pass .dot { background: var(--ok); } .checks .fail .dot, .checks .cancel .dot { background: var(--bad); }
+  .checks .pending .dot { background: var(--warn); animation: blink .9s ease-in-out infinite; }
+
+  .loop { position: absolute; bottom: 14px; height: 48px; border: 2px dashed var(--line); border-top: 0; border-radius: 0 0 16px 16px; pointer-events: none; }
+  .loop::before { content: ''; position: absolute; left: -7px; top: -2px; border: 6px solid transparent; border-bottom: 8px solid var(--line); border-top: 0; }
+  .loop.active { border-color: var(--warn); animation: dash 1s linear infinite; }
+  .loop.active::before { border-bottom-color: var(--warn); }
+  .fix-node { position: absolute; bottom: 0; transform: translateX(-50%); min-width: 0; padding: 4px 12px; display: flex; align-items: center; gap: 6px; font-size: 12px; z-index: 1; }
+  .fix-node .ico { display: inline; font-size: 14px; margin: 0; }
+  .fix-node .worker { margin: 0; }
+  /* Opaque, so the loop's line doesn't show through. */
+  .node.fix-node { background: #0d1016; } .node.fix-node.todo { opacity: 1; color: var(--muted); }
+  .node.fix-node.fixing { background: linear-gradient(#d2992226, #d2992226), #0d1016; }
+
+  .ticker { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 4px; padding: 10px 12px; border-radius: 10px; background: #0b0d11; border: 1px solid var(--line); font-size: 13px; min-height: 42px; }
+  .ticker .who { font-weight: 650; font-family: var(--mono); font-size: 12px; }
+  .ticker .act { flex: 1 1 300px; min-width: 0; font: 12px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ticker .act b { color: var(--accent); font-weight: 600; margin-right: 6px; }
+  .ticker .act.fresh { animation: fresh 1.2s ease-out; }
+  .ticker small { color: var(--muted); }
+
+  .floor.still .node, .floor.still .link, .floor.still .loop, .floor.still .strip i, .floor.still .worker::before, .floor.still .checks .dot { animation: none !important; }
+  .floor.still .link.flow { background: var(--line); } .floor.still .link.flow::after { border-left-color: var(--line); }
+  .floor.blocked-floor .node.active { border-color: var(--bad); background: #f8514914; }
+
+  @keyframes flow { from { background-position: 0 0; } to { background-position: 14px 0; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes blink { 50% { opacity: .35; } }
+  @keyframes glow { 50% { box-shadow: 0 0 0 4px #6ea8fe22, 0 0 24px #6ea8fe33; } }
+  @keyframes glow-ok { 50% { box-shadow: 0 0 0 4px #3fb95022, 0 0 24px #3fb95033; } }
+  @keyframes glow-warn { 50% { box-shadow: 0 0 0 4px #d2992222, 0 0 24px #d2992233; } }
+  @keyframes dash { 50% { opacity: .45; } }
+  @keyframes fresh { from { color: var(--text); } }
+  @media (prefers-reduced-motion: reduce) { .floor * { animation: none !important; } }
 </style>
 </head>
 <body>
@@ -89,31 +188,46 @@
 </header>
 <main>
   <div id="banner" class="banner" hidden></div>
+  <section id="floor" class="floor wide" aria-label="Factory floor">
+    <div class="floor-head">
+      <h2>Factory floor</h2>
+      <span id="floor-state" class="state-badge stopped">…</span>
+      <span id="floor-what" class="what"></span>
+      <span class="spacer"></span>
+      <div id="strip" class="strip" title="Backlog: every square is an item"></div>
+    </div>
+    <div class="lane-label" id="stage-label">Stages</div>
+    <div id="stages" class="lane"></div>
+    <div class="lane-label" id="station-label">Pull request</div>
+    <div id="station" class="lane station"></div>
+    <div id="ticker" class="ticker"></div>
+  </section>
   <div class="col">
     <section>
-      <h2>Now</h2>
-      <div id="now"></div>
-      <div class="feed-bar">
-        <select id="log-select"></select>
-        <label class="muted"><input type="checkbox" id="follow" checked> follow live</label>
-        <label class="muted"><input type="checkbox" id="show-text" checked> agent messages</label>
-      </div>
-      <div id="feed" class="feed"></div>
+      <h2>Backlog</h2>
+      <div id="bootstrap" class="muted"></div>
+      <div id="items" class="items"></div>
     </section>
     <section>
       <h2>Agent runs</h2>
       <div class="scroll"><table id="runs"></table></div>
+    </section>
+    <section>
+      <details id="log" class="log">
+        <summary>Agent log</summary>
+        <div class="feed-bar">
+          <select id="log-select"></select>
+          <label class="muted"><input type="checkbox" id="follow" checked> follow live</label>
+          <label class="muted"><input type="checkbox" id="show-text" checked> agent messages</label>
+        </div>
+        <div id="feed" class="feed"></div>
+      </details>
     </section>
   </div>
   <div class="col">
     <section>
       <h2>Subscription quota</h2>
       <div id="quota"></div>
-    </section>
-    <section>
-      <h2>Backlog</h2>
-      <div id="bootstrap" class="muted"></div>
-      <div id="items" class="items"></div>
     </section>
     <section>
       <h2>Open factory pull requests</h2>
@@ -144,17 +258,22 @@ const when = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'n
 const dur = (ms) => { const m = Math.floor(ms / 60000), h = Math.floor(m / 60); return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : m >= 60 ? `${h}h ${m % 60}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; };
 const tokens = (t) => t ? `${((t.input + t.cacheWrite) / 1e6).toFixed(2)}M in · ${((t.output + t.reasoning) / 1e6).toFixed(2)}M out · ${(t.cacheRead / 1e6).toFixed(2)}M cached` : '';
 
-const ACTIVITY = {
-  bootstrap: (e) => `bootstrap stage <b>${esc(e.stage)}</b>`,
-  requirements: (e) => `writing the requirements of backlog item <b>${esc(e.item)}</b>`,
-  design: (e) => `designing backlog item <b>${esc(e.item)}</b>`,
-  implement: (e) => `implementing <b>${esc(e.item)}</b> step <b>${esc(e.task)}</b>`,
-  archive: (e) => `archiving <b>${esc(e.item)}</b>`,
-  gating: (e) => `gating ${e.kind} PR <a href="${esc(e.url)}" target="_blank">#${e.pr}</a> ${esc(e.title ?? '')}`,
-  fixing: (e) => `fixing PR #${e.pr} (attempt ${e.attempt}; failed: ${esc((e.failed ?? []).join(', '))})`,
+/* The stations of the floor: what each stage does and which agent works there. */
+const STAGES = {
+  scaffold: { ico: '🏗️', name: 'Scaffold', sub: 'walking skeleton', agent: 'factory-scaffold' },
+  inventory: { ico: '📋', name: 'Inventory', sub: 'the backlog', agent: 'factory-inventory', legacy: true },
+  requirements: { ico: '📜', name: 'Requirements', sub: 'proposal + specs', agent: 'factory-requirements', legacy: true },
+  design: { ico: '📐', name: 'Design', sub: 'design + tasks', agent: 'factory-design' },
+  implement: { ico: '🛠️', name: 'Implement', sub: 'one step per PR', agent: 'factory-implement' },
+  archive: { ico: '📦', name: 'Archive', sub: 'close the change', agent: 'factory-archive' },
 };
+const BOOT = ['scaffold', 'inventory'];
+const ITEM_STAGES = ['requirements', 'design', 'implement', 'archive'];
+const GATE_NAMES = { ci: 'CI', comments: 'comments', 'deploy-guard': 'deploy-guard', 'test-guard': 'test-guard', 'leak-guard': 'leak-guard', 'openspec-validate': 'openspec', requirements: 'requirements review', plan: 'plan review', review: 'code review', acceptance: 'acceptance' };
+const PHASE_TEXT = { working: '● working', paused: '⏸ paused', held: '✋ held', blocked: '⛔ blocked', stopped: '■ stopped', done: '✓ done' };
 
 let lastPhase = null;
+let lastActionKey = null;
 
 async function post(path) {
   const r = await fetch(path, { method: 'POST', headers: { 'x-factory': '1' } });
@@ -162,6 +281,120 @@ async function post(path) {
   refreshState();
 }
 let current = { file: null, offset: 0, pinned: false };
+
+const link = (cls) => `<div class="link ${cls}"></div>`;
+const worker = (agent, s) => `<div class="worker" title="${esc(agent)} is working">${esc(agent.replace(/^factory-/, ''))}${s.active ? ` · ${dur(s.now - s.active.startedAt)}` : ''}</div>`;
+
+/** The animated factory floor: where the current backlog item is, where its PR is, and who works on it. */
+function renderFloor(s) {
+  const f = s.factory, p = s.pipeline ?? { step: 'idle', gates: [] }, prog = s.progress, a = s.active;
+  const working = f.phase === 'working';
+  const floor = $('floor');
+  floor.classList.toggle('still', !working);
+  floor.classList.toggle('blocked-floor', f.phase === 'blocked');
+  $('floor-state').className = 'state-badge ' + f.phase;
+  $('floor-state').textContent = PHASE_TEXT[f.phase] ?? f.phase;
+
+  // Which item and which stage. Before the first event, fall back to the merged progress.
+  const bootstrapping = p.item === 'bootstrap' || (prog && prog.bootstrap.some((b) => !b.done) && !p.stage);
+  const stages = bootstrapping ? BOOT : ITEM_STAGES;
+  const item = !bootstrapping && prog ? (prog.items.find((i) => i.id === p.item) ?? prog.current?.item) : null;
+  $('floor-what').innerHTML = bootstrapping
+    ? 'Bootstrap <span class="muted">· set up the new application and its backlog</span>'
+    : item ? `${esc(item.id)} <code>${esc(item.capability)}</code> ${esc(item.title)}` : f.phase === 'done' ? 'The backlog is complete 🎉' : '';
+
+  // Backlog strip: one square per item.
+  if (prog) {
+    const cur = p.item && p.item !== 'bootstrap' ? p.item : prog.current?.item.id;
+    $('strip').innerHTML = prog.bootstrap.map((b) => `<i class="${b.done ? 'done' : bootstrapping && b.id === (p.stage ?? b.id) ? 'cur' : ''}" title="bootstrap: ${esc(b.id)}"></i>`).join('') + '<i class="gap"></i>' +
+      prog.items.map((i) => `<i class="${i.status === '-' ? 'skip' : i.done ? 'done' : i.id === cur ? 'cur' : ''}" title="${esc(i.id)} ${esc(i.title)}"></i>`).join('');
+  }
+
+  // Lane 1: the stages of the item.
+  const curStage = stages.indexOf(p.stage);
+  const tasks = prog?.current && (!item || prog.current.item.id === item.id) ? prog.current.tasks : [];
+  const doneTasks = tasks.filter((t) => t.done).length;
+  const stageState = (i) => {
+    if (bootstrapping && prog) {
+      const b = prog.bootstrap.find((x) => x.id === stages[i]);
+      if (i === curStage) return p.step === 'merged' ? 'done' : 'active';
+      return b?.done ? 'done' : 'todo';
+    }
+    if (curStage < 0) return 'todo';
+    return i < curStage ? 'done' : i === curStage ? (p.step === 'merged' && stages[i] !== 'implement' ? 'done' : 'active') : 'todo';
+  };
+  $('stage-label').textContent = bootstrapping ? 'Bootstrap stages' : 'Stages of this backlog item';
+  $('stages').innerHTML = stages.map((id, i) => {
+    const st = STAGES[id], state = stageState(i);
+    const sub = id === 'implement' && tasks.length ? `step ${esc(p.task ?? tasks.find((t) => !t.done)?.id ?? '')} · ${doneTasks}/${tasks.length} done` : st.sub;
+    const meter = id === 'implement' && tasks.length ? `<div class="meter"><i style="width:${(doneTasks / tasks.length) * 100}%"></i></div>` : '';
+    const prev = i === 0 ? '' : link(state === 'active' && working ? 'flow' : state !== 'todo' ? 'done' : '');
+    return `${prev}<div class="node stage ${state}">${st.legacy ? '<span class="tag" title="This stage reads the legacy application">sees legacy</span>' : ''}<span class="ico">${st.ico}</span><div class="name">${st.name}</div><div class="sub">${sub}</div>${meter}</div>`;
+  }).join('') + (bootstrapping ? '' : link(p.stage === 'archive' && p.step === 'merged' ? 'flow ok' : '') + `<div class="node stage ${p.stage === 'archive' && p.step === 'merged' ? 'merged' : 'todo'}"><span class="ico">🏁</span><div class="name">Item done</div><div class="sub">next backlog item</div></div>`);
+
+  // Lane 2: the current pull request, from its author session through the gates to the merge.
+  const step = p.step;
+  const stageInfo = STAGES[p.stage] ?? null;
+  const isFix = step === 'fix';
+  const agentHere = (agents) => a && agents.includes(a.agent) ? worker(a.agent, s) : '';
+  const authorAgent = stageInfo?.agent ?? 'agent';
+  const authorState = step === 'author' ? 'active' : ['opened', 'gates', 'fix', 'merged'].includes(step) ? 'done' : 'todo';
+  const prState = step === 'opened' ? 'active' : ['gates', 'fix', 'merged'].includes(step) ? 'done' : 'todo';
+  const anyFail = p.gates.some((g) => g.status === 'fail');
+  const gatesState = step === 'gates' ? 'active' : step === 'merged' ? 'done' : isFix && anyFail ? 'fail' : 'todo';
+  const mergeState = step === 'merged' ? 'merged' : 'todo';
+  const pr = p.pr;
+  const prLabel = pr ? `${pr.url ? `<a href="${esc(pr.url)}" target="_blank">#${pr.number}</a>` : `#${pr.number}`}` : '—';
+  const running = p.gates.find((g) => g.status === 'running');
+  const ci = p.ci && running?.id === 'ci' ? p.ci : null;
+  const ciDone = ci ? ci.filter((c) => c.bucket !== 'pending').length : 0;
+  const chips = p.gates.map((g) => `<span class="chip ${g.status}" title="${esc(g.id)} (${g.type === 'agent' ? 'reviewer agent' : g.type === 'ci' ? 'GitHub checks' : 'script'})"><span class="d"></span>${esc(GATE_NAMES[g.id] ?? g.id)}${g.id === 'ci' && ci ? ` <span class="k">${ciDone}/${ci.length}</span>` : ''}${g.type === 'agent' ? ' <span class="k">agent</span>' : ''}</span>`).join('');
+  const checks = ci && ci.length ? `<div class="checks">${ci.slice(0, 12).map((c) => `<${c.link ? `a href="${esc(c.link)}" target="_blank"` : 'span'} class="${esc(c.bucket)}"><span class="dot"></span>${esc(c.name)}</${c.link ? 'a' : 'span'}>`).join('')}</div>` : '';
+  const gateAgents = p.gates.map((g) => g.agent).filter(Boolean);
+
+  $('station-label').innerHTML = pr ? `Pull request ${prLabel} <span class="muted" style="text-transform:none;letter-spacing:0">${esc(pr.title)}</span>` : 'Pull request';
+  $('station').innerHTML = !p.stage ? `<p class="muted">${f.phase === 'stopped' ? 'The factory is not running. Start it with <code>npm run factory -- run</code> (in tmux).' : 'Nothing on the floor yet.'}</p>` :
+    `<div class="node ${authorState}" id="n-author"><span class="ico">🤖</span><div class="name">Author</div><div class="sub">${esc(authorAgent.replace(/^factory-/, ''))} agent</div>${agentHere([authorAgent])}</div>` +
+    link(step === 'opened' && working ? 'flow' : prState !== 'todo' ? 'done' : '') +
+    `<div class="node ${prState}" id="n-pr"><span class="ico">🔀</span><div class="name">PR ${prLabel}</div><div class="sub">${step === 'opened' ? 'waiting for the gates' : pr?.kind ? esc(pr.kind) + ' PR' : 'opened by the author'}</div></div>` +
+    link(step === 'gates' && working ? 'flow' : ['gates', 'merged'].includes(step) ? 'done' : '') +
+    `<div class="node gates ${gatesState}" id="n-gates"><div class="name">Gates</div><div class="gates">${chips || '<span class="muted">cheapest first, stop at the first failure</span>'}</div>${checks}${agentHere(gateAgents)}${!a && running?.id === 'ci' && working ? '<div class="worker" style="color:var(--warn)">waiting for GitHub Actions</div>' : ''}</div>` +
+    link(step === 'merged' ? (working ? 'flow ok' : 'done') : '') +
+    `<div class="node ${mergeState}" id="n-merge"><span class="ico">⛙</span><div class="name">Merge</div><div class="sub">into <code>${esc(f.branch)}</code></div></div>` +
+    `<div class="loop ${isFix ? 'active' : ''}" id="loop"></div>` +
+    `<div class="node fix-node ${isFix ? 'fixing' : p.fix ? '' : 'todo'}" id="n-fix"><span class="ico">🔧</span><b>Fix</b> <span class="muted">${p.fix ? `attempt ${p.fix.attempt}/${f.maxFixAttempts}${p.fix.failed.length ? ` · ${esc(p.fix.failed.join(', '))}` : ''}` : `up to ${f.maxFixAttempts} attempts`}</span>${agentHere(['factory-fix', 'factory-requirements-fix'])}</div>`;
+  placeLoop();
+
+  // Ticker: one line of what is happening right now, instead of the full log.
+  const t = $('ticker');
+  if (a) {
+    const l = a.live, act = a.lastAction;
+    const key = act ? `${act.at}|${act.text}` : null;
+    const actHtml = act ? (act.kind === 'tool' ? `<b>${esc(act.tool)}</b>${esc(act.text)}` : act.kind === 'error' ? `<b style="color:var(--bad)">error</b>${esc(act.text)}` : `<b>says</b>${esc(act.text)}`) : 'starting…';
+    t.innerHTML = `<span class="who">🤖 ${esc(a.agent)}</span><span class="muted">${dur(s.now - a.startedAt)}</span><span><b>${l ? usd(l.apiCost) : '…'}</b> <small>so far</small></span><span class="act ${key !== lastActionKey ? 'fresh' : ''}" title="${esc(act?.text ?? '')}">${actHtml}</span><small title="${esc(l ? tokens(l.tokens) : '')} · ${esc(a.sessionID ?? '')}">${l ? `${l.sessions.length} session${l.sessions.length > 1 ? 's' : ''} · ${esc(l.models.join(', '))}` : ''}</small>`;
+    lastActionKey = key;
+  } else {
+    const ctx = running?.id === 'ci' ? `⏳ Waiting for CI on PR #${pr?.number}${ci ? `: ${ciDone} of ${ci.length} checks finished` : ''}.`
+      : running ? `Running the <b>${esc(running.id)}</b> gate.`
+      : f.phase === 'working' ? 'Between sessions: checking the PR, merging or preparing the next stage.'
+      : f.phase === 'stopped' ? 'The factory is not running. Start it with <code>npm run factory -- run</code> (in tmux).'
+      : f.phase === 'held' ? 'Waiting to be resumed.' : f.phase === 'paused' ? `Paused until ${when(f.until)}.` : f.phase === 'blocked' ? 'Blocked: see above.' : f.phase === 'done' ? 'The backlog is complete. 🎉' : 'No agent is running.';
+    t.innerHTML = `<span class="muted">${ctx}</span>`;
+  }
+}
+
+/** Draws the fix loop under the floor: from the gates back to the pull request. */
+function placeLoop() {
+  const station = $('station'), loop = $('loop'), fix = $('n-fix'), pr = $('n-pr'), gates = $('n-gates');
+  if (!loop || !pr || !gates) return;
+  const base = station.getBoundingClientRect().left - station.scrollLeft;
+  const x1 = pr.getBoundingClientRect().left + pr.offsetWidth / 2 - base;
+  const x2 = gates.getBoundingClientRect().left + gates.offsetWidth / 2 - base;
+  loop.style.left = `${x1}px`;
+  loop.style.width = `${x2 - x1}px`;
+  fix.style.left = `${(x1 + x2) / 2}px`;
+}
+window.addEventListener('resize', placeLoop);
 
 async function refreshState() {
   const s = await (await fetch('/api/state')).json();
@@ -205,23 +438,7 @@ async function refreshState() {
     banner.hidden = true;
   }
 
-  const a = s.active;
-  if (a) {
-    const ctx = a.context && ACTIVITY[a.context.event] ? ACTIVITY[a.context.event](a.context) : '';
-    const l = a.live;
-    $('now').innerHTML = `<div class="now-head">
-        <span class="agent">${esc(a.agent)}</span>
-        <span>${ctx}</span>
-        <span class="muted">running ${dur(s.now - a.startedAt)}</span>
-      </div>
-      <div class="now-head">
-        <span><b>${l ? usd(l.apiCost) : '…'}</b> <span class="muted">so far${l ? ` · ${l.sessions.length} session${l.sessions.length > 1 ? 's' : ''} (with subagents) · ${esc(l.models.join(', '))}` : ''}</span></span>
-        <span class="muted">${l ? tokens(l.tokens) : ''}</span>
-        <span class="muted"><code>${esc(a.sessionID ?? '')}</code></span>
-      </div>`;
-  } else {
-    $('now').innerHTML = `<p class="muted">${f.phase === 'working' ? 'Between sessions (checking CI, merging or preparing the next stage).' : f.phase === 'stopped' ? 'The factory is not running. Start it with <code>npm run factory -- run</code> (in tmux).' : f.phase === 'held' ? 'Waiting to be resumed.' : f.phase === 'done' ? 'The backlog is complete. 🎉' : 'No agent is running.'}</p>`;
-  }
+  renderFloor(s);
 
   const c = s.costs;
   $('kpi-cost').textContent = usd(c.total);
@@ -264,14 +481,16 @@ async function refreshState() {
 }
 
 async function refreshLogs() {
+  if (!$('log').open) return;
   const logs = await (await fetch('/api/logs')).json();
   const sel = $('log-select');
-  const selected = current.pinned ? current.file : null;
+  const selected = current.file;
   sel.innerHTML = logs.map((l) => `<option value="${esc(l.file)}">${when(l.startedAt)} · ${esc(l.agent)}</option>`).join('');
   if (selected) sel.value = selected;
 }
 
 async function refreshFeed() {
+  if (!$('log').open) return;
   const file = current.pinned ? current.file : (await (await fetch('/api/logs')).json())[0]?.file;
   if (!file) return;
   if (file !== current.file) {
@@ -295,6 +514,7 @@ async function refreshFeed() {
   }
 }
 
+$('log').addEventListener('toggle', () => { if ($('log').open) { refreshLogs(); refreshFeed(); } });
 $('log-select').addEventListener('change', (e) => {
   current = { file: e.target.value, offset: 0, pinned: true };
   $('feed').innerHTML = '';

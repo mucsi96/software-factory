@@ -7,6 +7,7 @@ import { exposeLegacy } from './git.ts';
 import { clearVerdict, formatVerdict, readVerdict, runAgent } from './opencode.ts';
 import { itemOf } from './pr.ts';
 import { run } from './sh.ts';
+import { journal } from './state.ts';
 
 export type GateResult = { gate: string; pass: boolean; report: string };
 
@@ -92,5 +93,9 @@ export const runGates = async (kind: PrKind, pr: Pr, config: Config, paths: Path
     if (acc.some((r) => !r.pass)) {
       return acc;
     }
-    return [...acc, await runGate(gate, kind, pr, config, paths)];
+    // Journaled one by one so the dashboard shows which gate runs (CI can take long without any agent running).
+    journal(paths.state, 'gate-started', { pr: pr.number, gate });
+    const result = await runGate(gate, kind, pr, config, paths);
+    journal(paths.state, 'gate-finished', { pr: pr.number, gate, pass: result.pass });
+    return [...acc, result];
   }, Promise.resolve([]));
