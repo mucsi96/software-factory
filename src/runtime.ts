@@ -5,22 +5,32 @@ import type { Paths } from './config.ts';
 /** One `run` of the factory process: when it started and when it was last seen alive. */
 export type RunSpan = { start: number; last: number; estimated?: boolean };
 
-const file = (paths: Paths): string => join(paths.work, 'runtime.json');
+export const RUNTIME_FILE = 'runtime.json';
 
-export const readRuntime = (paths: Paths): RunSpan[] =>
-  existsSync(file(paths)) ? ((JSON.parse(readFileSync(file(paths), 'utf8')) as { runs: RunSpan[] }).runs ?? []) : [];
+/** `resetAt`: when the factory was last reset; a run that was going on then counts from there. */
+type Runtime = { runs: RunSpan[]; resetAt?: number };
 
-const save = (paths: Paths, runs: RunSpan[]): void => writeFileSync(file(paths), `${JSON.stringify({ runs }, null, 1)}\n`);
+const file = (paths: Paths): string => join(paths.work, RUNTIME_FILE);
+
+const readFile = (paths: Paths): Runtime =>
+  existsSync(file(paths)) ? { runs: [], ...(JSON.parse(readFileSync(file(paths), 'utf8')) as Partial<Runtime>) } : { runs: [] };
+
+export const readRuntime = (paths: Paths): RunSpan[] => readFile(paths).runs;
+
+const save = (paths: Paths, runtime: Runtime): void => writeFileSync(file(paths), `${JSON.stringify(runtime, null, 1)}\n`);
 
 /**
  * Records this process's running time: a new span now, refreshed every 30 seconds and on exit. A
  * killed process (Ctrl+C, crash, reboot) loses at most the last 30 seconds.
  */
 export const trackRuntime = (paths: Paths): void => {
-  const start = Date.now();
+  const started = Date.now();
   const touch = () => {
-    const runs = readRuntime(paths).filter((r) => r.start !== start);
-    save(paths, [...runs, { start, last: Date.now() }]);
+    const current = readFile(paths);
+    // After a reset (see reset.ts), this run counts only from the reset on.
+    const start = Math.max(started, current.resetAt ?? 0);
+    const runs = current.runs.filter((r) => r.start !== start);
+    save(paths, { ...current, runs: [...runs, { start, last: Date.now() }] });
   };
   touch();
   setInterval(touch, 30_000).unref();

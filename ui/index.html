@@ -29,6 +29,7 @@
   .banner.paused { background: #d299221a; border: 1px solid var(--warn); color: var(--text); }
   .banner.held { background: #a371f71a; border: 1px solid #a371f7; color: var(--text); }
   .banner button { margin-top: 6px; }
+  button.danger { border-color: var(--bad); color: var(--bad); }
   .banner h3 { margin: 0 0 6px; font-size: 15px; }
   .banner pre { white-space: pre-wrap; max-height: 220px; overflow: auto; background: #0008; padding: 8px; border-radius: 6px; font: 12px var(--mono); }
   .now-head { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; margin-bottom: 10px; }
@@ -73,6 +74,7 @@
   <div class="kpi"><b id="kpi-progress">–</b><span>backlog items done</span></div>
   <button id="pause" title="Stop before the next agent session (the running one finishes), to adjust skills, instructions or the backlog">Pause</button>
   <button id="notify" title="Get a desktop notification when the factory is blocked or held">Notify me</button>
+  <button id="start-over" class="danger" title="Close the factory's PRs, delete its branches, archive its history and start again from the scaffold stage">Start over…</button>
 </header>
 <main>
   <div id="banner" class="banner" hidden></div>
@@ -290,6 +292,16 @@ $('log-select').addEventListener('change', (e) => {
 });
 $('follow').addEventListener('change', (e) => { if (e.target.checked) { current.pinned = false; refreshFeed(); } });
 $('show-text').addEventListener('change', () => { current.offset = 0; $('feed').innerHTML = ''; refreshFeed(); });
+$('start-over').addEventListener('click', async () => {
+  const plan = await (await fetch('/api/reset-plan')).json();
+  if (plan.blocker) return alert(plan.blocker);
+  const typed = prompt(`${plan.text}\n\nThis can't be undone on GitHub. Type the branch name (${plan.branch}) to start over:`);
+  if (typed === null) return;
+  if (typed.trim() !== plan.branch) return alert('Not confirmed; nothing changed.');
+  const r = await fetch(`/api/reset?confirm=${encodeURIComponent(typed.trim())}`, { method: 'POST', headers: { 'x-factory': '1' } });
+  alert(r.ok ? `Reset. The old history is in ${(await r.json()).archive}.` : `Start over failed: ${await r.text()}`);
+  refreshState();
+});
 $('pause').addEventListener('click', () => confirm('Pause the factory before its next session? The running session finishes first.') && post('/api/pause'));
 $('notify').addEventListener('click', () => Notification.requestPermission().then((p) => { $('notify').textContent = p === 'granted' ? 'Notifications on' : 'Notifications blocked'; }));
 if (window.Notification?.permission === 'granted') $('notify').textContent = 'Notifications on';

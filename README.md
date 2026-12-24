@@ -279,6 +279,24 @@ And while it runs:
   ...`), it is gated, fixed and merged like one. Any other title is ignored by the factory: merge
   it yourself, and an open factory PR that then conflicts gets a fix session.
 
+### Starting over
+
+`npm run factory -- reset`, or **Start over…** on the dashboard, undoes everything the factory did
+and starts again from the scaffold stage. It shows what it will do first and asks you to type the
+branch name (`rewrite`) to confirm:
+
+- closes the open factory PRs against `rewrite` and deletes `rewrite` and the factory's branches
+  on GitHub (`factory/bootstrap-*` and `openspec/f<nn>-*/*`; your own branches are never touched);
+- moves the journal, the cost ledger, the running time, the session logs, the gates' output and
+  the inventory's private map to `work/archive/<timestamp>/`, so cost and running time start at
+  zero (nothing local is deleted);
+- clears the factory state and the checkpoints, and cleans the local checkout.
+
+It refuses while an agent session runs: pause first and wait until the factory is held, or stop
+it. A running factory stays paused after the reset; resume it to begin. Stopped, the next `run`
+recreates `rewrite` from `main` with an empty tree. If branch protection prevents deleting
+`rewrite`, the reset stops with that error; lift it, start over, and protect the new branch again.
+
 ### Dashboard
 
 Open **http://127.0.0.1:4545** while `run` is running, or start it alone with `npm run factory --
@@ -290,7 +308,7 @@ It shows:
 
 - the state (working, held, paused, blocked, stopped, done). When **held** at a checkpoint or
   paused, a banner says why and what you can change, with a **Resume** button; **Pause** in the
-  header stops the factory before its next session. When **blocked**, a red banner shows the
+  header stops the factory before its next session, and **Start over…** resets it (below). When **blocked**, a red banner shows the
   reason, the PR and issue links and what to do, and the tab title changes. "Notify me" turns on
   desktop notifications for blocks;
 - **now**: which agent is running, what it's working on (stage, backlog item and step, or the PR it
@@ -317,6 +335,7 @@ don't expose it publicly.
 | `npm run factory -- costs` | The cost report (see [Cost tracking](#cost-tracking)). |
 | `npm run factory -- pause [reason]` | Stops the factory before its next session (see [Checkpoints](#checkpoints-pausing-and-intervening)). |
 | `npm run factory -- resume` | Lifts a pause or the pending checkpoint. |
+| `npm run factory -- reset` | Starts over (see [Starting over](#starting-over)): shows what it will undo and asks you to type the branch name. `--confirm <branch>` skips the prompt. |
 | `npm run factory -- unblock` | Clears a block without a PR right away, instead of waiting for `errorRetryMinutes`. |
 | `npm run factory -- once` | Debugging only: one cycle (one stage or one gate pass), then exit. |
 

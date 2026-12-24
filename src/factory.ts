@@ -3,6 +3,8 @@ import { join, resolve } from 'node:path';
 import { isActive, isPlanned, nextItem, readTasks } from './backlog.ts';
 import { BOOTSTRAP, lockedPid, readJournal, readProgress } from './progress.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
+import { describePlan, reset, resetPlan } from './reset.ts';
+import { createInterface } from 'node:readline/promises';
 import type { Config, Paths, PrKind } from './config.ts';
 import { loadConfig } from './config.ts';
 import { checkoutPr, ensureBranch, exposeLegacy, prepareWorkspace, syncBranch } from './git.ts';
@@ -403,7 +405,7 @@ const main = async (): Promise<void> => {
   const { config, paths } = loadConfig(configFile);
   const ctx: Ctx = { config, paths, state: loadState(paths.state), configFile };
 
-  const commands = ['run', 'once', 'status', 'costs', 'watch', 'ui', 'unblock', 'pause', 'resume'];
+  const commands = ['run', 'once', 'status', 'costs', 'watch', 'ui', 'unblock', 'pause', 'resume', 'reset'];
   if (!commands.includes(command)) {
     throw new Error(`Unknown command ${command}. Use ${commands.join(', ')}.`);
   }
@@ -411,6 +413,33 @@ const main = async (): Promise<void> => {
   if (command === 'pause') {
     pause(paths, rest.filter((a) => !a.startsWith('--')).join(' ') || undefined);
     console.log(`Paused: the factory stops before its next session${lockedPid(paths) ? ' (the running session finishes first)' : ''}. Resume with \`npm run factory -- resume\`.`);
+    return;
+  }
+
+  if (command === 'reset') {
+    const plan = resetPlan(config, paths);
+    console.log(describePlan(plan, paths));
+    if (plan.blocker) {
+      console.error(`\n${plan.blocker}`);
+      process.exitCode = 1;
+      return;
+    }
+    const flag = rest.indexOf('--confirm');
+    const confirm =
+      flag >= 0
+        ? (rest[flag + 1] ?? '')
+        : await (async () => {
+            const rl = createInterface({ input: process.stdin, output: process.stdout });
+            const answer = await rl.question(`\nThis can't be undone on GitHub. Type the branch name (${plan.branch}) to start over: `);
+            rl.close();
+            return answer.trim();
+          })();
+    if (confirm !== plan.branch) {
+      console.log('Not confirmed; nothing changed.');
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`Reset. The old history is in ${reset(config, paths, confirm)}.`);
     return;
   }
 
