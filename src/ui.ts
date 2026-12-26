@@ -93,7 +93,7 @@ const slimRun = (e: CostEntry) => ({
   durationMs: e.durationMs,
 });
 
-// All interfaces, so a browser on the LAN can open it directly; d01's firewall limits it to the LAN.
+// All interfaces, so a browser on the LAN can open it directly. There is no login: keep the port firewalled to the LAN.
 const HOST = '0.0.0.0';
 const PORT = 4545;
 

@@ -219,7 +219,7 @@ npm run factory -- run       # inside it
 ```
 
 That's all: it works through the whole backlog by itself, one stage after another, and serves the
-[dashboard](#dashboard) on http://d01.local:4545 from the same process.
+[dashboard](#dashboard) on http://localhost:4545 from the same process.
 
 | To | Do |
 | --- | --- |
@@ -301,7 +301,7 @@ recreates `rewrite` from `main` with an empty tree. If branch protection prevent
 
 ### Dashboard
 
-Open **http://d01.local:4545** while `run` is running, or start it alone with `npm run factory --
+Open **http://localhost:4545** while `run` is running, or start it alone with `npm run factory --
 ui` to look at the factory while it's stopped. It refreshes by itself.
 
 ![The dashboard while the implement agent works on step 3.1 of backlog item F01: the factory floor on top, then the backlog, agent runs, quota, open pull requests, cost per agent and per item, events](docs/images/dashboard-full.png)
@@ -337,8 +337,8 @@ It shows:
   item, every finished agent run with its cost, and the event journal.
 
 It listens on port 4545 on all interfaces (hardcoded in `src/ui.ts`), so any browser on the LAN can
-open http://d01.local:4545; d01's firewall admits that port from the LAN only. It has no login, and
-its buttons can pause, resume and reset the factory, so don't expose it publicly.
+open it at `http://<hostname>:4545` if the host's firewall admits the port. It has no login, and its
+buttons can pause, resume and reset the factory, so don't expose it publicly.
 
 ### Commands
 
