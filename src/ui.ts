@@ -93,7 +93,11 @@ const slimRun = (e: CostEntry) => ({
   durationMs: e.durationMs,
 });
 
-export const serveUi = (config: Config, paths: Paths, host: string, port: number): void => {
+// All interfaces, so a browser on the LAN can open it directly; d01's firewall limits it to the LAN.
+const HOST = '0.0.0.0';
+const PORT = 4545;
+
+export const serveUi = (config: Config, paths: Paths): void => {
   const pricing = config.pricing ?? {};
   const progress = cached(30_000, () => readProgress(paths.target, config.target.branch));
   const prs = cached(30_000, () =>
@@ -235,6 +239,6 @@ export const serveUi = (config: Config, paths: Paths, host: string, port: number
       return send(500, 'text/plain', String(e));
     }
   })
-    .on('error', (e) => console.warn(`[factory] dashboard not started on ${host}:${port}: ${e.message}`))
-    .listen(port, host, () => console.log(`[factory] dashboard on http://${host}:${port}`));
+    .on('error', (e) => console.warn(`[factory] dashboard not started on ${HOST}:${PORT}: ${e.message}`))
+    .listen(PORT, HOST, () => console.log(`[factory] dashboard on http://${HOST}:${PORT}`));
 };

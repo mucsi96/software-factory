@@ -450,7 +450,7 @@ const main = async (): Promise<void> => {
   }
 
   if (command === 'ui') {
-    return serveUi(config, paths, config.ui?.host ?? '127.0.0.1', config.ui?.port ?? 4545);
+    return serveUi(config, paths);
   }
 
   if (command === 'watch') {
@@ -478,7 +478,7 @@ const main = async (): Promise<void> => {
     prepareWorkspace(paths, { target: config.target.repo, legacy: config.legacy, template: config.template });
     if (command === 'run') {
       trackRuntime(paths);
-      serveUi(config, paths, config.ui?.host ?? '127.0.0.1', config.ui?.port ?? 4545);
+      serveUi(config, paths);
     }
     const outcome = command === 'once'
       ? await cycleSafely(ctx).then((o) => { saveState(paths.state, ctx.state); return o; })
