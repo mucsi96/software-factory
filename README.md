@@ -332,6 +332,12 @@ It shows:
 - the **agent log**, folded away under the other panels: open it to see the running agent's
   actions streaming in (every command, file and message), or pick any earlier session to replay
   its log;
+- the **bottlenecks**: where the working time of the newest five backlog items went (each agent
+  stage, reviewer agents, CI on step PRs and CI on spec-only PRs), the median time of each and how
+  that compares with the first five items, and a chart of the working time per merged PR for every
+  item, so a slowdown and its cause stand out. It is computed from the journal; time the factory was
+  held, blocked, paused for quota or not running doesn't count. Tests an agent runs itself count as
+  that agent's time;
 - subscription quota bars with reset times, and how much of it the factory used;
 - backlog progress with the current item's tasks, open factory PRs, cost per agent and per backlog
   item, every finished agent run with its cost, and the event journal.
@@ -368,6 +374,7 @@ src/factory.ts                orchestrator: cycle, stages, gating, merge or fix 
 src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report
 src/ui.ts, ui/index.html      the dashboard
+src/bottlenecks.ts            where the time goes: the journal replayed into time per activity
 src/pipeline.ts               the factory floor: the journal replayed into stage, PR, gates and fix loop
 src/{backlog,git,github,opencode,gates,state,pr}.ts
 gates/*.sh, gates/leak-terms.txt  deterministic gates

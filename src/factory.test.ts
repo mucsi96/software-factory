@@ -13,6 +13,7 @@ import { duration, readRuntime, totalRuntime } from './runtime.ts';
 import { FACTORY_BRANCH, reset, resetPlan } from './reset.ts';
 import { readJournal } from './progress.ts';
 import { pipelineOf } from './pipeline.ts';
+import { bottlenecksOf } from './bottlenecks.ts';
 import { join } from 'node:path';
 import { BACKLOG, changeIdFor, nextItem, readBacklog, readTasks } from './backlog.ts';
 import { itemOf, prKind } from './pr.ts';
@@ -396,4 +397,41 @@ test('pipelineOf replays the journal into the factory floor', () => {
   // Journals from before gates were journaled one by one: the running gate agent tells how far they got.
   const old = pipelineOf([...authoring, ev('gating', { pr: 7, kind: 'step', title: 'f02-card-review - 1.2' })], gates, 'factory-review-gate');
   assert.deepEqual(old.gates.map((x) => x.status), ['pass', 'pass', 'running', 'pending']);
+});
+
+test('bottlenecks: working time per activity, without waiting or stopped time, compared with the first items', () => {
+  const at = (minute: number) => new Date(minute * 60_000).toISOString();
+  // Ten items of one step PR and one archive PR; CI takes 4 minutes in the first five and 12 later.
+  const journal = Array.from({ length: 10 }, (_, i) => {
+    const t = i * 100;
+    const ci = i < 5 ? 4 : 12;
+    const id = `f${String(i + 1).padStart(2, '0')}-cards`;
+    return [
+      { at: at(t), event: 'implement', item: id.slice(0, 3).toUpperCase(), task: '1.1' },
+      { at: at(t + 2), event: 'pause-requested' },
+      { at: at(t + 5), event: 'gating', pr: i, kind: 'step', title: `${id} - 1.1 - Add` },
+      { at: at(t + 5), event: 'gate-started', pr: i, gate: 'ci' },
+      { at: at(t + 5 + ci), event: 'gate-finished', pr: i, gate: 'ci', pass: true },
+      { at: at(t + 5 + ci), event: 'merged', pr: i, title: `${id} - 1.1 - Add` },
+      { at: at(t + 5 + ci), event: 'held', checkpoint: 'pause' },
+      { at: at(t + 40), event: 'gating', pr: 100 + i, kind: 'archive', title: `${id} - archive` },
+      { at: at(t + 40), event: 'gate-started', pr: 100 + i, gate: 'ci' },
+      { at: at(t + 43), event: 'gate-finished', pr: 100 + i, gate: 'ci', pass: true },
+      { at: at(t + 43), event: 'merged', pr: 100 + i, title: `${id} - archive` },
+      { at: at(t + 43), event: 'held', checkpoint: 'pause' },
+    ];
+  }).flat();
+  const b = bottlenecksOf(journal, [{ start: 0, last: 2000 * 60_000 }]);
+  assert.deepEqual([b?.baseline[0], b?.recent[0], b?.recent.at(-1)], ['F01', 'F06', 'F10']);
+  assert.deepEqual(
+    b?.rows.filter((r) => r.ms > 0).map((r) => [r.activity, r.ms / 60_000, r.runs, r.medianMs / 60_000, (r.baselineMedianMs ?? 0) / 60_000]),
+    [['ci-step', 60, 5, 12, 4], ['implement', 25, 5, 5, 5], ['ci-specs', 15, 5, 3, 3]],
+  );
+  assert.equal(b?.totalMs, 100 * 60_000);
+  assert.deepEqual([b?.items[0].merged, b?.items[0].perPr['ci-step']], [2, 2 * 60_000]);
+
+  // The process was stopped from minute 2 to 4 of the first implement run.
+  const stopped = bottlenecksOf(journal, [{ start: 0, last: 2 * 60_000 }, { start: 4 * 60_000, last: 2000 * 60_000 }]);
+  assert.equal(stopped?.items[0].perPr.implement, 1.5 * 60_000);
+  assert.equal(bottlenecksOf([], []), null);
 });

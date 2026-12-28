@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { bottlenecksOf } from './bottlenecks.ts';
 import type { Config, Paths } from './config.ts';
 import type { CostEntry } from './costs.ts';
 import { groupCosts, lastReadings, measureSession, readLedger, sumQuota } from './costs.ts';
@@ -105,6 +106,7 @@ export const serveUi = (config: Config, paths: Paths): void => {
       .filter((pr) => prKind(pr.title) !== null)
       .map((pr) => ({ number: pr.number, title: pr.title, url: pr.url, kind: prKind(pr.title), base: pr.baseRefName })),
   );
+  const bottlenecks = cached(30_000, () => bottlenecksOf(readJournal(paths, Infinity), readRuntime(paths)));
   const checks = new Map<number, () => Check[] | null>();
   const ciOf = (pr: number) => {
     if (!checks.has(pr)) checks.set(pr, cached(15_000, () => prChecks(config.target.repo, pr, paths.target)));
@@ -161,6 +163,7 @@ export const serveUi = (config: Config, paths: Paths): void => {
       pipeline: { ...pipeline, ci },
       progress: progress(),
       prs: prs(),
+      bottlenecks: bottlenecks(),
       costs: {
         total: ledger.reduce((n, e) => n + e.apiCost, 0),
         runtimeMs: totalRuntime(readRuntime(paths), pid !== null),
