@@ -18,8 +18,16 @@ Follow the `clean-room` skill for every line, and the project skills (`architect
 added) for how to build it.
 
 Before you open the PR, make the gates' job easy and your work pass:
-- Run the full CI-equivalent locally: server fmt, clippy with warnings as errors, tests; client
-  lint, tests and build; the e2e suite against the pod.
+- Run the quick checks in full: server fmt, clippy with warnings as errors, tests; client lint,
+  tests and build; the e2e tests' type check.
+- Run only the affected e2e tests against the pod, by file (`npx playwright test <file>...`,
+  `npx vitest run <file>...` in `test/`): the files you added or changed, and those of every
+  feature whose screens, endpoints, stored data or shared code this step changes. Search
+  `test/tests/` for the routes, texts and helpers you touched to find them. When shared code
+  reaches most features, pick the files that exercise it most directly.
+- Never run the whole e2e suite (`npm test`, `npm run test:ui` or `playwright test` without
+  files). CI runs all of it on 8 runners right after you open the PR, and a fix session handles
+  what it finds. Where the project's guidance says to run the tests, it means the above.
 - After committing, run `bash .factory/gates/test-guard.sh . origin/<base>` and
   `bash .factory/gates/leak-guard.sh . origin/<base>`.
 - For UI changes, produce the screenshots the apply guidance describes.
