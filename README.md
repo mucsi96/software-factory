@@ -304,7 +304,7 @@ recreates `rewrite` from `main` with an empty tree. If branch protection prevent
 Open **http://localhost:4545** while `run` is running, or start it alone with `npm run factory --
 ui` to look at the factory while it's stopped. It refreshes by itself.
 
-![The dashboard while the implement agent works on step 3.1 of backlog item F01: the factory floor on top, then the backlog, agent runs, quota, open pull requests, cost per agent and per item, events](docs/images/dashboard-full.png)
+![The dashboard while the acceptance gate checks step 2.1 of backlog item F42: the factory floor on top, then the bottlenecks, the backlog, agent runs, quota, open pull requests, cost per agent and per item, events](docs/images/dashboard-full.png)
 
 It shows:
 
@@ -338,6 +338,9 @@ It shows:
   item, so a slowdown and its cause stand out. It is computed from the journal; time the factory was
   held, blocked, paused for quota or not running doesn't count. Tests an agent runs itself count as
   that agent's time;
+
+  ![The bottlenecks panel: waiting for CI takes 55% of the time of F38 to F42, 3.4 times as long each time as in F01 to F05, next to the chart of working time per merged PR](docs/images/bottlenecks.png)
+
 - subscription quota bars with reset times, and how much of it the factory used;
 - backlog progress with the current item's tasks, open factory PRs, cost per agent and per backlog
   item, every finished agent run with its cost, and the event journal.
