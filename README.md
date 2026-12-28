@@ -304,7 +304,7 @@ recreates `rewrite` from `main` with an empty tree. If branch protection prevent
 Open **http://localhost:4545** while `run` is running, or start it alone with `npm run factory --
 ui` to look at the factory while it's stopped. It refreshes by itself.
 
-![The dashboard while the implement agent works on step 3.1 of backlog item F01: the factory floor on top, then the backlog, agent runs, quota, open pull requests, cost per agent and per item, events](docs/images/dashboard-full.png)
+![The dashboard while the acceptance gate checks step 2.1 of backlog item F42: the factory floor on top, then the bottlenecks, the backlog, agent runs, quota, open pull requests, cost per agent and per item, events](docs/images/dashboard-full.png)
 
 It shows:
 
@@ -332,6 +332,15 @@ It shows:
 - the **agent log**, folded away under the other panels: open it to see the running agent's
   actions streaming in (every command, file and message), or pick any earlier session to replay
   its log;
+- the **bottlenecks**: where the working time of the newest five backlog items went (each agent
+  stage, reviewer agents, CI on step PRs and CI on spec-only PRs), the median time of each and how
+  that compares with the first five items, and a chart of the working time per merged PR for every
+  item, so a slowdown and its cause stand out. It is computed from the journal; time the factory was
+  held, blocked, paused for quota or not running doesn't count. Tests an agent runs itself count as
+  that agent's time;
+
+  ![The bottlenecks panel: waiting for CI takes 55% of the time of F38 to F42, 3.4 times as long each time as in F01 to F05, next to the chart of working time per merged PR](docs/images/bottlenecks.png)
+
 - subscription quota bars with reset times, and how much of it the factory used;
 - backlog progress with the current item's tasks, open factory PRs, cost per agent and per backlog
   item, every finished agent run with its cost, and the event journal.
@@ -368,6 +377,7 @@ src/factory.ts                orchestrator: cycle, stages, gating, merge or fix 
 src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report
 src/ui.ts, ui/index.html      the dashboard
+src/bottlenecks.ts            where the time goes: the journal replayed into time per activity
 src/pipeline.ts               the factory floor: the journal replayed into stage, PR, gates and fix loop
 src/{backlog,git,github,opencode,gates,state,pr}.ts
 gates/*.sh, gates/leak-terms.txt  deterministic gates

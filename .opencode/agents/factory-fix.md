@@ -23,7 +23,9 @@ out. Nobody will answer questions.
    skip or delete a test, and never edit the gate scripts. If a finding is wrong, don't argue
    with it in code. Explain why in a PR comment, with evidence, and leave the code as it is.
 4. If CI failed, read the failing logs (`gh run view --log-failed`), reproduce locally and fix.
-5. Rerun everything the PR needs locally until it is green, including
+5. Rerun what the fix affects locally until it is green: the quick checks (format, lint, unit
+   tests, build), and of the e2e tests only the failed ones and the files of the features you
+   touched, never the whole suite (CI runs it after you push). Include
    `bash .factory/gates/leak-guard.sh . origin/<base>` after committing.
 6. Commit on the same branch and push (no force push). Update the PR body if the summary or
    screenshots changed. Add a PR comment listing each finding and how it was resolved.
