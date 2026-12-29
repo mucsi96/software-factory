@@ -1,6 +1,6 @@
 import type { Hold } from './checkpoints.ts';
 import { currentHold } from './checkpoints.ts';
-import type { Config, Factory, Paths, RewriteConfig } from './config.ts';
+import type { Config, Factory, Paths } from './config.ts';
 import { quotaPauseOf } from './costs.ts';
 import { diskPauseOf } from './disk.ts';
 import type { Pr } from './github.ts';
@@ -18,7 +18,7 @@ export type Outcome = 'continue' | 'blocked' | 'held' | 'done';
 
 export type Ctx = {
   factory: Factory;
-  config: RewriteConfig;
+  config: Config;
   paths: Paths;
   state: State;
   /** The session slots all projects share; at a quota limit or with low disk space, this project's sessions wait. */
@@ -38,11 +38,6 @@ const PROBLEM_POLL_MS = 60_000;
 /** How often projects that were added or changed are looked for. */
 const PROJECTS_POLL_MS = 10_000;
 
-const asRewrite = (config: Config): RewriteConfig => {
-  if (config.workflow !== 'rewrite') throw new Error(`Project \`${config.id}\` has the workflow \`${config.workflow}\`, which this version can't run yet.`);
-  return config;
-};
-
 /**
  * Ends a cycle whose next session must not start, because the owner paused the project meanwhile.
  * The cycle begins again from the repository's state when it is resumed.
@@ -60,7 +55,7 @@ export const openCtx = (factory: Factory, id: string, slots: Slots): Ctx => {
   const { config, paths } = loadProject(factory, id);
   const ctx: Ctx = {
     factory,
-    config: asRewrite(config),
+    config,
     paths,
     state: loadState(paths.state),
     slots: pausingSlots(slots, () => {
@@ -75,7 +70,7 @@ export const openCtx = (factory: Factory, id: string, slots: Slots): Ctx => {
 
 /** Takes over what changed in the project's files since the last cycle. */
 const refresh = (ctx: Ctx): void => {
-  const config = asRewrite(loadProject(ctx.factory, ctx.config.id).config);
+  const { config } = loadProject(ctx.factory, ctx.config.id);
   // Other refs or repositories need the clones brought up to date again.
   if (JSON.stringify(config) !== JSON.stringify(ctx.config)) ctx.prepared = false;
   ctx.config = config;

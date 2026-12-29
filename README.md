@@ -248,7 +248,11 @@ repository, the product's name, title and summary, and the template repository. 
 filled in: `rewrite` as the work branch, and the default branches of the repository and the template. The
 factory checks everything with its GitHub login before it saves: the repositories and branches must exist,
 the repository must allow pushes and belong to no other project, and the work branch can't be its default
-branch. This version runs only the `rewrite` workflow.
+branch. The form offers only the `rewrite` workflow so far.
+
+The `goal` workflow, which delivers a larger goal in an existing repository, isn't finished: it runs from a
+`project.json` written by hand (`workflow`, `target`, `goal` and `baseBranch`), but opens no final pull request
+to the base branch and can't start over yet.
 
 A new project waits: nothing is cloned and no agent runs until you press **Start** on its page (or run
 `npm run factory -- resume --project <id>`). No restart is needed.
@@ -368,7 +372,8 @@ It runs until you stop it, also when every project is done or there is none yet.
 
 The factory is meant to run unattended, but you can steer it at any time.
 
-- **Checkpoints.** `pauseAfter` in `factory.json` lists where the factory stops and waits for you:
+- **Checkpoints.** `pauseAfter` in `factory.json` lists per workflow where the factory stops and waits for you
+  (in a `project.json` it is just the list):
   `scaffold` (default: the walking skeleton, project skills, `AGENTS.md` and `openspec/config.yaml`
   are merged; adjust them, for example add the database schema to a skill, before any feature is
   built), `inventory` (the backlog is merged) or a backlog item ID such as `F01` (that item is
@@ -524,7 +529,7 @@ session list).
 factory.json                  the limit on parallel sessions; defaults for projects: models, prices, budget, schedule, checkpoints, gates per PR kind;
                               and the rewrite (repos, product) that the first run turns into a project
 src/factory.ts                the commands, and a project's cycle: stages, gating, merge or fix
-src/workflows.ts              the stages of a workflow as data, and what comes next on the work branch
+src/workflows.ts              the stages, agents and gate agents of each workflow as data, what comes next on the work branch, and what every session is told
 src/supervisor.ts             one loop per project, what each waits for, and how errors stay within one
 src/{config,projects}.ts      the project model: project.json over the defaults, validation, paths
 src/import.ts                 moves the files of earlier versions into their project
@@ -544,10 +549,11 @@ src/pipeline.ts               the factory floor: the journal replayed into stage
 src/{backlog,git,github,opencode,gates,state,pr}.ts
 gates/*.sh, gates/leak-terms.txt  deterministic gates
 .opencode/opencode.jsonc      hard permission limits for every factory session
-.opencode/agents/factory-*.md the stages, the fixes and the four agent gates
+.opencode/agents/factory-*.md the stages, the fixes and the agent gates; factory-goal-*.md are those of goal projects
 .opencode/skills/             legacy-aware: requirements-extraction, backlog-inventory
                               legacy-blind: clean-room, feature-design, target-scaffold
                               both: factory-gate
+                              goal projects: goal-delivery (and factory-gate)
 openspec/, .agents/skills/    OpenSpec for changes to the factory itself (see below)
 templates/openspec-config.yaml the target's OpenSpec workflow (film-tracker's, factory-merged)
 templates/firewall.opencode.jsonc  firewall permissions, part of a rewrite's work/projects/<id>/opencode.jsonc

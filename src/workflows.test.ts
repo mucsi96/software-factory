@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Config, PrKind } from './config.ts';
 import { pipelineOf } from './pipeline.ts';
+import { nextItemId } from './backlog.ts';
 import { prKind } from './pr.ts';
 import { readProgress } from './progress.ts';
-import { REWRITE, nextStage, stageOfKind } from './workflows.ts';
+import { REWRITE, gateRules, goalWorkflow, isExpected, kindOf, nextStage, sessionRules, stageOfKind } from './workflows.ts';
 
 const write = (dir: string, files: Record<string, string>): string => {
   Object.entries(files).forEach(([path, content]) => {
@@ -137,6 +138,82 @@ test('rewrite: every kind of pull request has its stage, and only two see the le
   const kinds: PrKind[] = ['scaffold', 'inventory', 'requirements', 'plan', 'step', 'archive'];
   assert.deepEqual(kinds.map((k) => stageOfKind(REWRITE, k)?.id), ['scaffold', 'inventory', 'requirements', 'design', 'implement', 'archive']);
   assert.deepEqual(kinds.filter((k) => stageOfKind(REWRITE, k)?.legacy), ['inventory', 'requirements']);
+});
+
+const GOAL = goalWorkflow('film-search');
+const ROADMAP = 'openspec/roadmaps/film-search.md';
+const FILM = 'openspec/changes/f08-film-search';
+/** The repository was once rewritten by the factory, and an earlier goal was delivered in it. */
+const earlier = {
+  'openspec/config.yaml': 'x',
+  'openspec/backlog.md': '- [x] **F01 `films` (new)** - List films.\n- [-] **F05 `ratings` (new)** - Skipped.',
+  'openspec/roadmaps/watchlist.md': '- [x] **F06 `watchlist` (new)** - Keep a watchlist.',
+  'openspec/changes/archive/2027-01-02-f01-films/proposal.md': 'x',
+  'openspec/changes/archive/2027-02-02-f07-watchlist/proposal.md': 'x',
+};
+const mapped = { ...earlier, [ROADMAP]: '- [ ] **F08 `film-search` (new)** - Search by title\n- [ ] **F09 `film-search` (extend)** - Search by year' };
+const steps = (...done: boolean[]) => ({ ...mapped, [`${FILM}/tasks.md`]: done.map((d, i) => `- [${d ? 'x' : ' '}] 1.${i + 1} Part ${i + 1}`).join('\n') });
+const archived = { ...mapped, 'openspec/changes/archive/2027-03-01-f08-film-search/proposal.md': 'x' };
+
+/** Every state of a goal: the stage that must follow, the kind and the title of its pull request, and what the prompt must say. */
+const goalStates: Record<string, { files: Record<string, string>; next: [string, PrKind, string] | null; says?: RegExp[] }> = {
+  'a repository without OpenSpec': { files: { 'src/app.ts': 'x' }, next: ['roadmap', 'roadmap', 'factory-bootstrap - roadmap'], says: [/from F01 on/, /no OpenSpec configuration: add one/, /openspec\/roadmaps\/film-search\.md/] },
+  'the lists of earlier projects': { files: earlier, next: ['roadmap', 'roadmap', 'factory-bootstrap - roadmap'], says: [/from F08 on/, /^(?![^]*no OpenSpec configuration)/] },
+  'the roadmap merged': { files: mapped, next: ['plan', 'plan', 'f08-film-search - plan'], says: [/^Roadmap item \*\*F08 `film-search` \(new\)\*\* - Search by title\. Change name: `f08-film-search`/] },
+  'a change without tasks': { files: { ...mapped, [`${FILM}/proposal.md`]: 'x' }, next: ['plan', 'plan', 'f08-film-search - plan'] },
+  'its plan merged': { files: steps(false, false), next: ['implement', 'step', 'f08-film-search - 1.1'], says: [/1\.1 Part 1/] },
+  'its first step merged': { files: steps(true, false), next: ['implement', 'step', 'f08-film-search - 1.2'], says: [/1\.2 Part 2/] },
+  'all its steps merged': { files: steps(true, true), next: ['archive', 'archive', 'f08-film-search - archive'], says: [/\[x\]` in `openspec\/roadmaps\/film-search\.md/] },
+  'its archive merged': { files: archived, next: ['plan', 'plan', 'f09-film-search - plan'] },
+  'every item archived or skipped': { files: { ...archived, [ROADMAP]: mapped[ROADMAP].replace('[ ] **F09', '[-] **F09') }, next: null },
+};
+
+Object.entries(goalStates).forEach(([state, { files, next: expected, says = [] }]) =>
+  test(`goal: the next stage after ${state}`, () => {
+    const next = nextStage(GOAL, tree(files));
+    if (!next || !expected) return assert.equal(next, expected);
+    assert.deepEqual([next.stage.id, next.stage.kind, next.pr], expected);
+    assert.equal(next.stage.legacy, false);
+    assert.equal(kindOf(GOAL, next.pr), next.stage.kind);
+    // The session is told the title that the factory then looks for.
+    assert.ok(next.prompt.includes(`\`${next.pr}`), next.prompt);
+    says.forEach((text) => assert.match(next.prompt, text));
+    // The floor shows the stage while its author works.
+    const floor = pipelineOf([{ at: '2026-12-29T10:00:00.000Z', event: next.event.name, ...next.event.data }], {}, null, GOAL);
+    assert.deepEqual([floor.stage, floor.step], [next.stage.id, 'author']);
+  }),
+);
+
+test('item IDs continue after every list and change of the repository', () => {
+  assert.equal(nextItemId(tree({})), 'F01');
+  assert.equal(nextItemId(tree(earlier)), 'F08');
+  // A change that is still open counts, and changes people name themselves don't.
+  assert.equal(nextItemId(tree({ 'openspec/changes/f99-x/proposal.md': 'x', 'openspec/changes/fix-200-things/proposal.md': 'x' })), 'F100');
+});
+
+test('goal: only pull requests of its stages are its own, and those against another branch only if they are on its roadmap', () => {
+  assert.deepEqual(['f08-film-search - requirements', 'factory-bootstrap - scaffold', 'Search films'].map((title) => kindOf(GOAL, title)), [null, null, null]);
+  assert.equal(kindOf(REWRITE, 'factory-bootstrap - roadmap'), null);
+  const dir = tree(mapped);
+  assert.deepEqual(
+    ['f08-film-search - plan', 'f06-watchlist - 1.1 - x', 'factory-bootstrap - roadmap', 'other'].map((title) => isExpected(GOAL, dir, title)),
+    [true, false, false, false],
+  );
+  assert.equal(isExpected(GOAL, tree(earlier), 'factory-bootstrap - roadmap'), true);
+});
+
+test('goal: every session and gate gets the goal, the work branch, and that the factory merges whatever the repository says', () => {
+  const goal = { id: 'film-search', workflow: 'goal', target: { repo: 'o/films', branch: 'factory/film-search' }, goal: 'Find films.\nBy title.', baseBranch: 'main' } as Config;
+  [sessionRules(goal), gateRules(goal).join('\n')].forEach((rules) => {
+    assert.match(rules, /<goal>\nFind films\.\nBy title\.\n<\/goal>/);
+    assert.match(rules, /`factory\/film-search`/);
+    assert.match(rules, /`openspec\/roadmaps\/film-search\.md`/);
+    assert.match(rules, /merges the pull request itself/);
+  });
+  assert.match(sessionRules(goal), /--base factory\/film-search[^]*title you were given override/);
+  const rewrite = { workflow: 'rewrite', target: { repo: 'o/r', branch: 'rewrite' } } as Config;
+  assert.match(sessionRules(rewrite), /^All work happens on the branch `rewrite`\. .* any other branch\.$/);
+  assert.deepEqual(gateRules(rewrite), []);
 });
 
 test('progress is read from the pushed branch, with the bootstrap stages and the list of the workflow', () => {

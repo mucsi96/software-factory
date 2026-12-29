@@ -113,7 +113,7 @@ test('pauses at a limit until the last exhausted window has reset', () => {
 test('the newest reading of any project pauses all of them', () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-quota-'));
   const file = join(dir, 'factory.json');
-  writeFileSync(file, JSON.stringify({ workDir: 'work', budget: { pauseAtQuota: { seven_day: 0.9 } } }));
+  writeFileSync(file, JSON.stringify({ workDir: 'work', gates: {}, budget: { pauseAtQuota: { seven_day: 0.9 } } }));
   const factory = loadFactory(file);
   const ids = ['a', 'b'];
   ids.forEach((id) => saveProject(factory, id, { workflow: 'goal', goal: 'g', baseBranch: 'main', target: { repo: `o/${id}`, branch: `factory/${id}` } }));

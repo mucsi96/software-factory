@@ -1,5 +1,5 @@
 import { NOTES } from './bottlenecks.ts';
-import type { PrKind } from './config.ts';
+import type { Config, PrKind } from './config.ts';
 import type { JournalEvent } from './progress.ts';
 import { itemOf } from './pr.ts';
 import type { StageId, Workflow } from './workflows.ts';
@@ -25,18 +25,11 @@ export type Pipeline = {
   fix: { attempt: number; failed: string[] } | null;
 };
 
-export const GATE_AGENTS: Record<string, string> = {
-  requirements: 'factory-requirements-gate',
-  plan: 'factory-plan-gate',
-  review: 'factory-review-gate',
-  acceptance: 'factory-acceptance-gate',
-};
-
-const gateList = (ids: readonly string[]): Pipeline['gates'] =>
+const gateList = (ids: readonly string[], agents: Workflow['gateAgents']): Pipeline['gates'] =>
   ids.map((id) => ({
     id,
-    type: id === 'ci' ? 'ci' : id in GATE_AGENTS ? 'agent' : 'check',
-    agent: GATE_AGENTS[id] ?? null,
+    type: id === 'ci' ? 'ci' : agents[id] ? 'agent' : 'check',
+    agent: agents[id]?.agent ?? null,
     status: 'pending',
   }));
 
@@ -48,7 +41,7 @@ const empty: Pipeline = { stage: null, item: null, task: null, step: 'idle', sin
  * whose session runs now) fills in the running gate for journals written before gates were
  * journaled one by one.
  */
-export const pipelineOf = (journal: readonly JournalEvent[], gates: Record<PrKind, string[]>, activeAgent: string | null = null, workflow: Workflow = REWRITE): Pipeline => {
+export const pipelineOf = (journal: readonly JournalEvent[], gates: Config['gates'], activeAgent: string | null = null, workflow: Workflow = REWRITE): Pipeline => {
   const p = journal.reduce<Pipeline>((before, e) => {
     // Any other event ends the wait, also when the factory was stopped during it.
     const s = { ...before, queuedSince: NOTES.has(e.event) ? before.queuedSince : null };
@@ -74,7 +67,7 @@ export const pipelineOf = (journal: readonly JournalEvent[], gates: Record<PrKin
           step: 'gates',
           since: at,
           pr: { number: pr ?? 0, title, url: e.url ? String(e.url) : null, kind },
-          gates: gateList(gates[kind] ?? []),
+          gates: gateList(gates[kind] ?? [], workflow.gateAgents),
           fix: samePr ? s.fix : null,
         };
       }

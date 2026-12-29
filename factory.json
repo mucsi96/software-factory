@@ -44,54 +44,85 @@
     }
   },
   "schedule": null,
-  "pauseAfter": [
-    "scaffold"
-  ],
+  "pauseAfter": {
+    "rewrite": [
+      "scaffold"
+    ],
+    "goal": [
+      "roadmap"
+    ]
+  },
   "ci": {
     "timeoutMinutes": 75,
     "pollSeconds": 30,
     "noChecksGraceMinutes": 5
   },
   "gates": {
-    "scaffold": [
-      "ci",
-      "deploy-guard",
-      "leak-guard",
-      "review",
-      "comments"
-    ],
-    "inventory": [
-      "ci",
-      "leak-guard",
-      "requirements",
-      "comments"
-    ],
-    "requirements": [
-      "ci",
-      "leak-guard",
-      "requirements",
-      "comments"
-    ],
-    "plan": [
-      "ci",
-      "leak-guard",
-      "plan",
-      "comments"
-    ],
-    "step": [
-      "ci",
-      "deploy-guard",
-      "test-guard",
-      "leak-guard",
-      "review",
-      "acceptance",
-      "comments"
-    ],
-    "archive": [
-      "ci",
-      "leak-guard",
-      "openspec-validate",
-      "comments"
-    ]
+    "rewrite": {
+      "scaffold": [
+        "ci",
+        "deploy-guard",
+        "leak-guard",
+        "review",
+        "comments"
+      ],
+      "inventory": [
+        "ci",
+        "leak-guard",
+        "requirements",
+        "comments"
+      ],
+      "requirements": [
+        "ci",
+        "leak-guard",
+        "requirements",
+        "comments"
+      ],
+      "plan": [
+        "ci",
+        "leak-guard",
+        "plan",
+        "comments"
+      ],
+      "step": [
+        "ci",
+        "deploy-guard",
+        "test-guard",
+        "leak-guard",
+        "review",
+        "acceptance",
+        "comments"
+      ],
+      "archive": [
+        "ci",
+        "leak-guard",
+        "openspec-validate",
+        "comments"
+      ]
+    },
+    "goal": {
+      "roadmap": [
+        "ci",
+        "plan",
+        "comments"
+      ],
+      "plan": [
+        "ci",
+        "plan",
+        "comments"
+      ],
+      "step": [
+        "ci",
+        "test-guard",
+        "review",
+        "acceptance",
+        "comments"
+      ],
+      "archive": [
+        "ci",
+        "openspec-validate",
+        "comments"
+      ]
+    }
   }
 }

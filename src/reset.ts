@@ -46,7 +46,9 @@ const archivable = (paths: Paths): string[] =>
  * Only while no agent session can be affected: the factory is stopped, or it is running but the project is held
  * (waiting at a checkpoint or paused) or done, so its loop is idle and reloads everything on the next poll.
  */
-const blocker = (paths: Paths): string | null => {
+const blocker = ({ workflow }: Config, paths: Paths): string | null => {
+  // What it would delete is decided for rewrites only: a goal's work branch can be the repository's default branch.
+  if (workflow === 'goal') return `Starting over isn't possible yet for a project with the workflow \`${workflow}\`.`;
   if (!isStarted(paths)) return 'The project has not been started yet, so there is nothing to undo.';
   if (!lockedPid(paths)) return null;
   return readJournal(paths, 1)[0]?.event === 'held' || isComplete(readJournal(paths, 50))
@@ -70,7 +72,7 @@ export const resetPlan = (config: Config, paths: Paths): ResetPlan => {
     prs: prs.map(({ number, title, url }) => ({ number, title, url })),
     branches: [...branches.filter((b) => b !== branch), ...branches.filter((b) => b === branch)],
     archive: archivable(paths),
-    blocker: blocker(paths),
+    blocker: blocker(config, paths),
   };
 };
 

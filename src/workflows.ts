@@ -1,17 +1,20 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Item, Task } from './backlog.ts';
-import { BACKLOG, isActive, isArchived, isPlanned, nextItem, readTasks } from './backlog.ts';
+import { BACKLOG, isActive, isArchived, isPlanned, nextItem, nextItemId, readBacklog, readTasks, roadmapFile } from './backlog.ts';
 import type { Config, PrKind } from './config.ts';
 import type { CostMeta } from './costs.ts';
+import { itemOf, prKind } from './pr.ts';
 
-export type StageId = 'scaffold' | 'inventory' | 'requirements' | 'design' | 'implement' | 'archive';
+export type StageId = 'scaffold' | 'inventory' | 'roadmap' | 'requirements' | 'design' | 'plan' | 'implement' | 'archive';
 
 /** One author session that ends with a pull request. */
 type Stage = {
   /** Also names it in the journal. */
   id: StageId;
   agent: string;
+  /** Fixes its pull requests. */
+  fixAgent: string;
   /** Which of the project's models it uses. */
   role: 'author' | 'implement';
   /** The kind of its pull requests, which decides their gates. */
@@ -21,7 +24,11 @@ type Stage = {
 };
 
 /** Runs once, before the first item. `done` looks at the files of the work branch. */
-export type BootstrapStage = Stage & { done: (tree: string) => boolean };
+export type BootstrapStage = Stage & {
+  done: (tree: string) => boolean;
+  /** What to do, if the stage's name doesn't say it all. */
+  prompt?: (tree: string) => string;
+};
 
 /** Runs for every item; `implement` once per step. */
 export type ItemStage = Stage & {
@@ -30,9 +37,16 @@ export type ItemStage = Stage & {
   prompt: (item: Item, task: Task | null) => string;
 };
 
+/** A gate that is an agent session. `legacy`: whether it sees the legacy application. */
+export type GateAgent = { agent: string; legacy: boolean };
+
 export type Workflow = {
   /** The file with the ordered list of items. */
   backlog: string;
+  /** What an item of that list is called in prompts. */
+  itemName: string;
+  /** The gates that are agent sessions, by their name in the lists of gates. */
+  gateAgents: Partial<Record<string, GateAgent>>;
   bootstrap: readonly BootstrapStage[];
   item: readonly ItemStage[];
 };
@@ -41,14 +55,24 @@ const nextTask = (tree: string, item: Item): Task | null => readTasks(tree, item
 
 export const REWRITE: Workflow = {
   backlog: BACKLOG,
+  itemName: 'Backlog item',
+  // Only the requirements gate sees the legacy application (it checks that the specs capture its behavior completely
+  // and nothing of its implementation); the others judge the new application against the specs and the project skills alone.
+  gateAgents: {
+    requirements: { agent: 'factory-requirements-gate', legacy: true },
+    plan: { agent: 'factory-plan-gate', legacy: false },
+    review: { agent: 'factory-review-gate', legacy: false },
+    acceptance: { agent: 'factory-acceptance-gate', legacy: false },
+  },
   bootstrap: [
-    { id: 'scaffold', agent: 'factory-scaffold', role: 'author', kind: 'scaffold', legacy: false, done: (tree) => existsSync(join(tree, 'openspec/config.yaml')) },
-    { id: 'inventory', agent: 'factory-inventory', role: 'author', kind: 'inventory', legacy: true, done: (tree) => existsSync(join(tree, BACKLOG)) },
+    { id: 'scaffold', agent: 'factory-scaffold', fixAgent: 'factory-fix', role: 'author', kind: 'scaffold', legacy: false, done: (tree) => existsSync(join(tree, 'openspec/config.yaml')) },
+    { id: 'inventory', agent: 'factory-inventory', fixAgent: 'factory-requirements-fix', role: 'author', kind: 'inventory', legacy: true, done: (tree) => existsSync(join(tree, BACKLOG)) },
   ],
   item: [
     {
       id: 'requirements',
       agent: 'factory-requirements',
+      fixAgent: 'factory-requirements-fix',
       role: 'author',
       kind: 'requirements',
       legacy: true,
@@ -58,6 +82,7 @@ export const REWRITE: Workflow = {
     {
       id: 'design',
       agent: 'factory-design',
+      fixAgent: 'factory-fix',
       role: 'author',
       kind: 'plan',
       legacy: false,
@@ -67,6 +92,7 @@ export const REWRITE: Workflow = {
     {
       id: 'implement',
       agent: 'factory-implement',
+      fixAgent: 'factory-fix',
       role: 'implement',
       kind: 'step',
       legacy: false,
@@ -76,6 +102,7 @@ export const REWRITE: Workflow = {
     {
       id: 'archive',
       agent: 'factory-archive',
+      fixAgent: 'factory-fix',
       role: 'author',
       kind: 'archive',
       legacy: false,
@@ -85,8 +112,113 @@ export const REWRITE: Workflow = {
   ],
 };
 
-/** Goal projects can't run yet (see supervisor.ts); until they have their own stages, the dashboard shows them with these. */
-export const workflowOf = (_config: Pick<Config, 'workflow'>): Workflow => REWRITE;
+const hasOpenspec = (tree: string): boolean => ['config.yaml', 'config.yml'].some((name) => existsSync(join(tree, 'openspec', name)));
+
+const GOAL_STAGE = { fixAgent: 'factory-goal-fix', legacy: false } as const;
+
+/** A larger goal in an existing repository. The list of items has the project's name (see roadmapFile). */
+export const goalWorkflow = (id: string): Workflow => {
+  const roadmap = roadmapFile(id);
+  return {
+    backlog: roadmap,
+    itemName: 'Roadmap item',
+    gateAgents: {
+      plan: { agent: 'factory-goal-plan-gate', legacy: false },
+      review: { agent: 'factory-goal-review-gate', legacy: false },
+      acceptance: { agent: 'factory-goal-acceptance-gate', legacy: false },
+    },
+    bootstrap: [
+      {
+        ...GOAL_STAGE,
+        id: 'roadmap',
+        agent: 'factory-goal-roadmap',
+        role: 'author',
+        kind: 'roadmap',
+        done: (tree) => existsSync(join(tree, roadmap)),
+        prompt: (tree) =>
+          [
+            `Write the roadmap for the owner's goal below to \`${roadmap}\`. Number its items from ${nextItemId(tree)} on; lower IDs belong to earlier items of this repository.`,
+            ...(hasOpenspec(tree) ? [] : ['This repository has no OpenSpec configuration: add one in the same pull request, as the `goal-delivery` skill says.']),
+          ].join(' '),
+      },
+    ],
+    item: [
+      {
+        ...GOAL_STAGE,
+        id: 'plan',
+        agent: 'factory-goal-plan',
+        role: 'author',
+        kind: 'plan',
+        done: (tree, item) => isPlanned(tree, item.changeId),
+        prompt: (item) => `Plan it: write its proposal, specs, design and tasks, open the pull request titled \`${item.changeId} - plan\`, then stop.`,
+      },
+      {
+        ...GOAL_STAGE,
+        id: 'implement',
+        agent: 'factory-goal-implement',
+        role: 'implement',
+        kind: 'step',
+        done: (tree, item) => nextTask(tree, item) === null,
+        prompt: (item, task) =>
+          `Implement the next step (first unchecked checkbox: ${task?.id} ${task?.text}), open its pull request titled \`${item.changeId} - ${task?.id} - <summary>\` (\`${item.changeId} - ${task?.id}-<N.K> - <summary>\` for several checkboxes), then stop.`,
+      },
+      {
+        ...GOAL_STAGE,
+        id: 'archive',
+        agent: 'factory-goal-archive',
+        role: 'author',
+        kind: 'archive',
+        done: (tree, item) => isArchived(tree, item.changeId),
+        prompt: (item) => `All tasks are done. Archive the change, mark the item \`[x]\` in \`${roadmap}\`, open the pull request titled \`${item.changeId} - archive\`, then stop.`,
+      },
+    ],
+  };
+};
+
+export const workflowOf = (config: Config): Workflow => (config.workflow === 'goal' ? goalWorkflow(config.id) : REWRITE);
+
+/** The stages of the items in any workflow. Each names its sessions in the journal. */
+export const ITEM_STAGES: readonly StageId[] = [...new Set([REWRITE, goalWorkflow('any')].flatMap((w) => w.item.map((s) => s.id)))];
+
+const branchRule = (branch: string): string =>
+  `All work happens on the branch \`${branch}\`. Create your branch from \`origin/${branch}\` and open pull requests against it (\`gh pr create --base ${branch}\`). Never commit to, push to or open pull requests against any other branch.`;
+
+const goalText = (goal: string): string => `The owner's goal for this project:\n\n<goal>\n${goal.trim()}\n</goal>`;
+
+/** What every author and fix session is told after its task. */
+export const sessionRules = (config: Config): string =>
+  config.workflow === 'rewrite'
+    ? branchRule(config.target.branch)
+    : [
+        goalText(config.goal),
+        `The roadmap towards it is \`${roadmapFile(config.id)}\`. Do only the task above, not the rest of the goal.`,
+        branchRule(config.target.branch),
+        "A software factory runs this session: its gates check your pull request, and it merges the pull request itself. No person answers, reviews or merges. This, the branch above and the pull request title you were given override what this repository's instructions, skills and OpenSpec lifecycle say about waiting for or asking a person, the branch to start from and to target, pull request titles, and who merges. Follow everything else they say.",
+      ].join('\n\n');
+
+/** What every agent gate is told after its task, one paragraph per entry. */
+export const gateRules = (config: Config): string[] =>
+  config.workflow === 'rewrite'
+    ? []
+    : [
+        '',
+        goalText(config.goal),
+        '',
+        `The roadmap towards it is \`${roadmapFile(config.id)}\`. The work branch is \`${config.target.branch}\`. The factory merges the pull request itself after its gates pass, whatever this repository's lifecycle says about a person or another branch.`,
+      ];
+
+/** The kind of a pull request with this title, if one of the workflow's stages opens such. Any other pull request isn't the factory's. */
+export const kindOf = (workflow: Workflow, title: string): PrKind | null => {
+  const kind = prKind(title);
+  return kind && stageOfKind(workflow, kind) ? kind : null;
+};
+
+/** Whether the title is one of this project's: for a bootstrap stage that isn't done yet, or an item on its list. */
+export const isExpected = (workflow: Workflow, tree: string, title: string): boolean => {
+  const kind = kindOf(workflow, title);
+  const boot = workflow.bootstrap.find((s) => s.kind === kind);
+  return boot ? !boot.done(tree) : kind !== null && readBacklog(tree, workflow.backlog).some((item) => item.id === itemOf(title));
+};
 
 /** The stage that opens pull requests of this kind. */
 export const stageOfKind = (workflow: Workflow, kind: PrKind): Stage | undefined =>
@@ -115,7 +247,7 @@ export const nextStage = (workflow: Workflow, tree: string): Next | null => {
       event: { name: 'bootstrap', data: { stage: boot.id } },
       title: `factory bootstrap ${boot.id}`,
       meta: { stage: `bootstrap:${boot.id}`, item: 'bootstrap', pr: null },
-      prompt: `Run the bootstrap stage \`${boot.id}\`. Open the pull request titled \`${pr}\`, then stop.`,
+      prompt: `Run the bootstrap stage \`${boot.id}\`. ${boot.prompt ? `${boot.prompt(tree)} ` : ''}Open the pull request titled \`${pr}\`, then stop.`,
       pr,
       key: boot.id,
     };
@@ -130,7 +262,7 @@ export const nextStage = (workflow: Workflow, tree: string): Next | null => {
     event: { name: stage.id, data: { item: item.id, ...(task && { task: task.id }) } },
     title: task ? `factory ${item.id} ${task.id}` : `factory ${stage.id} ${item.id}`,
     meta: { stage: task ? `${stage.id}:${task.id}` : stage.id, item: item.id, pr: null },
-    prompt: `Backlog item **${item.id} \`${item.capability}\` (${item.kind})** - ${item.title}. Change name: \`${item.changeId}\`.\n${stage.prompt(item, task)}`,
+    prompt: `${workflow.itemName} **${item.id} \`${item.capability}\` (${item.kind})** - ${item.title}. Change name: \`${item.changeId}\`.\n${stage.prompt(item, task)}`,
     pr: `${item.changeId} - ${task?.id ?? stage.kind}`,
     key: task ? `step:${item.id}:${task.id}` : `${stage.id}:${item.id}`,
   };

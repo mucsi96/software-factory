@@ -22,9 +22,9 @@ const defaults = {
   opencode: { archiveSessions: true },
   budget: { sessionTimeoutMinutes: 90, maxFixAttempts: 3, maxAgentRetries: 2, blockedPollMinutes: 5, errorRetryMinutes: 60, pauseAtQuota: { five_hour: 0.95, seven_day: 0.9 } },
   schedule: null,
-  pauseAfter: ['scaffold'],
+  pauseAfter: { rewrite: ['scaffold'], goal: ['roadmap'] },
   ci: { timeoutMinutes: 75, pollSeconds: 30, noChecksGraceMinutes: 5 },
-  gates: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] },
+  gates: { rewrite: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] }, goal: { roadmap: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] } },
 };
 
 /** Cycles in these tests don't depend on how full this machine's disk is. */
@@ -36,6 +36,8 @@ const former = {
   legacy: { repo: 'o/learn-language', ref: 'main' },
   template: { repo: 'o/film-tracker', ref: 'main' },
 };
+
+const repos = { target: former.target.repo, legacy: former.legacy, template: former.template };
 
 const rewrite: Project = { workflow: 'rewrite', ...former };
 const goal: Project = { workflow: 'goal', target: { repo: 'o/film-tracker', branch: 'factory/film-search' }, goal: 'Search films.', baseBranch: 'main' };
@@ -90,12 +92,17 @@ test('a project gets the shared defaults, and overrides them key by key', () => 
   const { factory } = factoryIn();
   saveProject(factory, 'plain', rewrite);
   const plain = loadProject(factory, 'plain').config;
-  assert.deepEqual(plain, { id: 'plain', ...defaults, ...rewrite });
+  assert.deepEqual(plain, { id: 'plain', ...defaults, gates: defaults.gates.rewrite, pauseAfter: ['scaffold'], ...rewrite });
 
   saveProject(factory, 'film-search', { ...goal, budget: { maxFixAttempts: 1, pauseAtQuota: { seven_day: 0.5 } }, pauseAfter: [], schedule: { windowStart: '22:00', windowEnd: '07:00' } });
   const { config } = loadProject(factory, 'film-search');
   assert.deepEqual(config.budget, { ...defaults.budget, maxFixAttempts: 1, pauseAtQuota: { five_hour: 0.95, seven_day: 0.5 } });
   assert.deepEqual(config.pauseAfter, []);
+  // The stages differ per workflow, and with them the gates and the default checkpoint. Overrides are per kind of pull request.
+  assert.deepEqual(config.gates, defaults.gates.goal);
+  saveProject(factory, 'film-search', { ...goal, gates: { step: ['ci'] } });
+  assert.deepEqual(loadProject(factory, 'film-search').config.gates, { ...defaults.gates.goal, step: ['ci'] });
+  assert.deepEqual(loadProject(factory, 'film-search').config.pauseAfter, ['roadmap']);
   assert.deepEqual(config.schedule, { windowStart: '22:00', windowEnd: '07:00' });
   assert.deepEqual(config.models, defaults.models);
   // The rewrite still described in factory.json is no default for other projects.
@@ -129,6 +136,10 @@ test('every invalid field of a project is rejected by name', () => {
   assert.deepEqual(rejected({ workflow: 'goal', goal: ' ' }), ['target.repo', 'target.branch', 'goal', 'baseBranch']);
   assert.deepEqual(rejected({ ...rewrite, legacy: { ...former.legacy, repo: '/tmp/x' }, template: { ...former.template, repo: 'x' } }), ['legacy.repo', 'template.repo']);
   assert.deepEqual(rejected({ ...goal, legacy: former.legacy, bugdet: {} }), ['legacy', 'bugdet']);
+  // A checkpoint of the other workflow would never be reached.
+  assert.deepEqual(rejected({ ...goal, pauseAfter: ['roadmap', 'F01'] }), []);
+  assert.deepEqual(rejected({ ...goal, pauseAfter: ['scaffold'] }), ['pauseAfter']);
+  assert.deepEqual(rejected({ ...rewrite, pauseAfter: ['roadmap'] }), ['pauseAfter']);
 });
 
 test('an invalid project is neither saved nor loaded, and the message names the field', () => {
@@ -449,7 +460,7 @@ test("a paused project's deleted clone comes back after the resume; the owner's 
 
   cli('once');
   assert.equal(readJournal(paths, 2)[0].checkpoint, 'scaffold');
-  assert.equal(hasClones(paths), true);
+  assert.equal(hasClones(paths, repos), true);
   assert.equal(clones(), 3);
   writeFileSync(join(paths.legacySealed, 'BACKLOG-SOURCES.md'), '# map');
 
@@ -480,7 +491,7 @@ test('a failed clone is recorded and leaves nothing that looks like a clone; the
   assert.equal(existsSync(paths.target), false);
   offline(false);
   cli('once');
-  assert.equal(hasClones(paths), true);
+  assert.equal(hasClones(paths, repos), true);
 });
 
 test('with low disk space, the factory waits before it clones, and says so', { timeout: 30_000 }, async () => {
@@ -507,7 +518,6 @@ test('cloning does not hold up the process, and replaces what an interruption or
   mkdirSync(join(`${paths.target}.partial`, '.git'), { recursive: true });
   mkdirSync(paths.legacy, { recursive: true });
   writeFileSync(join(paths.legacy, 'BACKLOG-SOURCES.md'), '# map');
-  const repos = { target: 'o/learn-language', legacy: former.legacy, template: former.template };
   const cloned: string[] = [];
   const ticks = { count: 0 };
   const timer = setInterval(() => (ticks.count += 1), 1);
@@ -515,7 +525,7 @@ test('cloning does not hold up the process, and replaces what an interruption or
   clearInterval(timer);
   assert.ok(ticks.count > 0, 'timers ran while cloning');
   assert.deepEqual(cloned, ['o/learn-language', 'o/learn-language', 'o/film-tracker']);
-  assert.equal(hasClones(paths), true);
+  assert.equal(hasClones(paths, repos), true);
   assert.equal(existsSync(`${paths.target}.partial`), false);
   assert.equal(readFileSync(join(paths.legacySealed, 'README.md'), 'utf8'), 'old app');
   assert.equal(readFileSync(join(paths.legacySealed, 'BACKLOG-SOURCES.md'), 'utf8'), '# map');
@@ -610,9 +620,11 @@ test('with two projects, --project changes that one only', () => {
   assert.equal(existsSync(language.costs), false);
   assert.deepEqual(files(film.work), filmBefore);
 
-  const goalRun = cli('once', '--project', 'film-search');
-  assert.equal(goalRun.status, 1);
-  assert.match(goalRun.stderr, /can't run yet/);
+  // Until goals can start over, nothing on GitHub may be decided by the rules for rewrites.
+  const goalReset = cli('reset', '--project', 'film-search', '--confirm', 'factory/film-search');
+  assert.equal(goalReset.status, 1);
+  assert.match(goalReset.stderr, /isn't possible yet/);
+  assert.deepEqual(files(film.work), filmBefore);
 });
 
 test('with two projects, status and costs cover both, or the named one', () => {
@@ -659,7 +671,7 @@ test('run needs no project, names projects in its output, keeps running and stop
       pause(projectPaths(factory, id), 'not yet');
       saveProject(factory, id, project);
     });
-    await until(() => /\[learn-language\] held/.test(seen.out) && /\[film-search\] paused .*can't run yet/.test(seen.out));
+    await until(() => /\[learn-language\] held/.test(seen.out) && /\[film-search\] held/.test(seen.out));
     assert.equal(child.exitCode, null);
     // The access token is for this terminal only.
     const token = readFileSync(factory.token, 'utf8').trim();

@@ -14,23 +14,20 @@ import { installPermissions } from './permissions.ts';
 import { checkoutPr, ensureBranch, exposeLegacy, hasClones, prepareWorkspace, syncBranch } from './git.ts';
 import type { Pr } from './github.ts';
 import { comment, merge, openPrs, mergeable, retarget } from './github.ts';
-import { runGates } from './gates.ts';
+import { gatesOf, runGates } from './gates.ts';
 import { describeEvent, runAgent } from './opencode.ts';
 import { allEntries, costReport, itemCost, quotaNow, readLedger, sumQuota, usd } from './costs.ts';
 import type { CostMeta } from './costs.ts';
 import { percent, windowLabel } from './quota.ts';
-import { itemOf, prKind } from './pr.ts';
+import { itemOf } from './pr.ts';
 import { sessionSlots } from './slots.ts';
 import type { State } from './state.ts';
 import { journal, journalPause, loadState, saveState } from './state.ts';
 import type { Ctx, Outcome } from './supervisor.ts';
 import { cycleSafely, hold, openCtx, projectLoop, stop, supervise } from './supervisor.ts';
 import { serveUi } from './ui.ts';
-import { nextStage, stageOfKind, workflowOf } from './workflows.ts';
+import { isExpected, kindOf, nextStage, sessionRules, stageOfKind, workflowOf } from './workflows.ts';
 import { duration, factoryRuntime, readRuntime, runningTime, runtimeTracker, startFactoryRuntime } from './runtime.ts';
-
-const branchRule = (branch: string): string =>
-  `All work happens on the branch \`${branch}\`. Create your branch from \`origin/${branch}\` and open pull requests against it (\`gh pr create --base ${branch}\`). Never commit to, push to or open pull requests against any other branch.`;
 
 type Access = { legacy: boolean };
 
@@ -43,7 +40,7 @@ const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: s
   exposeLegacy(ctx.paths, access.legacy);
   return runAgent({
     agent,
-    prompt: `${prompt}\n\n${branchRule(ctx.config.target.branch)}`,
+    prompt: `${prompt}\n\n${sessionRules(ctx.config)}`,
     title,
     meta,
     costs: { ledger: ctx.paths.costs, quota: ctx.paths.quota, pricing: ctx.config.pricing ?? {}, chainGapMinutes: ctx.config.quota?.chainGapMinutes ?? 90 },
@@ -87,7 +84,7 @@ const handlePr = async (ctx: Ctx, pr: Pr, kind: PrKind): Promise<Outcome> => {
   }
   journal(paths.state, 'gating', { pr: pr.number, kind, title: pr.title, url: pr.url });
   const results = await runGates(kind, pr, config, paths, ctx.slots);
-  const passed = results.length === config.gates[kind].length && results.every((r) => r.pass);
+  const passed = results.length === gatesOf(config, kind).length && results.every((r) => r.pass);
   const ledger = readLedger(paths.costs);
   const item = itemOf(pr.title);
   const quota = (entries: typeof ledger): string =>
@@ -119,10 +116,11 @@ const fixPr = async (ctx: Ctx, pr: Pr, kind: PrKind, findings: string, failed: s
   mkdirSync(paths.out, { recursive: true });
   writeFileSync(join(paths.out, 'findings.md'), findings);
   journal(paths.state, 'fixing', { pr: pr.number, title: pr.title, attempt: attempts + 1, failed });
-  const legacy = stageOfKind(workflowOf(config), kind)?.legacy ?? false;
+  const stage = stageOfKind(workflowOf(config), kind);
+  if (!stage) throw new Error(`No stage of the workflow \`${config.workflow}\` opens ${kind} pull requests.`);
   await session(
     ctx,
-    legacy ? 'factory-requirements-fix' : 'factory-fix',
+    stage.fixAgent,
     kind === 'step' || kind === 'archive' ? 'implement' : 'author',
     `factory fix #${pr.number} (${attempts + 1})`,
     { stage: `fix:${kind}`, item: itemOf(pr.title), pr: pr.number },
@@ -130,7 +128,7 @@ const fixPr = async (ctx: Ctx, pr: Pr, kind: PrKind, findings: string, failed: s
       `Fix pull request #${pr.number} "${pr.title}" (${pr.url}), a ${kind} pull request. Its branch \`${pr.headRefName}\` is checked out.`,
       `This is fix attempt ${attempts + 1} of ${config.budget.maxFixAttempts}. What to fix (failed gates or a merge conflict) is in \`.factory/out/findings.md\`; gate reports are also in the PR comments.`,
     ].join('\n'),
-    { legacy },
+    { legacy: stage.legacy },
   );
   journal(paths.state, 'fixed', { pr: pr.number, attempt: attempts + 1 });
   return 'continue';
@@ -145,12 +143,15 @@ const fixPr = async (ctx: Ctx, pr: Pr, kind: PrKind, findings: string, failed: s
 const installFactoryFiles = (ctx: Ctx): void => {
   const { config, paths } = ctx;
   cpSync(paths.gates, join(paths.target, '.factory/gates'), { recursive: true });
-  cpSync(join(paths.factory, 'templates'), join(paths.target, '.factory/templates'), { recursive: true });
-  const openspecConfig = join(paths.target, '.factory/templates/openspec-config.yaml');
-  writeFileSync(
-    openspecConfig,
-    readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch).replaceAll('{{PRODUCT}}', () => `${config.product.title}, ${config.product.summary}`),
-  );
+  // The templates describe the application a rewrite creates; a goal's repository has its own conventions.
+  if (config.workflow === 'rewrite') {
+    cpSync(join(paths.factory, 'templates'), join(paths.target, '.factory/templates'), { recursive: true });
+    const openspecConfig = join(paths.target, '.factory/templates/openspec-config.yaml');
+    writeFileSync(
+      openspecConfig,
+      readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch).replaceAll('{{PRODUCT}}', () => `${config.product.title}, ${config.product.summary}`),
+    );
+  }
   writeFileSync(join(paths.target, '.factory/factory.json'), `${JSON.stringify(config, null, 2)}\n`);
   installPermissions(config, paths);
 };
@@ -159,10 +160,11 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   const { config, paths } = ctx;
   const repo = config.target.repo;
   const workflow = workflowOf(config);
+  const repos = config.workflow === 'rewrite' ? { target: repo, legacy: config.legacy, template: config.template } : { target: repo };
 
   // Before anything else touches the target: without its own .git, git would act on the factory's checkout around it.
-  if (!ctx.prepared || !hasClones(paths)) {
-    await prepareWorkspace(paths, { target: repo, legacy: config.legacy, template: config.template }, async (cloning) => {
+  if (!ctx.prepared || !hasClones(paths, repos)) {
+    await prepareWorkspace(paths, repos, async (cloning) => {
       await waitForDisk(ctx.factory, (pause) => journalPause(paths.state, pause));
       journal(paths.state, 'cloning', { repo: cloning });
     });
@@ -171,14 +173,17 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   installFactoryFiles(ctx);
 
   const branch = config.target.branch;
-  if (ensureBranch(paths.target, branch, config.legacy.ref)) {
-    journal(paths.state, 'branch-created', { branch, from: config.legacy.ref });
+  const from = config.workflow === 'rewrite' ? config.legacy.ref : config.baseBranch;
+  if (ensureBranch(paths.target, branch, from, config.workflow === 'rewrite' ? 'emptied' : 'full')) {
+    journal(paths.state, 'branch-created', { branch, from });
   }
   syncBranch(paths.target, branch);
 
   const factoryPrs = openPrs(repo, paths.target)
-    .map((pr) => ({ pr, kind: prKind(pr.title) }))
-    .filter((p): p is { pr: Pr; kind: PrKind } => p.kind !== null);
+    .map((pr) => ({ pr, kind: kindOf(workflow, pr.title) }))
+    .filter((p): p is { pr: Pr; kind: PrKind } => p.kind !== null)
+    // An earlier project on a goal's repository can have left pull requests against its own branch.
+    .filter(({ pr }) => config.workflow === 'rewrite' || pr.baseRefName === branch || isExpected(workflow, paths.target, pr.title));
   factoryPrs
     .filter(({ pr }) => pr.baseRefName !== branch)
     .forEach(({ pr }) => {
@@ -227,7 +232,8 @@ const status = ({ config, paths, state }: Opened): void => {
     console.log('Not started yet: run `npm run factory -- run`.');
     return;
   }
-  const progress = readProgress(paths.target, branch, workflowOf(config));
+  const workflow = workflowOf(config);
+  const progress = readProgress(paths.target, branch, workflow);
   const held = currentHold(config, paths, progress);
   console.log(`Bootstrap: ${progress.bootstrap.map((s) => `${s.id} ${s.done ? 'done' : 'todo'}`).join(', ')}`);
   console.log(`Backlog: ${progress.items.filter((i) => i.done).length}/${progress.items.length} increments done`);
@@ -235,7 +241,7 @@ const status = ({ config, paths, state }: Opened): void => {
     const { item, tasks } = progress.current;
     console.log(`Current: ${item.id} ${item.capability} - ${item.title} (${tasks.filter((t) => t.done).length}/${tasks.length} tasks)`);
   }
-  const waiting = openPrs(config.target.repo, paths.target).filter((pr) => prKind(pr.title) !== null && pr.baseRefName === branch);
+  const waiting = openPrs(config.target.repo, paths.target).filter((pr) => kindOf(workflow, pr.title) !== null && pr.baseRefName === branch);
   console.log(`Open factory PRs: ${waiting.length ? waiting.map((pr) => `#${pr.number} ${pr.title}`).join(', ') : 'none'}`);
   const last = readJournal(paths, 1)[0];
   if (last) console.log(`Last event: ${JSON.stringify(last)}`);
@@ -401,7 +407,6 @@ const main = async (): Promise<void> => {
   }
 
   if (command === 'reset') {
-    if (config.workflow !== 'rewrite') throw new Error(`Starting over isn't possible yet for a project with the workflow \`${config.workflow}\`.`);
     const plan = resetPlan(config, paths);
     console.log(`Project: ${id}`);
     console.log(describePlan(plan, paths));

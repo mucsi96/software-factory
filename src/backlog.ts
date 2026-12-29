@@ -3,6 +3,11 @@ import { join } from 'node:path';
 
 export const BACKLOG = 'openspec/backlog.md';
 
+const ROADMAPS = 'openspec/roadmaps';
+
+/** A goal's list of items, in the format of the backlog. Named after the project, because the repository can have the lists of earlier ones. */
+export const roadmapFile = (id: string): string => `${ROADMAPS}/${id}.md`;
+
 export type Item = {
   id: string;
   status: ' ' | '~' | 'x' | '-';
@@ -31,6 +36,19 @@ export const readBacklog = (target: string, file = BACKLOG): Item[] =>
       title,
       changeId: changeIdFor(id, capability),
     }));
+
+const namesIn = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : []);
+
+/** The first item ID above every one the repository uses, in its lists and in its changes, archived ones too. */
+export const nextItemId = (target: string): string => {
+  const listed = [BACKLOG, ...namesIn(join(target, ROADMAPS)).filter((f) => f.endsWith('.md')).map((f) => `${ROADMAPS}/${f}`)].flatMap((file) =>
+    readBacklog(target, file).map((item) => item.id.slice(1)),
+  );
+  const changed = ['openspec/changes', 'openspec/changes/archive'].flatMap((dir) =>
+    namesIn(join(target, dir)).flatMap((name) => /^(?:\d{4}-\d{2}-\d{2}-)?f(\d+)-/.exec(name)?.[1] ?? []),
+  );
+  return `F${String(Math.max(0, ...[...listed, ...changed].map(Number)) + 1).padStart(2, '0')}`;
+};
 
 export const isArchived = (target: string, changeId: string): boolean => {
   const dir = join(target, 'openspec/changes/archive');

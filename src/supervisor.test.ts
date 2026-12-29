@@ -24,7 +24,7 @@ const defaults = {
   budget: { sessionTimeoutMinutes: 90, maxFixAttempts: 2, maxAgentRetries: 2, blockedPollMinutes: 5, errorRetryMinutes: 60 },
   schedule: null,
   ci: { timeoutMinutes: 75, pollSeconds: 30, noChecksGraceMinutes: 5 },
-  gates: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci'], step: ['ci'], archive: ['ci'] },
+  gates: { rewrite: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci'], step: ['ci'], archive: ['ci'] }, goal: { roadmap: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] } },
 };
 
 const rewrite = (id: string): Project => ({
@@ -287,16 +287,13 @@ test('an edited project.json counts from the next cycle; an unusable one stops o
     assert.ok(seen.length > stopped);
   }));
 
-test('a goal project waits with the reason and does not stop the others', () =>
+test('a goal project gets cycles like a rewrite', () =>
   withProjects(['a'], async ({ factory, start, pass }) => {
-    const { count, cycle } = working();
+    const [a, goal] = [working(), working()];
     saveProject(factory, 'goal', { workflow: 'goal', target: { repo: 'o/goal', branch: 'factory/goal' }, goal: 'g', baseBranch: 'main' });
-    start({ a: cycle, goal: async () => assert.fail('it has no cycle yet') });
-    await pass(3 * MINUTE);
-    assert.ok(count.n > 0);
-    const [event, ...more] = readJournal(projectPaths(factory, 'goal'), 10);
-    assert.deepEqual([event.event, more.length], ['paused', 0]);
-    assert.match(String(event.reason), /workflow `goal`, which this version can't run yet/);
+    start({ a: a.cycle, goal: goal.cycle });
+    await pass(MINUTE);
+    assert.ok(a.count.n > 0 && goal.count.n > 0);
   }));
 
 test("one project's unreadable files don't stop the others", () =>

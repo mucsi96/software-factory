@@ -4,7 +4,7 @@ import type { JournalEvent } from './progress.ts';
 import type { RunSpan } from './runtime.ts';
 
 /** What the factory spends its time on. CI is split, because spec-only pull requests wait for it too. */
-export type Activity = 'requirements' | 'design' | 'implement' | 'archive' | 'fix' | 'ci-step' | 'ci-specs' | 'agent-gates' | 'other';
+export type Activity = 'requirements' | 'design' | 'plan' | 'implement' | 'archive' | 'fix' | 'ci-step' | 'ci-specs' | 'agent-gates' | 'other';
 
 /** One uninterrupted stretch of work on a backlog item. */
 type Stretch = { item: string; activity: Activity; ms: number };
@@ -34,6 +34,7 @@ const activityOf = (e: JournalEvent, kinds: ReadonlyMap<unknown, PrKind>): Activ
   switch (e.event) {
     case 'requirements':
     case 'design':
+    case 'plan':
     case 'implement':
     case 'archive':
       return e.event;
