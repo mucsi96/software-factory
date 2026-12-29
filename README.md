@@ -16,6 +16,9 @@ The rebuild happens on a `rewrite` branch of learn-language itself, next to the 
 Nothing deploys until the whole migration is complete and verified, and cutover is merging
 `rewrite` into `main`.
 
+It can also deliver a larger **goal** in an existing repository, on that repository's own stack and by its own
+rules, next to the rebuild: see [Goal projects](#goal-projects).
+
 Inspired by [pstack](https://github.com/michael-denyer/pstack-claude)'s *plan, delegate, verify*:
 here the planning is OpenSpec, delegation is one fresh OpenCode session per step, and verification
 is a gate pipeline that fails closed.
@@ -243,22 +246,24 @@ The factory works on all projects in `work/projects/` at the same time, each in 
 clone, state, history and cost. Within one project, work stays sequential: one session and one pull
 request at a time. While one project waits for CI, another one's agent works.
 
-To add one, press **Add project** on the [dashboard](#dashboard). It needs an ID (lowercase kebab-case), the
-repository, the product's name, title and summary, and the template repository. What you leave empty is
-filled in: `rewrite` as the work branch, and the default branches of the repository and the template. The
-factory checks everything with its GitHub login before it saves: the repositories and branches must exist,
-the repository must allow pushes and belong to no other project, and the work branch can't be its default
-branch. The form offers only the `rewrite` workflow so far.
+To add one, press **Add project** on the [dashboard](#dashboard) and choose its workflow:
 
-The `goal` workflow, which delivers a larger goal in an existing repository, isn't finished: it runs from a
-`project.json` written by hand (`workflow`, `target`, `goal` and `baseBranch`).
+- **Rewrite** rebuilds the repository's application, as described above. It needs an ID (lowercase kebab-case), the
+  repository, the product's name, title and summary, and the template repository. What you leave empty is filled in:
+  `rewrite` as the work branch, and the default branches of the repository and the template. The work branch can't be
+  the repository's default branch.
+- **Goal** delivers a larger goal in an existing repository. It needs an ID, the repository and the goal; see
+  [Goal projects](#goal-projects).
+
+The factory checks everything with its GitHub login before it saves: the repositories and branches must exist (the
+work branch doesn't have to), and the repository must allow pushes and belong to no other project.
 
 A new project waits: nothing is cloned and no agent runs until you press **Start** on its page (or run
 `npm run factory -- resume --project <id>`). No restart is needed.
 
 **Edit project…** in the **⋯** menu of its page changes the texts, models, schedule and checkpoints at any
 time, from the project's next cycle on. The repositories and branches can change only until the first
-start, the ID never. Settings equal to the shared default aren't stored, so they follow `factory.json`.
+start, the ID and the workflow never. Settings equal to the shared default aren't stored, so they follow `factory.json`.
 
 You can also write `project.json` by hand, for what the form doesn't offer (budget, gates, prices, an old
 application in another repository). A project whose file you create yourself starts within seconds, without
@@ -289,6 +294,42 @@ Nothing else is shared. A project that is blocked, held, paused, failing or done
 and its issue is opened in its own repository. Git and GitHub commands run one at a time in the factory's
 process, so they can delay other projects by seconds. A project whose `project.json` can't be used waits,
 with the reason on the dashboard, until you have corrected it.
+
+### Goal projects
+
+A goal project works in a repository that people already work on. You describe the goal in your own words: what
+people can do afterwards, what matters, what to leave out. The factory then:
+
+1. creates the work branch, `factory/<id>` unless you name another one, from the base branch (the default branch
+   unless you name another one);
+2. writes a **roadmap** of small changes, `openspec/roadmaps/<id>.md`, and waits for you at a checkpoint. Reorder, change or
+   skip (`[-]`) its items on the work branch, then press **Resume**. Clear **Checkpoints** in the form to go on without waiting;
+3. delivers the items one by one, each as an OpenSpec change: a pull request with the plan, one per
+   implementation step, and one that archives the change. Each merges into the work branch after its gates pass;
+4. opens a **final pull request** to the base branch and leaves it to you.
+
+The sessions follow the repository's own instructions, skills, OpenSpec rules and tests. Only where those say to
+wait for a person, which branch to use or who merges, the project's settings win. The clean-room rules and the
+information firewall don't apply. Changing the goal later affects the sessions from then on, but not a roadmap that is already merged:
+edit that on the work branch.
+
+**What the repository needs:**
+
+- **CI on pull requests to the work branch.** A workflow limited to `main` (`pull_request: branches: [main]`) doesn't run there, and
+  a pull request without checks fails its `ci` gate. If the repository has no CI, override the gate lists (`gates`) in `project.json`.
+- **No deployment from the work branch or from pull requests.** Goal projects have no `deploy-guard` gate.
+- **Merge commits allowed**, and no required approvals on the work branch: the factory merges with your GitHub login.
+- **Issues turned on**, because the factory opens one when it is blocked.
+- **Tests that can run twice on this machine.** Fixed ports, or fixed names of containers and databases, collide with
+  your own copy of the application. Derive the names from the checkout's directory and use free ports.
+- **Its toolchain installed here**, for the agents to build and test with.
+
+`AGENTS.md`, project skills and an OpenSpec configuration help, but aren't required. Without an
+OpenSpec configuration, the roadmap pull request adds one.
+
+**Working directly on the default branch** is possible: enter it as the work branch. The form then asks you to
+confirm it, because every pull request that passes its gates is merged there without you, and may be deployed. Such
+a project has no final pull request if that is its base branch too, and it can't [start over](#starting-over).
 
 ### Upgrading from a version without projects
 
@@ -394,7 +435,7 @@ While a project is held (or the factory is stopped), you can change:
 | Project skills, `AGENTS.md`, `openspec/config.yaml`, specs, the backlog (reorder, edit, skip with `[-]`) | the `rewrite` branch: push, or merge your own PR | the next session |
 | The factory's agents and skills | `.opencode/agents/`, `.opencode/skills/` | the next session |
 | Gate scripts, leak terms, firewall permissions, workflow template | `gates/`, `templates/` | the next cycle |
-| The project's texts, models, schedule and checkpoints | **Edit project…** on the dashboard, or `work/projects/<id>/project.json` | the next cycle |
+| The project's texts (a goal too), models, schedule and checkpoints | **Edit project…** on the dashboard, or `work/projects/<id>/project.json` | the next cycle |
 | `factory.json` | here | the next `run` (restart it) |
 
 And while it runs:

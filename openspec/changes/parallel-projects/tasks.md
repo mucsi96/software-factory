@@ -38,7 +38,7 @@ checkout: never touch `work/` or start `run` there; tests use temporary director
 - [x] 5.4 Add the goal workflow: work branch from the base branch, roadmap (with OpenSpec setup when missing), plan, steps, archive, its gates, prompts that override the repository's lifecycle, and the default checkpoint after the roadmap. Verify with tests for branch creation, item IDs after an earlier backlog, and the next stage for every goal state.
 - [x] 5.5 Open the final pull request when the roadmap is complete, show it, and continue when items are added. Verify with tests that it is opened once, is never gated or merged, and is skipped when there is nothing to merge.
 - [x] 5.6 Support starting a goal over, and refuse it when the work branch is the default branch. Verify with tests for the branches and pull requests that are and aren't touched.
-- [ ] 5.7 Offer the goal workflow in the form, with the confirmation for working on the default branch, and document it in the README, including what a repository needs. Verify with HTTP tests and screenshots at both sizes.
+- [x] 5.7 Offer the goal workflow in the form, with the confirmation for working on the default branch, and document it in the README, including what a repository needs. Verify with HTTP tests and screenshots at both sizes.
 
 ## 6. Finish
 

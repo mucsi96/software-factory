@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { holdUntilStarted, isStarted } from './checkpoints.ts';
-import type { Defaults, Factory, Project, RewriteConfig } from './config.ts';
+import type { Config, Defaults, Factory, GoalConfig, Project, RewriteConfig } from './config.ts';
 import type { RepoInfo } from './github.ts';
 import { hasBranch, repoInfo } from './github.ts';
 import type { Problem } from './projects.ts';
@@ -15,17 +15,26 @@ export type Values = Record<string, string>;
 
 const MODELS = ['author', 'implement', 'gate'] as const;
 
-const valuesOf = (config: Defaults & Partial<Pick<RewriteConfig, 'target' | 'product' | 'legacy' | 'template'>>): Values => ({
-  workflow: 'rewrite',
+/** The owner's agreement to working on the default branch: the name of that branch. It is asked for, not stored. */
+const CONFIRMATION = 'confirmDefaultBranch';
+
+type Workflow = Config['workflow'];
+
+const valuesOf = (workflow: Workflow, config: Defaults & Partial<Omit<RewriteConfig, 'workflow'> & Omit<GoalConfig, 'workflow'>>): Values => ({
+  workflow,
   'target.repo': config.target?.repo ?? '',
   'target.branch': config.target?.branch ?? '',
-  'product.name': config.product?.name ?? '',
-  'product.title': config.product?.title ?? '',
-  'product.summary': config.product?.summary ?? '',
-  'legacy.repo': config.legacy?.repo ?? '',
-  'legacy.ref': config.legacy?.ref ?? '',
-  'template.repo': config.template?.repo ?? '',
-  'template.ref': config.template?.ref ?? '',
+  ...(workflow === 'goal'
+    ? { goal: config.goal ?? '', baseBranch: config.baseBranch ?? '' }
+    : {
+        'product.name': config.product?.name ?? '',
+        'product.title': config.product?.title ?? '',
+        'product.summary': config.product?.summary ?? '',
+        'legacy.repo': config.legacy?.repo ?? '',
+        'legacy.ref': config.legacy?.ref ?? '',
+        'template.repo': config.template?.repo ?? '',
+        'template.ref': config.template?.ref ?? '',
+      }),
   ...Object.fromEntries(MODELS.map((role) => [`models.${role}`, config.models[role] ?? ''])),
   'schedule.windowStart': config.schedule?.windowStart ?? '',
   'schedule.windowEnd': config.schedule?.windowEnd ?? '',
@@ -33,37 +42,46 @@ const valuesOf = (config: Defaults & Partial<Pick<RewriteConfig, 'target' | 'pro
 });
 
 /** What decides where the project works. The clones and the work branch are made from it, so it is fixed after the start. */
-const FIXED = ['workflow', 'target.repo', 'target.branch', 'legacy.repo', 'legacy.ref', 'template.repo', 'template.ref'];
+const FIXED: Record<Workflow, string[]> = {
+  rewrite: ['workflow', 'target.repo', 'target.branch', 'legacy.repo', 'legacy.ref', 'template.repo', 'template.ref'],
+  goal: ['workflow', 'target.repo', 'target.branch', 'baseBranch'],
+};
 
-/** The form's starting point for a new project. */
-export const newValues = (factory: Factory): Values => valuesOf(defaultsOf(factory, 'rewrite'));
+/** The form's starting point for a new project of this workflow. */
+export const newValues = (factory: Factory, workflow: Workflow): Values => valuesOf(workflow, defaultsOf(factory, workflow));
 
 /** The form of an existing project. */
 export const editorOf = (factory: Factory, id: string): { values: Values; started: boolean; fixed: string[] } => {
   const { config, paths } = loadProject(factory, id);
-  if (config.workflow !== 'rewrite') throw new Error(`Projects with the workflow \`${config.workflow}\` can't be edited on the dashboard yet.`);
   const started = isStarted(paths);
-  return { values: valuesOf(config), started, fixed: started ? FIXED : [] };
+  return { values: valuesOf(config.workflow, config), started, fixed: started ? FIXED[config.workflow] : [] };
 };
 
-/** One line each, because the texts become part of prompts and configuration files. */
-const fill = (base: Values, given: Values): Values => ({ ...base, ...Object.fromEntries(Object.entries(given).map(([field, value]) => [field, value.replace(/\s+/g, ' ').trim()])) });
+/** One line each, because the texts become part of prompts and configuration files. Only the goal, which is quoted as a whole, keeps its lines. */
+const tidy = (field: string, value: string): string => (field === 'goal' ? value.replace(/\r\n?/g, '\n') : value.replace(/\s+/g, ' ')).trim();
+
+const fill = (base: Values, given: Values): Values => ({ ...base, ...Object.fromEntries(Object.entries(given).map(([field, value]) => [field, tidy(field, value)])) });
 
 /** The project the values describe. A setting equal to the shared default isn't stored, so it follows the default. */
 const projectOf = (factory: Factory, v: Values, existing: Partial<Project>): Project => {
-  const defaults = defaultsOf(factory, 'rewrite');
+  const defaults = defaultsOf(factory, v.workflow as Workflow);
   const { models: _models, schedule: _schedule, pauseAfter: _pauseAfter, ...kept } = existing;
   const models = Object.fromEntries(MODELS.map((role) => [role, v[`models.${role}`] || null] as const).filter(([role, model]) => model !== defaults.models[role]));
   const [windowStart, windowEnd] = [v['schedule.windowStart'], v['schedule.windowEnd']];
   const schedule = windowStart || windowEnd ? { windowStart, windowEnd } : null;
   const pauseAfter = v.pauseAfter.split(/[\s,]+/).filter(Boolean);
+  const target = { repo: v['target.repo'], branch: v['target.branch'] };
   return {
     ...kept,
-    workflow: 'rewrite',
-    target: { repo: v['target.repo'], branch: v['target.branch'] },
-    product: { name: v['product.name'], title: v['product.title'], summary: v['product.summary'] },
-    legacy: { repo: v['legacy.repo'], ref: v['legacy.ref'] },
-    template: { repo: v['template.repo'], ref: v['template.ref'] },
+    ...(v.workflow === 'goal'
+      ? { workflow: 'goal', target, goal: v.goal, baseBranch: v.baseBranch }
+      : {
+          workflow: 'rewrite',
+          target,
+          product: { name: v['product.name'], title: v['product.title'], summary: v['product.summary'] },
+          legacy: { repo: v['legacy.repo'], ref: v['legacy.ref'] },
+          template: { repo: v['template.repo'], ref: v['template.ref'] },
+        }),
     ...(Object.keys(models).length ? { models } : {}),
     ...(isDeepStrictEqual(schedule, defaults.schedule) ? {} : { schedule }),
     ...(isDeepStrictEqual(pauseAfter, defaults.pauseAfter ?? []) ? {} : { pauseAfter }),
@@ -71,12 +89,19 @@ const projectOf = (factory: Factory, v: Values, existing: Partial<Project>): Pro
 };
 
 /** Fills in the repositories and branches that were left empty, and checks them all on GitHub. Problems found without asking it come along. */
-const settle = (factory: Factory, id: string, given: Values, existing: Partial<Project>): { project: Project; problems: Problem[] } => {
-  const v: Values = { ...given, 'target.branch': given['target.branch'] || 'rewrite', 'legacy.repo': given['legacy.repo'] || given['target.repo'] };
-  const followsTarget = !given['legacy.repo'];
+const settle = (factory: Factory, id: string, { [CONFIRMATION]: confirmed, ...given }: Values, existing: Partial<Project>): { project: Project; problems: Problem[] } => {
+  const isGoal = given.workflow === 'goal';
+  const v: Values = {
+    ...given,
+    'target.branch': given['target.branch'] || (isGoal ? `factory/${id}` : 'rewrite'),
+    ...(isGoal ? {} : { 'legacy.repo': given['legacy.repo'] || given['target.repo'] }),
+  };
+  // What is wrong with a value that was filled in from another field is said at that field.
+  const derived = new Set([...(!isGoal && !given['legacy.repo'] ? ['legacy.repo'] : []), ...(isGoal && !given['target.branch'] ? ['target.branch'] : [])]);
   // Branches still missing here are the default branches, known only after asking GitHub.
-  const known = projectProblems(id, projectOf(factory, { ...v, 'legacy.ref': v['legacy.ref'] || 'main', 'template.ref': v['template.ref'] || 'main' }, existing));
-  const problems = known.filter((p) => !(followsTarget && p.field === 'legacy.repo'));
+  const refs = Object.fromEntries((isGoal ? ['baseBranch'] : ['legacy.ref', 'template.ref']).map((field) => [field, v[field] || 'main']));
+  const known = projectProblems(id, projectOf(factory, { ...v, ...refs }, existing));
+  const problems = known.filter((p) => !derived.has(p.field));
   const wrong = new Set(known.map((p) => p.field));
 
   const asked = new Map<string, RepoInfo | null>();
@@ -90,7 +115,7 @@ const settle = (factory: Factory, id: string, given: Values, existing: Partial<P
     if (wrong.has(field)) return null;
     const info = ask(v[field]);
     if (info) v[field] = info.full_name;
-    else if (!(followsTarget && field === 'legacy.repo')) problems.push({ field, reason: "doesn't exist on GitHub, or the factory's GitHub login can't see it" });
+    else if (!derived.has(field)) problems.push({ field, reason: "doesn't exist on GitHub, or the factory's GitHub login can't see it" });
     return info;
   };
   const branch = (field: string, info: RepoInfo | null): void => {
@@ -105,32 +130,46 @@ const settle = (factory: Factory, id: string, given: Values, existing: Partial<P
     if (other) problems.push({ field: 'target.repo', reason: `already belongs to the project \`${other}\`` });
     if (target.archived) problems.push({ field: 'target.repo', reason: 'is archived, so nothing can be pushed to it' });
     else if (!target.permissions?.push) problems.push({ field: 'target.repo', reason: "can't be used: the factory's GitHub login has no push access to it" });
-    // The rewrite empties its branch, and starting over deletes it.
-    if (v['target.branch'] === target.default_branch) problems.push({ field: 'target.branch', reason: `can't be the repository's default branch, \`${target.default_branch}\`` });
+    if (v['target.branch'] === target.default_branch) {
+      // A rewrite empties its branch, and starting over deletes it.
+      if (!isGoal) problems.push({ field: 'target.branch', reason: `can't be the repository's default branch, \`${target.default_branch}\`` });
+      else if (confirmed !== target.default_branch) {
+        problems.push({
+          field: CONFIRMATION,
+          reason: `must be confirmed: \`${target.default_branch}\` is the default branch of \`${target.full_name}\`, so every pull request that passes its gates is merged into it without you, and may be deployed`,
+        });
+      }
+    }
   }
-  const legacy = repository('legacy.repo');
-  branch('legacy.ref', legacy);
-  if (target && legacy?.full_name === target.full_name && v['legacy.ref'] === v['target.branch'] && v['target.branch'] !== target.default_branch) {
-    problems.push({ field: 'target.branch', reason: "can't be the legacy application's branch" });
+  if (isGoal) branch('baseBranch', target);
+  else {
+    const legacy = repository('legacy.repo');
+    branch('legacy.ref', legacy);
+    if (target && legacy?.full_name === target.full_name && v['legacy.ref'] === v['target.branch'] && v['target.branch'] !== target.default_branch) {
+      problems.push({ field: 'target.branch', reason: "can't be the legacy application's branch" });
+    }
+    branch('template.ref', repository('template.repo'));
   }
-  branch('template.ref', repository('template.repo'));
 
   const project = projectOf(factory, v, existing);
   // Again, because GitHub's answers are checked by the same rules.
   return { project, problems: problems.length ? problems : projectProblems(id, project) };
 };
 
-const refused = (given: Values, known: Values): Problem[] => [
-  ...Object.keys(given)
-    .filter((field) => field !== 'id' && !Object.hasOwn(known, field))
-    .map((field) => ({ field, reason: "can't be set here" })),
-  ...((given.workflow ?? 'rewrite') === 'rewrite' ? [] : [{ field: 'workflow', reason: 'can only be `rewrite` for now' }]),
-];
+const isWorkflow = (value: string): value is Workflow => Object.hasOwn(FIXED, value);
+
+/** Values the form of this workflow doesn't have. */
+const refused = (given: Values, known: Values): Problem[] =>
+  Object.keys(given)
+    .filter((field) => field !== 'id' && !Object.hasOwn(known, field) && !(known.workflow === 'goal' && field === CONFIRMATION))
+    .map((field) => ({ field, reason: "can't be set here" }));
 
 /** Creates a project that waits for the owner to start it. Returns what is wrong with it, if anything; then nothing is saved. */
 export const addProject = (factory: Factory, given: Values): Problem[] => {
   const id = (given.id ?? '').trim();
-  const base = newValues(factory);
+  const workflow = given.workflow ?? 'rewrite';
+  if (!isWorkflow(workflow)) return [{ field: 'workflow', reason: 'must be `rewrite` or `goal`' }];
+  const base = newValues(factory, workflow);
   const not = refused(given, base);
   if (not.length) return not;
   const { id: _id, ...values } = fill(base, given);
@@ -149,19 +188,21 @@ export const addProject = (factory: Factory, given: Values): Problem[] => {
 /** Changes a project from its next cycle on. Fields that aren't given stay as they are. Returns the problems, like `addProject`. */
 export const editProject = (factory: Factory, id: string, given: Values): Problem[] => {
   const { values: current, started } = editorOf(factory, id);
-  const not = [...refused(given, current), ...(given.id === undefined || given.id === id ? [] : [{ field: 'id', reason: "can't be changed" }])];
+  const never = Object.entries({ id, workflow: current.workflow }).filter(([field, value]) => given[field] !== undefined && given[field] !== value);
+  const not = [...refused(given, current), ...never.map(([field]) => ({ field, reason: "can't be changed" }))];
   if (not.length) return not;
   const { id: _id, ...values } = fill(current, given);
+  const fixed = FIXED[current.workflow as Workflow];
   const existing = readProject(factory, id) as Project;
   if (!started) {
     // The form doesn't show the old application's repository: when it is the project's own, it moves along.
-    if (given['legacy.repo'] === undefined && current['legacy.repo'] === current['target.repo']) values['legacy.repo'] = '';
+    if (current.workflow === 'rewrite' && given['legacy.repo'] === undefined && current['legacy.repo'] === current['target.repo']) values['legacy.repo'] = '';
     const { project, problems } = settle(factory, id, values, existing);
     if (!problems.length) saveProject(factory, id, project);
     return problems;
   }
-  const moved = FIXED.filter((field) => values[field] !== current[field]);
-  const project = projectOf(factory, { ...values, ...Object.fromEntries(FIXED.map((field) => [field, current[field]])) }, existing);
+  const moved = fixed.filter((field) => values[field] !== current[field]);
+  const project = projectOf(factory, { ...values, ...Object.fromEntries(fixed.map((field) => [field, current[field]])) }, existing);
   const problems = [...moved.map((field) => ({ field, reason: "can't be changed after the project has been started" })), ...projectProblems(id, project)];
   if (!problems.length) saveProject(factory, id, project);
   return problems;
