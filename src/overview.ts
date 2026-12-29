@@ -1,3 +1,4 @@
+import { NOTES } from './bottlenecks.ts';
 import type { Hold } from './checkpoints.ts';
 import type { Config } from './config.ts';
 import type { CostEntry } from './costs.ts';
@@ -20,6 +21,9 @@ export const phaseOf = (pid: number | null, blocked: boolean, hold: Hold | null,
   // A requested pause takes effect after the running session; until then the factory is still working.
   const holding = [...journal].reverse().find((e) => e.event === 'held' || e.event === 'resumed' || WORK_EVENTS.has(e.event));
   if (hold && holding?.event === 'held') return { phase: 'held' };
+  // A pause without a known end (low disk space) lasts until the project does something again.
+  const latest = journal.findLast((e) => !NOTES.has(e.event));
+  if (latest?.event === 'paused' && latest.until === undefined) return { phase: 'paused', reason: String(latest.reason) };
   const pause = [...journal].reverse().find((e) => e.event === 'paused' || WORK_EVENTS.has(e.event));
   if (pause?.event === 'paused' && Date.parse(String(pause.until)) > Date.now()) {
     return { phase: 'paused', until: String(pause.until), reason: String(pause.reason) };
@@ -50,7 +54,7 @@ export type ProjectSummary = {
   needsOwner: boolean;
   /** Why it is blocked, held or paused. */
   reason: string | null;
-  /** When a pause ends by itself (ISO). */
+  /** When a pause ends by itself (ISO), if that is known. */
   until: string | null;
   /** The issue that describes the block. */
   issue: string | null;

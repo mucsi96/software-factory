@@ -125,10 +125,10 @@ const projectApi = (config: Config, paths: Paths): Api => {
     const newestSession = newest ? sessionOf(join(paths.logs, newest)) : null;
     const unfinished = Boolean(pid && newest && (!newestSession || !finished.has(newestSession)));
     const pipeline = pipelineOf(journal, config.gates, unfinished && newest ? agentOf(newest) : null);
-    // The log of a session that was killed looks unfinished, but a project in the queue runs none.
-    const activeRunning = unfinished && !pipeline.queuedSince;
-    const agent = activeRunning && newest ? agentOf(newest) : null;
     const phase = phaseOf(pid, blocked !== null, hold, journal);
+    // The log of a session that was killed looks unfinished, but a project in the queue or in a pause runs none.
+    const activeRunning = unfinished && !pipeline.queuedSince && phase.phase !== 'paused';
+    const agent = activeRunning && newest ? agentOf(newest) : null;
     return { config, ledger, journal, blocked, pid, hold, newest, newestSession, activeRunning, agent, pipeline, phase, progress: progress() };
   };
 

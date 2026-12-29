@@ -19,6 +19,7 @@
   },
   "workDir": "work",
   "maxParallelSessions": 2,
+  "minFreeDiskGb": 10,
   "models": {
     "author": "claude-agent/opus",
     "implement": "claude-agent/opus",

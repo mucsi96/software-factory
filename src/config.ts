@@ -82,6 +82,8 @@ export type Factory = {
   quota: string;
   /** How many agent sessions run at the same time, over all projects. */
   maxParallelSessions: number;
+  /** With less free disk space than this, nothing is cloned and no agent session starts. */
+  minFreeDiskGb: number;
   defaults: Defaults;
   former: FormerProject;
 };
@@ -109,13 +111,16 @@ export type Paths = {
 };
 
 export const loadFactory = (file: string): Factory => {
-  const { workDir, maxParallelSessions = 2, name: _name, product, legacy, template, target, ...defaults } = JSON.parse(readFileSync(file, 'utf8')) as Defaults &
-    FormerProject & { workDir: string; maxParallelSessions?: number; name?: string };
+  const { workDir, maxParallelSessions = 2, minFreeDiskGb = 10, name: _name, product, legacy, template, target, ...defaults } = JSON.parse(readFileSync(file, 'utf8')) as Defaults &
+    FormerProject & { workDir: string; maxParallelSessions?: number; minFreeDiskGb?: number; name?: string };
   // With less than one, every session would wait forever.
   if (!Number.isInteger(maxParallelSessions) || maxParallelSessions < 1) {
     throw new Error(`maxParallelSessions in ${file} must be a whole number of at least 1.`);
   }
+  if (!Number.isFinite(minFreeDiskGb) || minFreeDiskGb < 0) {
+    throw new Error(`minFreeDiskGb in ${file} must be a number of at least 0.`);
+  }
   const dir = dirname(resolve(file));
   const root = resolve(dir, workDir);
-  return { dir, root, lock: join(root, '.lock'), projects: join(root, 'projects'), quota: join(root, 'quota.json'), maxParallelSessions, defaults, former: { product, legacy, template, target } };
+  return { dir, root, lock: join(root, '.lock'), projects: join(root, 'projects'), quota: join(root, 'quota.json'), maxParallelSessions, minFreeDiskGb, defaults, former: { product, legacy, template, target } };
 };

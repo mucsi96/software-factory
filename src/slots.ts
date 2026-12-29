@@ -1,7 +1,7 @@
 import { sleep } from './sh.ts';
 
-/** Why nothing may start now, and for how long. */
-export type Pause = { ms: number; reason: string };
+/** Why nothing may start now, and for how long. An open-ended pause has no known end: after `ms` it is checked again. */
+export type Pause = { ms: number; reason: string; openEnded?: boolean };
 
 /** Told about a session only if it has to wait: when it joins the queue or is paused, and when it starts after that. */
 type Waiting = { queued: () => void; paused: (pause: Pause) => void; started: () => void };
@@ -39,6 +39,17 @@ export const sessionSlots = (limit: number): Slots => {
   };
 };
 
+/** Waits out a pause. An open-ended one is reported once, however often it is checked until it ends. */
+export const waitOut = async (pause: Pause, pauseNow: () => Pause | null, paused: (pause: Pause) => void): Promise<void> => {
+  paused(pause);
+  let current: Pause | null = pause;
+  while (current) {
+    await sleep(current.ms);
+    const next: Pause | null = current.openEnded ? pauseNow() : null;
+    current = next?.openEnded ? next : null;
+  }
+};
+
 /**
  * Slots that also wait while `pauseNow` gives a reason. It is asked when a session gets its slot,
  * because the reason can come up while it queues. The wait itself holds no slot.
@@ -56,8 +67,7 @@ export const pausingSlots = (slots: Slots, pauseNow: () => Pause | null): Slots 
       { ...waiting, started: () => { waited = true; } },
     );
     if ('value' in result) return result.value as T;
-    waiting.paused(result.pause);
-    await sleep(result.pause.ms);
+    await waitOut(result.pause, pauseNow, waiting.paused);
     return turn(session, waiting, true);
   };
   return (session, waiting) => turn(session, waiting, false);

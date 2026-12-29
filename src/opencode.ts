@@ -4,7 +4,7 @@ import type { CostMeta, Price } from './costs.ts';
 import { recordSession, usd } from './costs.ts';
 import { run, runLogged, sleep } from './sh.ts';
 import type { Slots } from './slots.ts';
-import { journal } from './state.ts';
+import { journal, journalPause } from './state.ts';
 
 export type Verdict = {
   verdict: 'pass' | 'fail';
@@ -22,7 +22,7 @@ export type AgentRun = {
   retries: number;
   archive: boolean;
   logs: string;
-  /** The project's state file; waiting for a free session or the quota is journaled next to it. */
+  /** The project's state file; waiting for a free session, the quota or disk space is journaled next to it. */
   state: string;
   slots: Slots;
   meta: CostMeta;
@@ -125,7 +125,7 @@ export const runAgent = async (spec: AgentRun): Promise<string> => {
   const attempt = async (n: number): Promise<string> => {
     const { code, timedOut, log } = await spec.slots(session, {
       queued: () => journal(spec.state, 'session-queued', { agent: spec.agent }),
-      paused: ({ ms, reason }) => journal(spec.state, 'paused', { reason, until: new Date(Date.now() + ms).toISOString() }),
+      paused: (pause) => journalPause(spec.state, pause),
       started: () => journal(spec.state, 'session-started', { agent: spec.agent }),
     });
     if (code === 0) {

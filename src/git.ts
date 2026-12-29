@@ -66,17 +66,17 @@ export const hasClones = (paths: WorkspacePaths): boolean =>
   isClone(paths.target) && isClone(paths.template) && (isClone(paths.legacySealed) || isClone(paths.legacy));
 
 /**
- * Clones what is missing and brings the legacy and template checkouts up to date. `onClone` is
- * called before each clone, which can take minutes.
+ * Clones what is missing and brings the legacy and template checkouts up to date. `beforeClone`
+ * is awaited before each clone, which can take minutes and a lot of disk space.
  */
 export const prepareWorkspace = async (
   paths: WorkspacePaths,
   repos: { target: string; legacy: { repo: string; ref: string }; template: { repo: string; ref: string } },
-  onClone: (repo: string) => void = () => {},
+  beforeClone: (repo: string) => unknown = () => {},
 ): Promise<void> => {
   const ensure = async (repo: string, dir: string): Promise<void> => {
     if (isClone(dir)) return;
-    onClone(repo);
+    await beforeClone(repo);
     await clone(repo, dir);
   };
   // First, so that replacing what is left of the target never takes the legacy checkout with it.

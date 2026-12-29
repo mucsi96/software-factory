@@ -495,7 +495,7 @@ function renderFloor(s) {
       : running ? `Running the <b>${esc(running.id)}</b> gate.`
       : f.phase === 'working' ? 'Between sessions: checking the PR, merging or preparing the next stage.'
       : f.phase === 'stopped' ? 'The factory is not running. Start it with <code>npm run factory -- run</code> (in tmux).'
-      : f.phase === 'held' ? 'Waiting to be resumed.' : f.phase === 'paused' ? `Paused until ${when(f.until)}.` : f.phase === 'blocked' ? 'Blocked: see above.' : f.phase === 'done' ? 'The backlog is complete. 🎉' : 'No agent is running.';
+      : f.phase === 'held' ? 'Waiting to be resumed.' : f.phase === 'paused' ? (f.until ? `Paused until ${when(f.until)}.` : 'Paused: see above.') : f.phase === 'blocked' ? 'Blocked: see above.' : f.phase === 'done' ? 'The backlog is complete. 🎉' : 'No agent is running.';
     t.innerHTML = `<span class="muted">${ctx}</span>`;
   }
 }
@@ -578,7 +578,7 @@ function card(p) {
   if (p.problem) return `<section class="card needs-blocked"><h2>${title}<span class="pill blocked">problem</span></h2><p class="why">${esc(p.problem)}</p></section>`;
   // The first line says it; the project's page and the issue have the whole report.
   const reason = p.reason?.split('\n')[0];
-  const why = p.phase === 'paused' ? `Until ${when(p.until)}: ${reason}` : reason;
+  const why = p.phase === 'paused' && p.until ? `Until ${when(p.until)}: ${reason}` : reason;
   return `<section class="card ${p.needsOwner ? `needs-${p.phase}` : ''}">
     <h2>${title}<span class="pill ${p.phase}">${p.phase}</span></h2>
     <p class="muted">${esc(p.workflow)} · ${esc(p.repo)} · <code>${esc(p.branch)}</code></p>
@@ -669,7 +669,7 @@ async function refreshProject() {
     $('resume').onclick = () => act('resume');
   } else if (f.phase === 'paused') {
     banner.className = 'banner paused';
-    banner.innerHTML = `<h3>⏸ Paused until ${when(f.until)}</h3><p>${esc(f.reason)}</p>`;
+    banner.innerHTML = `<h3>⏸ Paused${f.until ? ` until ${when(f.until)}` : ''}</h3><p>${esc(f.reason)}</p>${f.until ? '' : '<p class="muted">The factory checks every minute and continues by itself.</p>'}`;
     banner.hidden = false;
   } else {
     banner.hidden = true;
