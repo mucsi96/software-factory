@@ -1,9 +1,10 @@
 import type { Hold } from './checkpoints.ts';
 import type { Config } from './config.ts';
-import type { CostEntry, QuotaSnapshot } from './costs.ts';
+import type { CostEntry } from './costs.ts';
 import { lastReadings, sumQuota } from './costs.ts';
 import type { Pipeline } from './pipeline.ts';
 import type { JournalEvent, Progress } from './progress.ts';
+import type { QuotaSnapshot } from './quota.ts';
 import type { Blocked } from './state.ts';
 
 export const WORK_EVENTS: ReadonlySet<string> = new Set(['bootstrap', 'requirements', 'design', 'implement', 'archive', 'gating', 'fixing']);

@@ -53,7 +53,7 @@ const agentGate = async (gate: string, kind: PrKind, pr: Pr, config: Config, pat
     state: paths.state,
     slots,
     meta: { stage: `gate:${gate}`, item: itemOf(pr.title), pr: pr.number },
-    costs: { ledger: paths.costs, pricing: config.pricing ?? {}, chainGapMinutes: config.quota?.chainGapMinutes ?? 90 },
+    costs: { ledger: paths.costs, quota: paths.quota, pricing: config.pricing ?? {}, chainGapMinutes: config.quota?.chainGapMinutes ?? 90 },
     prompt: [
       `Gate the ${kind} pull request #${pr.number} "${pr.title}" (${pr.url}).`,
       `Its branch \`${pr.headRefName}\` is checked out; the base is \`origin/${pr.baseRefName}\`.`,

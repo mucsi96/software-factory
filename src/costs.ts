@@ -1,5 +1,10 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import type { Config, Factory } from './config.ts';
+import { projectIds, projectPaths } from './projects.ts';
+import type { QuotaSnapshot, QuotaUse } from './quota.ts';
+import { chargeSharedQuota, percent, quotaPause, windowLabel } from './quota.ts';
 import { must } from './sh.ts';
+import type { Pause } from './slots.ts';
 
 export type Tokens = { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number };
 
@@ -16,12 +21,6 @@ export type SessionCost = {
 };
 
 export type CostMeta = { stage: string; item: string | null; pr: number | null };
-
-/** A subscription usage reading the provider sent with a response (Claude: `five_hour`, `seven_day`). */
-export type QuotaSnapshot = { window: string; at: number; utilization: number; resetsAt: number };
-
-/** Share of each subscription window this run consumed (1 = a whole window), and the last readings. */
-export type QuotaUse = { used: Record<string, number>; last: QuotaSnapshot[]; chained: boolean };
 
 export type CostEntry = CostMeta & {
   at: string;
@@ -145,37 +144,7 @@ const snapshotsOf = (sessionIDs: string[], cwd: string): QuotaSnapshot[] =>
     )
     .sort((a, b) => a.at - b.at);
 
-/**
- * Utilization only rises within a window and is reported in whole percent, so usage is the sum of
- * the rises between consecutive readings. A new window (another `resetsAt`) starts again from zero.
- */
-export const consumed = (readings: QuotaSnapshot[]): number =>
-  readings.slice(1).reduce((sum, b, i) => {
-    const a = readings[i];
-    return sum + (a.resetsAt === b.resetsAt ? Math.max(0, b.utilization - a.utilization) : b.utilization);
-  }, 0);
-
-/**
- * Starts from the previous run's last reading when it is recent (back-to-back factory sessions),
- * so small runs still add up. After a longer gap, start from this run's first reading instead, so
- * your own use of the subscription in between isn't charged to the factory.
- */
-export const quotaUse = (snapshots: QuotaSnapshot[], previous: QuotaSnapshot[], chainGapMs: number): QuotaUse | null => {
-  if (!snapshots.length) return null;
-  const windows = [...new Set(snapshots.map((s) => s.window))];
-  const perWindow = windows.map((window) => {
-    const own = snapshots.filter((s) => s.window === window);
-    const before = previous.find((p) => p.window === window && own[0].at - p.at <= chainGapMs && own[0].at >= p.at);
-    return { window, used: consumed(before ? [before, ...own] : own), last: own.at(-1) as QuotaSnapshot, chained: Boolean(before) };
-  });
-  return {
-    used: Object.fromEntries(perWindow.map((w) => [w.window, w.used])),
-    last: perWindow.map((w) => w.last),
-    chained: perWindow.every((w) => w.chained),
-  };
-};
-
-/** The newest reading per window across the whole ledger. */
+/** The newest reading per window. The subscription is shared, so pass the entries of all projects to know its state. */
 export const lastReadings = (entries: CostEntry[]): QuotaSnapshot[] =>
   [...Map.groupBy(entries.flatMap((e) => e.quota?.last ?? []), (s) => s.window).values()].map((readings) =>
     readings.reduce((newest, s) => (s.at > newest.at ? s : newest)),
@@ -197,13 +166,12 @@ export const measureSession = (
 };
 
 export const recordSession = (
-  ledger: string,
+  { ledger, quota }: { ledger: string; quota: string },
   cwd: string,
   overrides: Record<string, Price>,
   run: { sessionID: string; agent: string; title: string; meta: CostMeta; chainGapMinutes: number; durationMs?: number },
 ): CostEntry => {
   const base = { at: new Date().toISOString(), agent: run.agent, title: run.title, sessionID: run.sessionID, ...run.meta, durationMs: run.durationMs };
-  const previous = lastReadings(readLedger(ledger));
   const entry: CostEntry = (() => {
     try {
       const sessions = sessionTree(run.sessionID, null, cwd, priceTable(cwd, overrides));
@@ -216,7 +184,7 @@ export const recordSession = (
         unpriced: sessions.filter((s) => s.apiCost === null).length,
         quota: (() => {
           try {
-            return quotaUse(snapshotsOf(sessions.map((s) => s.id), cwd), previous, run.chainGapMinutes * 60_000);
+            return chargeSharedQuota(quota, snapshotsOf(sessions.map((s) => s.id), cwd), run.chainGapMinutes * 60_000);
           } catch (e) {
             console.warn(`[factory] quota readings unavailable for ${run.sessionID}: ${String(e).slice(0, 200)}`);
             return null;
@@ -239,6 +207,13 @@ export const readLedger = (ledger: string): CostEntry[] =>
         .map((line) => JSON.parse(line) as CostEntry)
     : [];
 
+/** The cost entries of all projects. */
+export const allEntries = (factory: Factory): CostEntry[] => projectIds(factory).flatMap((id) => readLedger(projectPaths(factory, id).costs));
+
+/** The wait at a project's quota limits. The subscription is shared, so the newest reading of any project counts. */
+export const quotaPauseOf = (factory: Factory, config: Config): Pause | null =>
+  quotaPause(lastReadings(allEntries(factory)), config.budget.pauseAtQuota ?? {});
+
 export const usd = (n: number): string => `$${n.toFixed(n > 0 && n < 1 ? 4 : 2)}`;
 
 const millions = (n: number): string => `${(n / 1_000_000).toFixed(2)}M`;
@@ -250,10 +225,6 @@ export const sumQuota = (entries: CostEntry[]): Record<string, number> =>
     (acc, e) => Object.entries(e.quota?.used ?? {}).reduce((a, [w, u]) => ({ ...a, [w]: (a[w] ?? 0) + u }), acc),
     {},
   );
-
-export const windowLabel = (window: string): string => window.replace('five_hour', '5h').replace('seven_day', 'week').replaceAll('_', ' ');
-
-export const percent = (n: number): string => `${Math.round(n * 100)}%`;
 
 export const groupCosts = <E extends CostEntry>(entries: E[], keyOf: (e: E) => string): Row[] =>
   [...Map.groupBy(entries, keyOf).entries()]

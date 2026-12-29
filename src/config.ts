@@ -78,6 +78,8 @@ export type Factory = {
   root: string;
   lock: string;
   projects: string;
+  /** Which rises of the subscription's utilization are charged already, over all projects (see quota.ts). */
+  quota: string;
   /** How many agent sessions run at the same time, over all projects. */
   maxParallelSessions: number;
   defaults: Defaults;
@@ -100,6 +102,8 @@ export type Paths = {
   logs: string;
   state: string;
   costs: string;
+  /** Shared by all projects, like the subscription. */
+  quota: string;
   gates: string;
   checkpoints: string;
 };
@@ -113,5 +117,5 @@ export const loadFactory = (file: string): Factory => {
   }
   const dir = dirname(resolve(file));
   const root = resolve(dir, workDir);
-  return { dir, root, lock: join(root, '.lock'), projects: join(root, 'projects'), maxParallelSessions, defaults, former: { product, legacy, template, target } };
+  return { dir, root, lock: join(root, '.lock'), projects: join(root, 'projects'), quota: join(root, 'quota.json'), maxParallelSessions, defaults, former: { product, legacy, template, target } };
 };

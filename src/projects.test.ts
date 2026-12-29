@@ -147,7 +147,7 @@ test("a project's files are in its own directory, and its clone is named after i
   assert.deepEqual([a.state, a.costs, a.logs, a.checkpoints, a.legacySealed].map((p) => p.slice(a.work.length + 1)), ['state.json', 'costs.jsonl', 'logs', 'checkpoints.json', '.legacy-sealed']);
   assert.deepEqual([a.legacy, a.template, a.out].map((p) => p.slice(a.target.length + 1)), ['.factory/legacy', '.factory/template', '.factory/out']);
   const shared = (Object.keys(a) as (keyof typeof a)[]).filter((k) => a[k] === b[k]);
-  assert.deepEqual(shared.sort(), ['factory', 'gates', 'lock']);
+  assert.deepEqual(shared.sort(), ['factory', 'gates', 'lock', 'quota']);
 });
 
 test('the import moves the existing installation into its project, once', () => {

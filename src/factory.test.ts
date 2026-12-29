@@ -17,7 +17,7 @@ import { bottlenecksOf } from './bottlenecks.ts';
 import { join } from 'node:path';
 import { BACKLOG, changeIdFor, nextItem, readBacklog, readTasks } from './backlog.ts';
 import { itemOf, prKind } from './pr.ts';
-import { apiCost, consumed, costReport, itemCost, pricesFromCatalog, quotaUse, readLedger } from './costs.ts';
+import { apiCost, costReport, itemCost, pricesFromCatalog, readLedger } from './costs.ts';
 
 const repo = (files: Record<string, string>): string => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-'));
@@ -109,27 +109,6 @@ test('reports totals and per-item cost from the ledger', () => {
   assert.match(report, /^Factory cost: \$3\.75 API-equivalent/);
   assert.match(report, /factory-implement\s+2\s+2\s+.*\$3\.50.*20%/);
   assert.match(report, /Subscription quota used: 30% of a week window/);
-});
-
-const reading = (at: number, utilization: number, resetsAt = 1000, window = 'seven_day') => ({ window, at, utilization, resetsAt });
-
-test('sums quota rises between readings and restarts from zero in a new window', () => {
-  assert.equal(consumed([reading(1, 0.1), reading(2, 0.12), reading(3, 0.12), reading(4, 0.15)]).toFixed(2), '0.05');
-  assert.equal(consumed([reading(1, 0.9), reading(2, 0.95), reading(3, 0.03, 2000)]).toFixed(2), '0.08');
-  assert.equal(consumed([reading(1, 0.4)]), 0);
-});
-
-test('chains from the previous run only when it ended recently, so outside usage is not charged', () => {
-  const minute = 60_000;
-  const previous = [reading(0, 0.1)];
-  const own = [reading(10 * minute, 0.11), reading(20 * minute, 0.13)];
-  const chained = quotaUse(own, previous, 90 * minute);
-  assert.equal(chained?.used.seven_day.toFixed(2), '0.03');
-  assert.equal(chained?.chained, true);
-  const afterGap = quotaUse([reading(200 * minute, 0.3), reading(210 * minute, 0.32)], previous, 90 * minute);
-  assert.equal(afterGap?.used.seven_day.toFixed(2), '0.02');
-  assert.equal(afterGap?.chained, false);
-  assert.equal(quotaUse([], previous, 90 * minute), null);
 });
 
 test('a subscription model without a price takes the list price of the same model elsewhere in the catalog', () => {

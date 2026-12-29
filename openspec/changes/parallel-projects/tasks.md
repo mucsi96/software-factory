@@ -20,7 +20,7 @@ checkout: never touch `work/` or start `run` there; tests use temporary director
 ## 3. Projects in parallel
 
 - [x] 3.1 Add the session limit (`maxParallelSessions`): first in, first out, released on failure, timeout and retry waits, journaled, shown as waiting on the floor and left out of the bottlenecks. Verify with tests for order, release after an error, and replaying the journal.
-- [ ] 3.2 Share the quota: pause on the newest reading of any project, and charge rises once through `work/quota.json`. Verify with tests for overlapping sessions, a window reset during a session, and a long gap.
+- [x] 3.2 Share the quota: pause on the newest reading of any project, and charge rises once through `work/quota.json`. Verify with tests for overlapping sessions, a window reset during a session, and a long gap.
 - [ ] 3.3 Wait while free disk space is below `minFreeDiskGb`, before cloning and before sessions, and show the reason. Verify with a test that injects the free space.
 - [ ] 3.4 Run one loop per started project under a supervisor that doesn't exit when projects complete, with project IDs in the console output and running time per project and in total. Document parallel projects in the README. Verify with tests using fake cycles: one blocks, one throws, one completes, the others continue; a restart keeps a paused project paused.
 
