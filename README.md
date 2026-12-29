@@ -388,6 +388,8 @@ gates/*.sh, gates/leak-terms.txt  deterministic gates
                               both: factory-gate
 templates/openspec-config.yaml the target's OpenSpec workflow (film-tracker's, factory-merged)
 templates/firewall.opencode.jsonc  firewall permissions, installed as work/opencode.jsonc
+openspec/                     OpenSpec for changing the factory itself: config with the lifecycle gates, specs, changes
+.agents/skills/openspec*      the OpenSpec workflow skills for that (generated, committed)
 docs/cutover.md               final verification and cutover (by hand)
 ```
 
@@ -404,6 +406,23 @@ exactly as film-tracker pins them.
 Point `factory.json` at another repository (and migration branch) and template repository. Then
 adapt `product` in `factory.json`, `gates/leak-terms.txt` (the old stack's names) and the parts that
 name learn-language: the examples in the skills.
+
+## Changing the factory itself
+
+Changes to this repository can go through OpenSpec too, with the same skills and gates as
+film-tracker: `openspec-propose`, `openspec-apply-change`, `openspec-archive-change`. The gates are
+the `lifecycle` actions in `openspec/config.yaml`, which the skills run before they start:
+
+| Before | Checks | Then |
+| --- | --- | --- |
+| propose | clean working tree, up-to-date `main` | branch `openspec/<change>/plan`, one PR for the plan |
+| apply | no step done in this session yet, clean working tree, no open PR for the change, up-to-date `main` | branch `openspec/<change>/step-<N.M>`, one PR for the next step |
+| archive | clean working tree, no open PR for the change, up-to-date `main`, all tasks done (asks otherwise) | branch `openspec/<change>/archive`, one PR for the archive |
+
+If a check fails, the agent stops and reports without changing files. You merge each PR yourself. This is
+separate from `templates/openspec-config.yaml`, the workflow of the factory's targets, whose own
+copies of the skills take precedence in factory sessions. To refresh the skills after an OpenSpec
+upgrade, run `openspec update` and commit the result.
 
 ## License
 
