@@ -149,7 +149,7 @@ const installFactoryFiles = (ctx: Ctx): void => {
   const openspecConfig = join(paths.target, '.factory/templates/openspec-config.yaml');
   writeFileSync(
     openspecConfig,
-    readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch).replaceAll('{{PRODUCT}}', `${config.product.title}, ${config.product.summary}`),
+    readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch).replaceAll('{{PRODUCT}}', () => `${config.product.title}, ${config.product.summary}`),
   );
   writeFileSync(join(paths.target, '.factory/factory.json'), `${JSON.stringify(config, null, 2)}\n`);
   installPermissions(config, paths);

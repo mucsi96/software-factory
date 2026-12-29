@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isStarted } from './checkpoints.ts';
 import type { Config, Paths } from './config.ts';
 import type { Pr } from './github.ts';
 import { openPrs } from './github.ts';
@@ -46,6 +47,7 @@ const archivable = (paths: Paths): string[] =>
  * (waiting at a checkpoint or paused) or done, so its loop is idle and reloads everything on the next poll.
  */
 const blocker = (paths: Paths): string | null => {
+  if (!isStarted(paths)) return 'The project has not been started yet, so there is nothing to undo.';
   if (!lockedPid(paths)) return null;
   return readJournal(paths, 1)[0]?.event === 'held' || isComplete(readJournal(paths, 50))
     ? null

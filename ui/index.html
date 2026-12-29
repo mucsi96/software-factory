@@ -36,7 +36,7 @@
   .menu { position: relative; }
   .menu > button { padding: 4px 10px; }
   .menu [role="menu"] { position: absolute; left: 0; top: calc(100% + 4px); z-index: 10; min-width: 220px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px #0008; }
-  .menu [role="menuitem"] { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 6px; }
+  .menu [role="menuitem"] { display: block; width: 100%; white-space: normal; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 6px; }
   .menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus { background: #ffffff12; outline: none; }
   .menu .danger { color: var(--bad); }
   .menu small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
@@ -49,7 +49,21 @@
   dialog input { width: 100%; background: #0b0d11; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 13px var(--mono); }
   dialog .problem { color: var(--bad); margin: 8px 0 0; }
   dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; } dialog .buttons button { padding: 6px 14px; }
-  dialog button[type="submit"] { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  dialog button[type="submit"], button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  dialog button:disabled { opacity: .6; }
+  #project-dialog { width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; }
+  #project-form { padding: 18px 20px 0; }
+  #project-form fieldset { border: 0; border-top: 1px solid var(--line); margin: 16px 0 0; padding: 14px 0 0; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
+  #project-form legend { float: left; grid-column: 1 / -1; padding: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  #project-form .full { grid-column: 1 / -1; }
+  #project-form textarea { width: 100%; background: #0b0d11; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 13px/1.45 system-ui, sans-serif; resize: vertical; }
+  #project-form input[type="time"] { color-scheme: dark; }
+  #project-form input:disabled { color: var(--muted); background: none; }
+  #project-form [aria-invalid="true"] { border-color: var(--bad); }
+  #project-form small { display: block; color: var(--muted); margin-top: 4px; }
+  #project-form .problem { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; } #project-form #project-problem { margin: 0; }
+  #project-form .buttons { position: sticky; bottom: -1px; z-index: 1; align-items: center; margin: 16px -20px 0; padding: 12px 20px; background: var(--panel); border-top: 1px solid var(--line); }
+  @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } }
   .muted { color: var(--muted); }
   details.log > summary { cursor: pointer; margin: 0; list-style: none; display: flex; align-items: center; gap: 8px; }
   details.log > summary::before { content: '▸'; transition: transform .15s; }
@@ -231,11 +245,13 @@
   <div class="project-only kpi" id="kpi-runtime-box"><b id="kpi-runtime">–</b><span>running time</span></div>
   <div class="project-only kpi"><b id="kpi-week">–</b><span>of a weekly quota used</span></div>
   <div class="project-only kpi"><b id="kpi-progress">–</b><span>backlog items done</span></div>
+  <button id="add-project" class="overview-only primary" data-add-project>Add project</button>
   <button id="pause" class="project-only" title="Stop before the next agent session (the running one finishes), to adjust skills, instructions or the backlog">Pause</button>
   <button id="notify" title="Get a desktop notification when a project is blocked or held">Notify me</button>
   <div class="project-only menu">
     <button id="menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-items" aria-label="More actions" title="More actions">⋯</button>
     <div id="menu-items" role="menu" aria-labelledby="menu" hidden>
+      <button id="edit-project" role="menuitem" data-edit-project>Edit project…<small>Texts, models, schedule and checkpoints</small></button>
       <button id="start-over" role="menuitem" class="danger">Start over…<small>Close the factory's PRs, delete its branches, archive its history</small></button>
     </div>
   </div>
@@ -323,6 +339,17 @@
     <div class="buttons"><button type="button" id="token-cancel">Cancel</button><button type="submit">Continue</button></div>
   </form>
 </dialog>
+<dialog id="project-dialog" aria-labelledby="project-title">
+  <form id="project-form" novalidate>
+    <h2 id="project-title"></h2>
+    <p id="project-intro" class="muted"></p>
+    <div id="project-fields"></div>
+    <div class="buttons">
+      <p id="project-problem" class="problem spacer" role="alert"></p>
+      <button type="button" id="project-cancel">Cancel</button><button type="submit" id="project-save"></button>
+    </div>
+  </form>
+</dialog>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -374,11 +401,11 @@ function askToken(wrong) {
 }
 
 /** Sends a change that needs the access token, asking for it until it is right. Null when the owner cancels. */
-async function change(path) {
+async function change(path, values) {
   let token = localStorage.getItem(TOKEN_KEY) ?? '';
   for (let asked = false; ; asked = true) {
     // Encoded, because a header can't hold every character that can be typed; a real token stays as it is.
-    const r = await fetch(path, { method: 'POST', headers: { 'x-factory': '1', 'x-factory-token': encodeURIComponent(token) } });
+    const r = await fetch(path, { method: 'POST', headers: { 'x-factory': '1', 'x-factory-token': encodeURIComponent(token) }, body: values && JSON.stringify(values) });
     if (r.status !== 401) {
       if (token) localStorage.setItem(TOKEN_KEY, token);
       return r;
@@ -396,7 +423,8 @@ const RESTART = `<h2>Restart the factory</h2>
 
 const NO_PROJECTS = `<h2>No projects yet</h2>
   <p>A project is one GitHub repository the factory works on by itself. It plans the work as a list of small changes and delivers them one by one as pull requests, each merged only after its gates pass. The factory uses its own clone, never yours.</p>
-  <p>To add one, describe it in <code>work/projects/&lt;id&gt;/project.json</code>, as shown in <a href="https://github.com/mucsi96/software-factory#the-project" target="_blank">the README</a>. It then appears here by itself.</p>`;
+  <p>A new project waits until you start it.</p>
+  <p><button class="primary" data-add-project>Add project</button></p>`;
 
 /** Shows one of the views: 'on-project', 'on-overview', or neither for a message. */
 function show(view) {
@@ -700,6 +728,8 @@ async function refreshProject() {
   document.title = (f.phase === 'blocked' ? '⛔ BLOCKED · ' : f.phase === 'held' ? '✋ HELD · ' : f.phase === 'paused' ? '⏸ ' : '') + `${project} · Software factory`;
   announce(project, f.phase, f.phase === 'blocked' ? f.blocked?.reason : f.hold?.reason);
   $('pause').hidden = !f.pid || Boolean(f.hold);
+  // The form knows only rewrites so far.
+  $('edit-project').hidden = f.workflow !== 'rewrite';
 
   const banner = $('banner');
   if (f.phase === 'blocked' && f.blocked) {
@@ -710,6 +740,13 @@ async function refreshProject() {
     banner.className = 'banner blocked';
     banner.innerHTML = `<h3>⛔ Blocked since ${when(b.since)}</h3><p>${what} <a href="${esc(b.url)}" target="_blank">Open the issue</a></p><pre>${esc(b.reason)}</pre>`;
     banner.hidden = false;
+  } else if (f.hold?.unstarted) {
+    banner.className = 'banner held';
+    banner.innerHTML = `<h3>✋ Not started yet</h3>
+      <p>The factory clones nothing and starts no agent until you start this project. From then on, its repositories and branches are fixed.${f.pid ? '' : ' The factory is not running: starting only records it, run <code>npm run factory -- run</code> too.'}</p>
+      <button id="resume" class="primary">Start</button> ${f.workflow === 'rewrite' ? '<button data-edit-project>Edit…</button>' : ''}`;
+    banner.hidden = false;
+    $('resume').onclick = () => act('resume');
   } else if (f.hold) {
     const pending = f.phase !== 'held' && f.pid;
     banner.className = 'banner held';
@@ -819,6 +856,107 @@ function toggleMenu(open = $('menu-items').hidden) {
 $('menu').addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(); });
 document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) toggleMenu(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('menu-items').hidden) { toggleMenu(false); $('menu').focus(); } });
+
+/* ---------- The form of a project. The names are the fields of its project.json. ---------- */
+const FORM = [
+  { title: 'Project', fields: [
+    { name: 'id', label: 'ID', placeholder: 'my-app', hint: 'Lowercase words joined by hyphens. Can’t be changed later.' },
+    { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.' },
+    { name: 'target.branch', label: 'Work branch', placeholder: 'rewrite', hint: 'Everything is merged here. An existing branch is continued.' },
+    { name: 'legacy.ref', label: 'Branch of the old application', placeholder: 'the default branch', hint: 'The requirements are read from it.' },
+  ] },
+  { title: 'New application', fields: [
+    { name: 'product.name', label: 'Name', placeholder: 'my-app', hint: 'As used in the code.' },
+    { name: 'product.title', label: 'Title', placeholder: 'My App', hint: 'As users see it.' },
+    { name: 'product.summary', label: 'Summary', placeholder: 'a personal web app for …', area: true, hint: 'What it is, in business terms. The agents that build it know the product only from this and the specs.' },
+    { name: 'template.repo', label: 'Template repository', placeholder: 'owner/name', hint: 'Its stack, skills and pipeline are taken over.' },
+    { name: 'template.ref', label: 'Template branch', placeholder: 'the default branch' },
+  ] },
+  { title: 'Settings', fields: [
+    { name: 'pauseAfter', label: 'Checkpoints', placeholder: 'none', full: true, hint: 'Where it waits for you: scaffold, inventory or backlog items like F01, separated by commas.' },
+    { name: 'models.author', label: 'Model for planning', placeholder: 'OpenCode’s default' },
+    { name: 'models.implement', label: 'Model for implementing', placeholder: 'OpenCode’s default' },
+    { name: 'models.gate', label: 'Model for the gates', placeholder: 'OpenCode’s default', full: true },
+    { name: 'schedule.windowStart', label: 'Works from', time: true, hint: 'Leave both empty to work at any time.' },
+    { name: 'schedule.windowEnd', label: 'Works until', time: true },
+  ] },
+];
+const fieldHtml = (f, value, fixed) => {
+  const id = `f-${f.name}`, attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem" ${fixed ? 'disabled' : ''}`;
+  const text = `placeholder="${esc(f.placeholder ?? '')}" autocomplete="off" spellcheck="false" autocapitalize="off"`;
+  const hint = fixed ? 'Fixed since the project was started.' : f.hint;
+  return `<div class="${f.area || f.full ? 'full' : ''}"><label for="${id}">${f.label}</label>${
+    f.area ? `<textarea ${attrs} rows="3" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>` : `<input ${attrs} ${f.time ? 'type="time"' : `type="text" ${text}`} value="${esc(value)}">`
+  }<p id="${id}-problem" class="problem" hidden></p><small id="${id}-hint">${hint ?? ''}</small></div>`;
+};
+const formValues = () => Object.fromEntries([...$('project-form').querySelectorAll('[name]')].filter((e) => !e.disabled).map((e) => [e.name, e.value]));
+
+/** Shows what is wrong next to the fields, and the rest above the buttons. */
+function showProblems(problems) {
+  const inputs = [...$('project-form').querySelectorAll('[name]')];
+  inputs.forEach((e) => {
+    const found = problems.filter((p) => p.field === e.name);
+    e.removeAttribute('aria-invalid');
+    if (found.length) e.setAttribute('aria-invalid', 'true');
+    $(`${e.id}-problem`).hidden = !found.length;
+    // Reasons mark names like in Markdown, for the terminal.
+    $(`${e.id}-problem`).textContent = found.map((p) => p.reason.replace(/`([^`]*)`/g, '“$1”')).map((r) => r[0].toUpperCase() + r.slice(1) + '.').join(' ');
+  });
+  const elsewhere = problems.filter((p) => !inputs.some((e) => e.name === p.field)).map((p) => `${p.field} ${p.reason}.`);
+  $('project-problem').textContent = [problems.length > elsewhere.length ? 'Not saved: see the marked fields.' : '', ...elsewhere].filter(Boolean).join(' ');
+  inputs.find((e) => e.getAttribute('aria-invalid'))?.focus();
+}
+
+/** Opens the form for a new project, or for the one with this ID. */
+async function openForm(id) {
+  const r = await fetch(id ? `/api/projects/${id}/config` : '/api/defaults');
+  if (r.status === 404) return alert('The running factory is older than this page. Restart it first (Ctrl+C in its terminal, then `npm run factory -- run`).');
+  if (!r.ok) return alert(`Could not open the form: ${await r.text()}`);
+  const { values, fixed = [] } = await r.json();
+  const dialog = $('project-dialog');
+  $('project-title').textContent = id ? `Edit ${id}` : 'Add a project';
+  $('project-intro').textContent = id
+    ? 'Changes count from the project’s next cycle. A running agent session finishes as it began.'
+    : 'A rewrite: the factory rebuilds the repository’s application on the stack of a template, on a branch of its own. The project waits until you start it.';
+  $('project-save').textContent = id ? 'Save' : 'Add project';
+  $('project-save').disabled = false;
+  $('project-fields').innerHTML = FORM.map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.filter((f) => !(id && f.name === 'id')).map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name))).join('')}</fieldset>`).join('');
+  $('project-problem').textContent = '';
+  const before = JSON.stringify(formValues());
+  const mayClose = () => JSON.stringify(formValues()) === before || confirm('Discard what you entered?');
+  dialog.oncancel = (e) => { if (e.target === dialog && !mayClose()) e.preventDefault(); };
+  $('project-cancel').onclick = () => { if (mayClose()) dialog.close(); };
+  $('project-form').onsubmit = async (e) => {
+    e.preventDefault();
+    if ($('project-save').disabled) return;
+    $('project-save').disabled = true;
+    $('project-problem').textContent = '';
+    try {
+      const saved = await change(id ? `/api/projects/${id}/config` : '/api/projects', formValues());
+      if (!saved) $('project-problem').textContent = 'No access token given; nothing was saved.';
+      else if (saved.status === 422) showProblems((await saved.json()).problems);
+      else if (!saved.ok) $('project-problem').textContent = `Not saved: ${await saved.text()}`;
+      else {
+        const { id: savedId } = await saved.json();
+        dialog.close();
+        if (id) refresh();
+        else location.hash = `#/projects/${savedId}`;
+      }
+    } catch (error) {
+      $('project-problem').textContent = `Not saved: the factory can't be reached (${error.message}).`;
+    } finally {
+      $('project-save').disabled = false;
+    }
+  };
+  dialog.showModal();
+}
+document.addEventListener('click', (e) => {
+  const add = e.target.closest('[data-add-project]');
+  if (!add && !e.target.closest('[data-edit-project]')) return;
+  toggleMenu(false);
+  openForm(add ? null : project).catch((error) => alert(`Could not open the form: ${error.message}`));
+});
+
 $('start-over').addEventListener('click', async () => {
   toggleMenu(false);
   // Asking for the token takes a while, in which the address can change.

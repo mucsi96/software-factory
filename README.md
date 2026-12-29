@@ -243,11 +243,23 @@ The factory works on all projects in `work/projects/` at the same time, each in 
 clone, state, history and cost. Within one project, work stays sequential: one session and one pull
 request at a time. While one project waits for CI, another one's agent works.
 
-To add one, create `work/projects/<id>/project.json` with the content above, for another repository. The
-ID is lowercase kebab-case. A running factory finds it within seconds and starts working on it. To have it
-wait for you first, create `work/projects/<id>/checkpoints.json` before `project.json`, with
-`{ "pause": { "since": "2027-01-01T00:00:00Z", "reason": "Not started yet." } }`, and resume it when you
-are ready. This version runs only the `rewrite` workflow.
+To add one, press **Add project** on the [dashboard](#dashboard). It needs an ID (lowercase kebab-case), the
+repository, the product's name, title and summary, and the template repository. What you leave empty is
+filled in: `rewrite` as the work branch, and the default branches of the repository and the template. The
+factory checks everything with its GitHub login before it saves: the repositories and branches must exist,
+the repository must allow pushes and belong to no other project, and the work branch can't be its default
+branch. This version runs only the `rewrite` workflow.
+
+A new project waits: nothing is cloned and no agent runs until you press **Start** on its page (or run
+`npm run factory -- resume --project <id>`). No restart is needed.
+
+**Edit project…** in the **⋯** menu of its page changes the texts, models, schedule and checkpoints at any
+time, from the project's next cycle on. The repositories and branches can change only until the first
+start, the ID never. Settings equal to the shared default aren't stored, so they follow `factory.json`.
+
+You can also write `project.json` by hand, for what the form doesn't offer (budget, gates, prices, an old
+application in another repository). A project whose file you create yourself starts within seconds, without
+waiting, and without the checks on GitHub.
 
 The projects share:
 
@@ -361,7 +373,7 @@ While a project is held (or the factory is stopped), you can change:
 | Project skills, `AGENTS.md`, `openspec/config.yaml`, specs, the backlog (reorder, edit, skip with `[-]`) | the `rewrite` branch: push, or merge your own PR | the next session |
 | The factory's agents and skills | `.opencode/agents/`, `.opencode/skills/` | the next session |
 | Gate scripts, leak terms, firewall permissions, workflow template | `gates/`, `templates/` | the next cycle |
-| `project.json` | `work/projects/<id>/` | the next cycle |
+| The project's texts, models, schedule and checkpoints | **Edit project…** on the dashboard, or `work/projects/<id>/project.json` | the next cycle |
 | `factory.json` | here | the next `run` (restart it) |
 
 And while it runs:
@@ -459,7 +471,7 @@ see everything and pause and resume projects, so don't expose it publicly.
 
 #### Access token
 
-Changes that decide what the agents do, for now **Start over…**, need an access token. `run` and `ui`
+Changes that decide what the agents do (**Add project**, **Edit project…** and **Start over…**) need an access token. `run` and `ui`
 print it in the terminal when they start; it is also in `work/dashboard-token`, readable only by you. The
 page asks for it at the first such change, and the browser remembers it, also after a restart of the
 factory. To replace it, delete the file and restart: every browser then asks again. The commands below
@@ -508,6 +520,7 @@ src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report
 src/quota.ts                  the shared subscription quota: what is charged already, and the pause at a limit
 src/ui.ts, ui/index.html      the dashboard
+src/editor.ts                 adding and editing projects on the dashboard, with the checks on GitHub
 src/token.ts                  the access token for changes on the dashboard
 src/overview.ts               the overview: a summary per project, those that need the owner first, totals
 src/bottlenecks.ts            where the time goes: the journal replayed into time per activity

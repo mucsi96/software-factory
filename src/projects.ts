@@ -42,6 +42,30 @@ const OVERRIDES = ['models', 'pricing', 'quota', 'opencode', 'budget', 'schedule
 const valueAt = (value: unknown, field: string): unknown =>
   field.split('.').reduce<unknown>((v, key) => (isObject(v) && Object.hasOwn(v, key) ? v[key] : undefined), value);
 
+const isModel: Check = (v) => (/^[^\s-]\S*\/\S+$/.test(v) ? null : 'must be a model in the format `provider/model`, like `claude-agent/opus`');
+
+const isTime: Check = (v) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(v) ? null : 'must be a time like `22:00`');
+
+/** Problems of the settings that can be changed on the dashboard and would otherwise fail only in a session. */
+const overrideProblems = (project: Record<string, unknown>, workflow: Config['workflow']): Problem[] => {
+  const { models, schedule, pauseAfter } = project;
+  const checked = (parent: string, keys: string[], check: Check, required: boolean): Problem[] =>
+    keys.flatMap((key) => {
+      const value = valueAt(project, `${parent}.${key}`);
+      if (!required && (value === undefined || value === null)) return [];
+      const reason = typeof value !== 'string' || !value ? 'is missing' : check(value);
+      return reason ? [{ field: `${parent}.${key}`, reason }] : [];
+    });
+  const window = isObject(schedule) ? checked('schedule', ['windowStart', 'windowEnd'], isTime, true) : [];
+  const unknown = workflow === 'rewrite' && Array.isArray(pauseAfter) ? pauseAfter.filter((id) => !/^(scaffold|inventory|F\d+)$/.test(String(id))) : [];
+  return [
+    ...(models === undefined ? [] : checked('models', ['author', 'implement', 'gate'], isModel, false)),
+    ...window,
+    ...(isObject(schedule) && !window.length && schedule.windowStart === schedule.windowEnd ? [{ field: 'schedule.windowEnd', reason: 'must differ from the start' }] : []),
+    ...(unknown.length ? [{ field: 'pauseAfter', reason: `can only name \`scaffold\`, \`inventory\` and backlog items like \`F01\`, not ${unknown.map((id) => `\`${String(id)}\``).join(', ')}` }] : []),
+  ];
+};
+
 /** Everything wrong with a project, without asking GitHub; empty when it can be used. */
 export const projectProblems = (id: string, project: unknown): Problem[] => {
   const badId = isId(id);
@@ -59,6 +83,7 @@ export const projectProblems = (id: string, project: unknown): Problem[] => {
       const reason = typeof value !== 'string' || !value.trim() ? 'is missing' : check(value);
       return reason ? [{ field, reason }] : [];
     }),
+    ...overrideProblems(project, workflow),
     ...Object.keys(project)
       .filter((key) => !known.has(key))
       .map((field) => ({ field, reason: `is not a setting of a ${workflow} project` })),
@@ -121,9 +146,24 @@ export const selectProjects = (factory: Factory, wanted: string | undefined, rea
   return ids;
 };
 
+/** The content of project.json as it is, without the defaults. */
+export const readProject = (factory: Factory, id: string): unknown => JSON.parse(readFileSync(projectFile(factory, id), 'utf8'));
+
+/** The other project that works on this repository, if any. GitHub ignores case in names. */
+export const projectOfRepo = (factory: Factory, repo: string, except: string): string | null =>
+  projectIds(factory).find((id) => {
+    if (id === except) return false;
+    try {
+      return String(valueAt(readProject(factory, id), 'target.repo')).toLowerCase() === repo.toLowerCase();
+    } catch {
+      // Its file isn't JSON; the dashboard says so.
+      return false;
+    }
+  }) ?? null;
+
 export const loadProject = (factory: Factory, id: string): { config: Config; paths: Paths } => {
   const file = projectFile(factory, id);
-  const project = JSON.parse(readFileSync(file, 'utf8')) as Project;
+  const project = readProject(factory, id) as Project;
   assertValid(id, project, file);
   return { config: { ...(merge(factory.defaults, project) as Omit<Config, 'id'>), id } as Config, paths: projectPaths(factory, id) };
 };

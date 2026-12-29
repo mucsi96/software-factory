@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { pause, resume } from './checkpoints.ts';
+import { holdUntilStarted, pause, resume } from './checkpoints.ts';
 import type { Factory, Project } from './config.ts';
 import { loadFactory } from './config.ts';
 import { readJournal } from './progress.ts';
-import { projectIds, projectPaths, saveProject } from './projects.ts';
+import { loadProject, projectIds, projectPaths, saveProject } from './projects.ts';
 import { resetPlan } from './reset.ts';
 import { sessionSlots } from './slots.ts';
 import { loadState, saveState } from './state.ts';
@@ -329,4 +329,38 @@ test('console output names the project', () =>
       log.mock.restore();
     }
     assert.deepEqual(lines, ['[a] pause-requested {"reason":"x"}']);
+  }));
+
+test('a new project does nothing until it is started', () =>
+  withProjects([], async ({ factory, start, pass, events }) => {
+    const { count, cycle } = working();
+    start({ added: cycle });
+    await pass(MINUTE);
+    const paths = projectPaths(factory, 'added');
+    mkdirSync(paths.work, { recursive: true });
+    holdUntilStarted(paths);
+    saveProject(factory, 'added', rewrite('added'));
+    await pass(5 * MINUTE);
+    assert.deepEqual([count.n, events('added')], [0, ['held']]);
+    resume(loadProject(factory, 'added').config, paths);
+    await pass(20 * SECOND);
+    assert.ok(count.n > 0);
+  }));
+
+test('a changed project counts from its next cycle, also while it waits for its schedule', () =>
+  withProjects(['a'], async ({ factory, start, pass }) => {
+    const models: (string | null)[] = [];
+    const cycle: Cycle = async ({ config }) => {
+      models.push(config.models.implement);
+      // The session that runs now keeps its model.
+      if (models.length === 1) saveProject(factory, 'a', { ...rewrite('a'), models: { implement: 'x/new' } });
+      if (models.length === 2) saveProject(factory, 'a', { ...rewrite('a'), schedule: { windowStart: '03:00', windowEnd: '03:01' } });
+      return models.length < 3 ? 'continue' : 'done';
+    };
+    start({ a: cycle });
+    await pass(5 * MINUTE);
+    assert.deepEqual(models, [null, 'x/new']);
+    saveProject(factory, 'a', rewrite('a'));
+    await pass(20 * SECOND);
+    assert.deepEqual(models, [null, 'x/new', null]);
   }));

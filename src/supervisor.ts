@@ -7,7 +7,7 @@ import type { Pr } from './github.ts';
 import { block, prState } from './github.ts';
 import { isComplete } from './overview.ts';
 import { readJournal } from './progress.ts';
-import { loadProject, projectIds, projectPaths } from './projects.ts';
+import { loadProject, projectIds, projectPaths, readProject } from './projects.ts';
 import { must, sleep } from './sh.ts';
 import type { Pause, Slots } from './slots.ts';
 import { pausingSlots } from './slots.ts';
@@ -35,7 +35,7 @@ const HOLD_POLL_MS = 10_000;
 /** How often a project is tried again that can't be worked on, because its files are wrong or can't be written. */
 const PROBLEM_POLL_MS = 60_000;
 
-/** How often projects that were added are looked for. */
+/** How often projects that were added or changed are looked for. */
 const PROJECTS_POLL_MS = 10_000;
 
 const asRewrite = (config: Config): RewriteConfig => {
@@ -215,13 +215,30 @@ export const projectLoop = async (factory: Factory, id: string, slots: Slots, cy
     return turn(ctx, cycle);
   };
 
+  /** The content of project.json, or null while it can't be read. */
+  const content = (): string | null => {
+    try {
+      return JSON.stringify(readProject(factory, id));
+    } catch {
+      return null;
+    }
+  };
+
+  /** Waits, but not longer than until project.json changes: a new schedule can end the wait for the old one. */
+  const rest = async (ms: number, before: string | null): Promise<void> => {
+    const end = Date.now() + ms;
+    do await sleep(Math.min(PROJECTS_POLL_MS, Math.max(0, end - Date.now())));
+    while (Date.now() < end && exists() && content() === before);
+  };
+
   while (exists()) {
+    const before = content();
     const ms = await next().catch((e: unknown) => {
       // Its files can't be read or written, so this can't be journaled. After a removal that is expected.
       if (exists()) console.error(`[${id}] failed, trying again in a minute: ${String(e)}`);
       return PROBLEM_POLL_MS;
     });
-    if (exists()) await sleep(ms);
+    if (exists()) await rest(ms, before);
   }
 };
 
