@@ -229,9 +229,9 @@ What the factory builds is a **project** with its own directory, `work/projects/
 
 The very first `run` creates it from the same fields in `factory.json`, with `product.name` as the ID.
 From then on `project.json` counts, and those fields in `factory.json` are ignored. All other settings
-in `factory.json` are defaults: to change one for the project only, add it to `project.json` (for
-example `"budget": { "maxFixAttempts": 5 }`; objects are merged by key, lists are replaced). This
-version works on one project at a time: with several, `run` needs `--project <id>`.
+in `factory.json` but `maxParallelSessions`, which all projects share, are defaults: to change one for
+the project only, add it to `project.json` (for example `"budget": { "maxFixAttempts": 5 }`; objects
+are merged by key, lists are replaced). This version works on one project at a time: with several, `run` needs `--project <id>`.
 
 ### Upgrading from a version without projects
 
@@ -282,6 +282,10 @@ That's all: it works through the whole backlog by itself, one stage after anothe
 `Ctrl+C` kills the current agent session. The next `run` resumes from the repository's state;
 nothing is lost but the interrupted session's work. Nothing starts the factory by itself: after a
 reboot the tmux session is gone, and you start it again as above.
+
+At most `maxParallelSessions` (2, in `factory.json`) agent sessions run at the same time. Another one
+waits for a free session, first come, first served. The wait before a retry and the wait for CI don't
+count. This version works on one project at a time, so nothing waits yet.
 
 It doesn't exit to wait for something:
 
@@ -400,7 +404,7 @@ A project's page shows:
   stage, reviewer agents, CI on step PRs and CI on spec-only PRs), the median time of each and how
   that compares with the first five items, and a chart of the working time per merged PR for every
   item, so a slowdown and its cause stand out. It is computed from the journal; time the factory was
-  held, blocked, paused for quota or not running doesn't count. Tests an agent runs itself count as
+  held, blocked, paused for quota, waiting for a free session or not running doesn't count. Tests an agent runs itself count as
   that agent's time;
 
   ![The bottlenecks panel: waiting for CI takes 55% of the time of F38 to F42, 3.4 times as long each time as in F01 to F05, next to the chart of working time per merged PR](docs/images/bottlenecks.png)
@@ -440,11 +444,12 @@ session list).
 ## Layout
 
 ```
-factory.json                  defaults for projects: models, prices, budget, schedule, checkpoints, gates per PR kind;
+factory.json                  the limit on parallel sessions; defaults for projects: models, prices, budget, schedule, checkpoints, gates per PR kind;
                               and the rewrite (repos, product) that the first run turns into a project
 src/factory.ts                orchestrator: cycle, stages, gating, merge or fix or block, holds
 src/{config,projects}.ts      the project model: project.json over the defaults, validation, paths
 src/import.ts                 moves the files of earlier versions into their project
+src/slots.ts                  the limit on parallel agent sessions, first in, first out
 src/permissions.ts            the generated opencode.jsonc: other projects denied, the firewall for rewrites
 src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report

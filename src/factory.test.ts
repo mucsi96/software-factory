@@ -395,6 +395,17 @@ test('pipelineOf replays the journal into the factory floor', () => {
 
   assert.equal(pipelineOf([...gating, ev('merged', { pr: 7 })], gates).step, 'merged');
 
+  // Waiting for a free session keeps the stage and step; a pause requested meanwhile doesn't end the wait.
+  const queued = [...authoring, { ...ev('session-queued', { agent: 'factory-implement' }), at: '2026-01-01T00:05:00Z' }];
+  const waiting = pipelineOf([...queued, ev('pause-requested')], gates);
+  assert.deepEqual([waiting.stage, waiting.step, waiting.queuedSince], ['implement', 'author', '2026-01-01T00:05:00Z']);
+  const started = pipelineOf([...queued, ev('session-started', { agent: 'factory-implement' })], gates);
+  assert.deepEqual([started.stage, started.step, started.queuedSince], ['implement', 'author', null]);
+  // The factory was stopped during the wait, and began the stage again.
+  assert.equal(pipelineOf([...queued, ...authoring], gates).queuedSince, null);
+  const gateWaits = pipelineOf([...gating, ev('session-queued')], gates);
+  assert.deepEqual([gateWaits.step, gateWaits.gates[1].status, gateWaits.queuedSince !== null], ['gates', 'running', true]);
+
   // Journals from before gates were journaled one by one: the running gate agent tells how far they got.
   const old = pipelineOf([...authoring, ev('gating', { pr: 7, kind: 'step', title: 'f02-card-review - 1.2' })], gates, 'factory-review-gate');
   assert.deepEqual(old.gates.map((x) => x.status), ['pass', 'pass', 'running', 'pending']);
@@ -435,4 +446,29 @@ test('bottlenecks: working time per activity, without waiting or stopped time, c
   const stopped = bottlenecksOf(journal, [{ start: 0, last: 2 * 60_000 }, { start: 4 * 60_000, last: 2000 * 60_000 }]);
   assert.equal(stopped?.items[0].perPr.implement, 1.5 * 60_000);
   assert.equal(bottlenecksOf([], []), null);
+});
+
+test('bottlenecks leave out the wait for a free session, and count a session that waited as one run', () => {
+  const at = (minute: number) => new Date(minute * 60_000).toISOString();
+  const journal = [
+    { at: at(0), event: 'implement', item: 'F01', task: '1.1' },
+    { at: at(0), event: 'session-queued', agent: 'factory-implement' },
+    { at: at(10), event: 'pause-requested' },
+    { at: at(30), event: 'session-started', agent: 'factory-implement' },
+    // It failed after 5 minutes and had to wait again for its retry.
+    { at: at(35), event: 'session-queued', agent: 'factory-implement' },
+    { at: at(50), event: 'session-started', agent: 'factory-implement' },
+    { at: at(57), event: 'gating', pr: 1, kind: 'step', title: 'f01-cards - 1.1 - Add' },
+    { at: at(57), event: 'gate-started', pr: 1, gate: 'review' },
+    { at: at(57), event: 'session-queued', agent: 'factory-review-gate' },
+    { at: at(60), event: 'session-started', agent: 'factory-review-gate' },
+    { at: at(64), event: 'gate-finished', pr: 1, gate: 'review', pass: true },
+    { at: at(64), event: 'merged', pr: 1, title: 'f01-cards - 1.1 - Add' },
+  ];
+  const b = bottlenecksOf(journal, [{ start: 0, last: 100 * 60_000 }]);
+  assert.deepEqual(
+    b?.rows.filter((r) => r.ms > 0).map((r) => [r.activity, r.ms / 60_000, r.runs]),
+    [['implement', 12, 1], ['agent-gates', 4, 1]],
+  );
+  assert.equal(b?.totalMs, 16 * 60_000);
 });

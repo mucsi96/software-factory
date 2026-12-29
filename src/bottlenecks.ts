@@ -25,10 +25,10 @@ const WINDOW = 5;
 const AGENT_GATES = new Set(['requirements', 'plan', 'review', 'acceptance']);
 
 /** Events that only annotate the work going on; they don't end it. */
-const NOTES = new Set(['pause-requested', 'resumed', 'retargeted']);
+export const NOTES: ReadonlySet<string> = new Set(['pause-requested', 'resumed', 'retargeted']);
 
-/** Between these events and the next one the factory waits (for you, a quota or a retry) instead of working. */
-const WAITING = new Set(['held', 'paused', 'blocked', 'cycle-error', 'run-finished']);
+/** Between these events and the next one the factory waits (for you, a quota, a free session or a retry) instead of working. */
+const WAITING = new Set(['held', 'paused', 'blocked', 'cycle-error', 'run-finished', 'session-queued']);
 
 const activityOf = (e: JournalEvent, kinds: ReadonlyMap<unknown, PrKind>): Activity => {
   switch (e.event) {
@@ -79,7 +79,11 @@ export const bottlenecksOf = (journal: readonly JournalEvent[], spans: readonly 
     if (e.event === 'merged') merged.set(item, (merged.get(item) ?? 0) + 1);
     const next = events[i + 1];
     if (!next || WAITING.has(e.event)) return;
-    stretches.push({ item, activity: activityOf(e, kinds), ms: running(Date.parse(e.at), Date.parse(next.at), spans) });
+    const ms = running(Date.parse(e.at), Date.parse(next.at), spans);
+    const last = stretches.at(-1);
+    // A session that got its turn continues what queued it: still one run of that activity.
+    if (e.event === 'session-started' && last) last.ms += ms;
+    else stretches.push({ item, activity: activityOf(e, kinds), ms });
   });
 
   const ids = [...merged.keys()];

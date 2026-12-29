@@ -18,6 +18,7 @@
     "branch": "rewrite"
   },
   "workDir": "work",
+  "maxParallelSessions": 2,
   "models": {
     "author": "claude-agent/opus",
     "implement": "claude-agent/opus",

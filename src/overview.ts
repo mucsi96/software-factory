@@ -58,6 +58,8 @@ export type ProjectSummary = {
   /** Backlog items; null while there is no backlog. */
   items: { done: number; total: number } | null;
   agent: string | null;
+  /** Whether its next session waits until fewer sessions run. */
+  queued: boolean;
   cost: number;
 };
 
@@ -98,6 +100,7 @@ export const summaryOf = (s: Snapshot): ProjectSummary => {
     items: s.progress?.items.length ? { done: s.progress.items.filter((i) => i.done).length, total: s.progress.items.length } : null,
     // The log of a session that was killed looks unfinished, but a waiting project runs none.
     agent: phase === 'held' || phase === 'paused' ? null : s.agent,
+    queued: phase === 'working' && s.pipeline.queuedSince !== null,
     cost: s.ledger.reduce((n, e) => n + e.apiCost, 0),
   };
 };
