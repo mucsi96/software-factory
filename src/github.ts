@@ -1,13 +1,21 @@
 import { FACTORY_MARKER } from './comments.ts';
 import { must, run, sleep } from './sh.ts';
 
-export type Pr = { number: number; title: string; headRefName: string; baseRefName: string; url: string };
+export type Pr = {
+  number: number;
+  title: string;
+  headRefName: string;
+  baseRefName: string;
+  url: string;
+  /** From a fork: a branch of the repository itself with the name `headRefName` is another one. */
+  isCrossRepository: boolean;
+};
 
 export const openPrs = (repo: string, cwd: string): Pr[] =>
   JSON.parse(
     must(
       'gh',
-      ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,title,headRefName,baseRefName,url'],
+      ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,title,headRefName,baseRefName,url,isCrossRepository'],
       cwd,
     ),
   ) as Pr[];
@@ -41,8 +49,8 @@ export const appendToPr = (repo: string, pr: Pick<HandedOver, 'number' | 'body'>
 };
 
 /** What GitHub has at `path`, or null when there is nothing the factory's login can see. */
-const lookUp = (path: string, cwd: string): string | null => {
-  const r = run('gh', ['api', path], cwd);
+const lookUp = (path: string, cwd: string, options: readonly string[] = []): string | null => {
+  const r = run('gh', ['api', path, ...options], cwd);
   if (r.code === 0) return r.stdout;
   // 409: the repository has no commit yet, so it has no branch either.
   if (/HTTP (404|409)/.test(r.stderr)) return null;
@@ -57,6 +65,16 @@ export const repoInfo = (repo: string, cwd: string): RepoInfo | null => {
 };
 
 export const hasBranch = (repo: string, branch: string, cwd: string): boolean => lookUp(`repos/${repo}/git/ref/heads/${branch}`, cwd) !== null;
+
+/** The names of the branches that begin with `prefix`. */
+export const branchesUnder = (repo: string, prefix: string, cwd: string): string[] =>
+  (JSON.parse(lookUp(`repos/${repo}/git/matching-refs/heads/${prefix}?per_page=100`, cwd, ['--paginate']) ?? '[]') as { ref: string }[]).map(({ ref }) => ref.replace('refs/heads/', ''));
+
+/** The content of a file on a branch, or null if it isn't there. */
+export const fileOn = (repo: string, branch: string, file: string, cwd: string): string | null => {
+  const found = lookUp(`repos/${repo}/contents/${file}?ref=${encodeURIComponent(branch)}`, cwd);
+  return found === null ? null : Buffer.from((JSON.parse(found) as { content: string }).content, 'base64').toString('utf8');
+};
 
 export type Check = { name: string; bucket: 'pass' | 'fail' | 'pending' | 'skipping' | 'cancel'; link?: string };
 

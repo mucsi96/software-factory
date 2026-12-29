@@ -415,12 +415,12 @@ const main = async (): Promise<void> => {
   if (command === 'reset') {
     const plan = resetPlan(config, paths);
     console.log(`Project: ${id}`);
-    console.log(describePlan(plan, paths));
     if (plan.blocker) {
-      console.error(`\n${plan.blocker}`);
+      console.error(plan.blocker);
       process.exitCode = 1;
       return;
     }
+    console.log(describePlan(plan, paths));
     const confirm =
       options.confirm ??
       (await (async () => {

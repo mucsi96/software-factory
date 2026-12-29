@@ -5,30 +5,43 @@ import type { Config, Paths } from './config.ts';
 import type { Pr } from './github.ts';
 import { openPrs } from './github.ts';
 import { prKind } from './pr.ts';
+import { goalBlocker, goalUndo } from './goal-reset.ts';
 import { isComplete } from './overview.ts';
 import { lockedPid, readJournal } from './progress.ts';
 import { must, run } from './sh.ts';
 import { journal, saveState } from './state.ts';
 import { RUNTIME_FILE } from './runtime.ts';
+import { workflowOf } from './workflows.ts';
+
+/** What is undone on GitHub. */
+export type Undo = {
+  /** Pull requests to close. */
+  prs: Pr[];
+  /** Branches to delete, the work branch included. */
+  branches: string[];
+  /** What else the owner should know before confirming. */
+  notes: string[];
+};
 
 /**
  * Starting over: everything the factory produced is undone on GitHub (its open pull requests are
- * closed, the migration branch and the factory's branches are deleted) and its local history is
- * archived, so the next `run` recreates the migration branch from the legacy ref and starts with
- * the scaffold stage, at zero cost and running time. Nothing is deleted locally: the journal, the
+ * closed, the work branch and the factory's branches are deleted) and its local history is
+ * archived, so the next `run` recreates the work branch (from the legacy ref, or from the base
+ * branch of a goal) and starts with the first stage, at zero cost and running time. Nothing is deleted locally: the journal, the
  * cost ledger, the running time, the session logs, the gates' output and the inventory's private
  * map move to the project's archive/<timestamp>/.
  */
-export type ResetPlan = {
+export type ResetPlan = Omit<Undo, 'prs'> & {
   branch: string;
   prs: Pick<Pr, 'number' | 'title' | 'url'>[];
-  branches: string[];
   archive: string[];
-  /** Why starting over isn't possible right now, if it isn't. */
+  /** The stage it starts with afterwards. */
+  stage: string;
+  /** Why starting over isn't possible right now, if it isn't. Then the rest isn't worked out. */
   blocker: string | null;
 };
 
-/** Branch names only the factory creates, so your own branches (on main, say) are never touched. */
+/** Branch names only the factory creates in a rewrite's repository, so your own branches (on main, say) are never touched. */
 export const FACTORY_BRANCH = /^(factory\/bootstrap-[a-z]+|openspec\/(migrate-)?f\d+-[^/]+\/.+)$/;
 
 const WORK_FILES = ['journal.jsonl', 'costs.jsonl', RUNTIME_FILE];
@@ -46,18 +59,17 @@ const archivable = (paths: Paths): string[] =>
  * Only while no agent session can be affected: the factory is stopped, or it is running but the project is held
  * (waiting at a checkpoint or paused) or done, so its loop is idle and reloads everything on the next poll.
  */
-const blocker = ({ workflow }: Config, paths: Paths): string | null => {
-  // What it would delete is decided for rewrites only: a goal's work branch can be the repository's default branch.
-  if (workflow === 'goal') return `Starting over isn't possible yet for a project with the workflow \`${workflow}\`.`;
+const blocker = (config: Config, paths: Paths): string | null => {
   if (!isStarted(paths)) return 'The project has not been started yet, so there is nothing to undo.';
+  const never = config.workflow === 'goal' ? goalBlocker(config, paths) : null;
+  if (never) return never;
   if (!lockedPid(paths)) return null;
   return readJournal(paths, 1)[0]?.event === 'held' || isComplete(readJournal(paths, 50))
     ? null
     : 'The factory is working. Pause it and wait until it is held (the running session finishes first), or stop it, then start over.';
 };
 
-export const resetPlan = (config: Config, paths: Paths): ResetPlan => {
-  const { repo, branch } = config.target;
+const rewriteUndo = ({ target: { repo, branch } }: Config, paths: Paths): Undo => {
   const cloned = existsSync(join(paths.target, '.git'));
   const prs = cloned ? openPrs(repo, paths.target).filter((pr) => prKind(pr.title) !== null && pr.baseRefName === branch) : [];
   const remote = cloned
@@ -66,13 +78,21 @@ export const resetPlan = (config: Config, paths: Paths): ResetPlan => {
         .map((l) => l.split('\trefs/heads/')[1])
         .filter(Boolean)
     : [];
-  const branches = remote.filter((b) => b === branch || FACTORY_BRANCH.test(b) || prs.some((pr) => pr.headRefName === b));
+  return { prs, branches: remote.filter((b) => b === branch || FACTORY_BRANCH.test(b) || prs.some((pr) => pr.headRefName === b)), notes: [] };
+};
+
+export const resetPlan = (config: Config, paths: Paths): ResetPlan => {
+  const { branch } = config.target;
+  const blocked = blocker(config, paths);
+  const { prs, branches, notes }: Undo = blocked ? { prs: [], branches: [], notes: [] } : config.workflow === 'goal' ? goalUndo(config, paths) : rewriteUndo(config, paths);
   return {
     branch,
     prs: prs.map(({ number, title, url }) => ({ number, title, url })),
     branches: [...branches.filter((b) => b !== branch), ...branches.filter((b) => b === branch)],
+    notes,
     archive: archivable(paths),
-    blocker: blocker(config, paths),
+    stage: workflowOf(config).bootstrap[0].id,
+    blocker: blocked,
   };
 };
 
@@ -86,11 +106,12 @@ export const describePlan = (plan: ResetPlan, paths: Paths): string =>
       : '- nothing to archive',
     '- reset the factory state, checkpoints, cost and running time to zero, and clean the local checkout',
     lockedPid(paths)
-      ? '- the running factory stays paused afterwards: resume it to start with the scaffold stage'
-      : '- then `npm run factory -- run` starts again with the scaffold stage',
+      ? `- the running factory stays paused afterwards: resume it to start with the ${plan.stage} stage`
+      : `- then \`npm run factory -- run\` starts again with the ${plan.stage} stage`,
+    ...plan.notes.map((note) => `Note: ${note}`),
   ].join('\n');
 
-/** Starts over. `confirm` must be the migration branch's name. Returns the archive directory. */
+/** Starts over. `confirm` must be the work branch's name. Returns the archive directory. */
 export const reset = (config: Config, paths: Paths, confirm: string): string => {
   const plan = resetPlan(config, paths);
   if (plan.blocker) throw new Error(plan.blocker);
@@ -98,10 +119,10 @@ export const reset = (config: Config, paths: Paths, confirm: string): string => 
   const { repo } = config.target;
 
   plan.prs.forEach((pr) =>
-    must('gh', ['pr', 'close', String(pr.number), '--repo', repo, '--comment', 'Closed: the software factory was reset to start over.'], paths.target),
+    must('gh', ['pr', 'close', String(pr.number), '--repo', repo, '--comment', 'Closed: the software factory was reset to start over.'], paths.work),
   );
   plan.branches.forEach((b) => {
-    const r = run('gh', ['api', '-X', 'DELETE', `repos/${repo}/git/refs/heads/${b}`], paths.target);
+    const r = run('gh', ['api', '-X', 'DELETE', `repos/${repo}/git/refs/heads/${b}`], paths.work);
     // Already gone (deleted with its PR, say) is fine; anything else (branch protection) stops the reset.
     if (r.code !== 0 && !/Reference does not exist|Not Found/.test(r.stderr + r.stdout)) {
       throw new Error(`Could not delete branch ${b}: ${(r.stderr || r.stdout).trim()}`);
@@ -121,7 +142,7 @@ export const reset = (config: Config, paths: Paths, confirm: string): string => 
   const running = lockedPid(paths) !== null;
   writeFileSync(
     paths.checkpoints,
-    `${JSON.stringify({ resumed: {}, pause: running ? { since: new Date().toISOString(), reason: 'Reset to start over. Resume to begin with the scaffold stage.' } : null }, null, 2)}\n`,
+    `${JSON.stringify({ resumed: {}, pause: running ? { since: new Date().toISOString(), reason: `Reset to start over. Resume to begin with the ${plan.stage} stage.` } : null }, null, 2)}\n`,
   );
   // The running process's runtime tracker counts from here on (see trackRuntime).
   writeFileSync(join(paths.work, RUNTIME_FILE), `${JSON.stringify({ runs: [], resetAt: Date.now() }, null, 1)}\n`);
