@@ -14,10 +14,16 @@ export type Phase = 'working' | 'held' | 'paused' | 'blocked' | 'stopped' | 'don
 
 export type PhaseInfo = { phase: Phase; until?: string; reason?: string };
 
+/** Whether everything was done when the project last did something. */
+export const isComplete = (journal: JournalEvent[]): boolean => {
+  const latest = journal.findLast((e) => !NOTES.has(e.event));
+  return latest?.event === 'run-finished' && latest.outcome === 'done';
+};
+
 export const phaseOf = (pid: number | null, blocked: boolean, hold: Hold | null, journal: JournalEvent[]): PhaseInfo => {
-  const last = journal.at(-1);
   if (blocked) return { phase: 'blocked' };
-  if (!pid) return { phase: last?.event === 'run-finished' && last.outcome === 'done' ? 'done' : 'stopped' };
+  if (isComplete(journal)) return { phase: 'done' };
+  if (!pid) return { phase: 'stopped' };
   // A requested pause takes effect after the running session; until then the factory is still working.
   const holding = [...journal].reverse().find((e) => e.event === 'held' || e.event === 'resumed' || WORK_EVENTS.has(e.event));
   if (hold && holding?.event === 'held') return { phase: 'held' };
@@ -75,7 +81,7 @@ export type Summary = ProjectSummary | BrokenSummary;
 
 export type Overview = {
   projects: Summary[];
-  totals: { cost: number; sessions: number; quotaUsed: Record<string, number>; quotaNow: QuotaSnapshot[] };
+  totals: { cost: number; runtimeMs: number; sessions: number; quotaUsed: Record<string, number>; quotaNow: QuotaSnapshot[] };
 };
 
 const currentOf = ({ phase, pipeline: p, progress }: Snapshot): ProjectSummary['current'] => {
@@ -113,12 +119,13 @@ export const summaryOf = (s: Snapshot): ProjectSummary => {
 /** Stuck projects first, then those at a checkpoint. The rest keeps its order, so cards don't jump while projects work. */
 const rank = (s: Summary): number => (!s.needsOwner ? 2 : 'problem' in s || s.phase === 'blocked' ? 0 : 1);
 
-export const overviewOf = (projects: readonly { summary: Summary; ledger: CostEntry[] }[]): Overview => {
+export const overviewOf = (projects: readonly { summary: Summary; ledger: CostEntry[] }[], runtimeMs: number): Overview => {
   const ledger = projects.flatMap((p) => p.ledger);
   return {
     projects: projects.map((p) => p.summary).sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id)),
     totals: {
       cost: ledger.reduce((n, e) => n + e.apiCost, 0),
+      runtimeMs,
       sessions: projects.filter(({ summary }) => 'agent' in summary && summary.agent !== null).length,
       quotaUsed: sumQuota(ledger),
       // The subscription is shared, so the newest reading of any project is everyone's.

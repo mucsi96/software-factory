@@ -4,6 +4,7 @@ import type { Config, Paths } from './config.ts';
 import type { Pr } from './github.ts';
 import { openPrs } from './github.ts';
 import { prKind } from './pr.ts';
+import { isComplete } from './overview.ts';
 import { lockedPid, readJournal } from './progress.ts';
 import { must, run } from './sh.ts';
 import { journal, saveState } from './state.ts';
@@ -41,12 +42,12 @@ const archivable = (paths: Paths): string[] =>
   ].filter((p) => existsSync(p) && (!statSync(p).isDirectory() || readdirSync(p).length > 0));
 
 /**
- * Only while no agent session can be affected: the factory is stopped, or it is running but held
- * (waiting at a checkpoint or paused, so its loop is idle and reloads everything on the next poll).
+ * Only while no agent session can be affected: the factory is stopped, or it is running but the project is held
+ * (waiting at a checkpoint or paused) or done, so its loop is idle and reloads everything on the next poll.
  */
 const blocker = (paths: Paths): string | null => {
   if (!lockedPid(paths)) return null;
-  return readJournal(paths, 1)[0]?.event === 'held'
+  return readJournal(paths, 1)[0]?.event === 'held' || isComplete(readJournal(paths, 50))
     ? null
     : 'The factory is working. Pause it and wait until it is held (the running session finishes first), or stop it, then start over.';
 };

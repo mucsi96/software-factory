@@ -41,7 +41,7 @@ test('projects that need the owner come first, the others keep their order whate
     snapshot('g-stopped', { phase: { phase: 'stopped' } }),
   ].map(entry);
   const broken = { summary: { id: 'h-broken', needsOwner: true as const, problem: 'target.repo is missing' }, ledger: [] };
-  const { projects } = overviewOf([...list, broken]);
+  const { projects } = overviewOf([...list, broken], 0);
   assert.deepEqual(projects.map((p) => p.id), ['f-blocked', 'h-broken', 'd-checkpoint', 'a-done', 'b-paused-by-owner', 'c-working', 'e-quota', 'g-stopped']);
   assert.deepEqual(projects.filter((p) => p.needsOwner).map((p) => p.id), ['f-blocked', 'h-broken', 'd-checkpoint']);
 });
@@ -64,6 +64,15 @@ test('a pause without a known end lasts until the project does something again',
   assert.deepEqual(phase({ event: 'implement' }, low), { phase: 'paused', reason: 'low disk space' });
   assert.equal(phase({ event: 'implement' }, low, { event: 'pause-requested' }).phase, 'paused');
   ['session-started', 'session-queued', 'cloning'].forEach((event) => assert.equal(phase({ event: 'implement' }, low, { event }).phase, 'working', event));
+});
+
+test('a completed project is done while the factory runs, until it does something again', () => {
+  const phase = (pid: number | null, ...events: Record<string, unknown>[]) =>
+    phaseOf(pid, false, null, events.map((e) => ({ at: '2026-12-29T10:00:00.000Z', ...e }) as JournalEvent)).phase;
+  const done = { event: 'run-finished', outcome: 'done' };
+  assert.deepEqual([phase(1, done), phase(null, done), phase(1, done, { event: 'pause-requested' })], ['done', 'done', 'done']);
+  assert.deepEqual([phase(1, done, { event: 'requirements', item: 'F09' }), phase(null, done, { event: 'requirements', item: 'F09' })], ['working', 'stopped']);
+  assert.equal(phase(1, { event: 'run-finished', outcome: 'continue' }), 'working');
 });
 
 test('a project in the queue for a session says so, but not once it is held or stopped', () => {
@@ -107,7 +116,8 @@ test('totals add up cost and quota use, count running sessions and take the newe
     snapshot('b', { ledger: [cost(4, [reading(3, 0.3)], { seven_day: 0.3 })] }),
     // Its last session was killed: the log looks unfinished, but a held project runs none.
     { ...held('c', 'pause'), agent: 'factory-implement' },
-  ].map(entry));
+  ].map(entry), 90_000);
+  assert.equal(totals.runtimeMs, 90_000);
   assert.deepEqual(projects.map((p) => 'cost' in p && p.cost), [3, 4, 0]);
   assert.equal(totals.cost, 7);
   assert.equal(totals.sessions, 1);
