@@ -216,6 +216,7 @@
   <span id="attention" class="overview-only pill" hidden></span>
   <span class="spacer"></span>
   <div class="overview-only kpi"><b id="total-cost">–</b><span>API-equivalent</span></div>
+  <div class="overview-only kpi"><b id="total-runtime">–</b><span>running time</span></div>
   <div class="overview-only kpi"><b id="total-week">–</b><span>of a weekly quota used</span></div>
   <div class="overview-only kpi"><b id="total-sessions">–</b><span id="total-sessions-label">sessions running</span></div>
   <div class="project-only kpi"><b id="kpi-cost">–</b><span>API-equivalent</span></div>
@@ -600,6 +601,7 @@ function renderOverview({ projects, totals }) {
   $('attention').className = `overview-only pill ${blocked.length ? 'blocked' : 'held'}`;
   $('attention').textContent = `${waiting.length} need${waiting.length === 1 ? 's' : ''} you`;
   $('total-cost').textContent = usd(totals.cost);
+  $('total-runtime').textContent = totals.runtimeMs === undefined ? '–' : dur(totals.runtimeMs);
   $('total-week').textContent = totals.quotaUsed.seven_day !== undefined ? pct(totals.quotaUsed.seven_day) : '–';
   $('total-sessions').textContent = totals.sessions;
   $('total-sessions-label').textContent = totals.sessions === 1 ? 'session running' : 'sessions running';

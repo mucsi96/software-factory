@@ -5,6 +5,7 @@ import type { QuotaSnapshot, QuotaUse } from './quota.ts';
 import { chargeSharedQuota, percent, quotaPause, windowLabel } from './quota.ts';
 import { must } from './sh.ts';
 import type { Pause } from './slots.ts';
+import { projectOf } from './state.ts';
 
 export type Tokens = { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number };
 
@@ -186,7 +187,7 @@ export const recordSession = (
           try {
             return chargeSharedQuota(quota, snapshotsOf(sessions.map((s) => s.id), cwd), run.chainGapMinutes * 60_000);
           } catch (e) {
-            console.warn(`[factory] quota readings unavailable for ${run.sessionID}: ${String(e).slice(0, 200)}`);
+            console.warn(`[${projectOf(ledger)}] quota readings unavailable for ${run.sessionID}: ${String(e).slice(0, 200)}`);
             return null;
           }
         })(),
@@ -207,8 +208,15 @@ export const readLedger = (ledger: string): CostEntry[] =>
         .map((line) => JSON.parse(line) as CostEntry)
     : [];
 
-/** The cost entries of all projects. */
-export const allEntries = (factory: Factory): CostEntry[] => projectIds(factory).flatMap((id) => readLedger(projectPaths(factory, id).costs));
+/** The cost entries of all projects. A ledger that can't be read is that project's problem, so the others go on without it. */
+export const allEntries = (factory: Factory): CostEntry[] =>
+  projectIds(factory).flatMap((id) => {
+    try {
+      return readLedger(projectPaths(factory, id).costs);
+    } catch {
+      return [];
+    }
+  });
 
 /** The wait at a project's quota limits. The subscription is shared, so the newest reading of any project counts. */
 export const quotaPauseOf = (factory: Factory, config: Config): Pause | null =>

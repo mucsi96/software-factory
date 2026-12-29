@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readCheckpoints } from './checkpoints.ts';
+import { pause, readCheckpoints } from './checkpoints.ts';
 import type { Factory, Project } from './config.ts';
 import { loadFactory } from './config.ts';
 import { readLedger } from './costs.ts';
@@ -531,7 +531,7 @@ const commandsOn = (projects: Record<string, Project>) => {
 };
 
 const both = { 'film-search': goal, 'learn-language': rewrite };
-const CHANGES = [['run'], ['once'], ['pause', 'film-search'], ['resume'], ['reset', '--confirm', 'rewrite'], ['unblock']];
+const CHANGES = [['once'], ['pause', 'film-search'], ['resume'], ['reset', '--confirm', 'rewrite'], ['unblock']];
 
 test('without projects, every command says how to describe one', () => {
   const { factory, cli } = commandsOn({});
@@ -625,6 +625,35 @@ test('with two projects, status and costs cover both, or the named one', () => {
   const broken = cli('status');
   assert.equal(broken.status, 1);
   assert.match(broken.stdout, /Project: film-search\nCan't show its status: [^]*target\.repo is missing[^]*Project: learn-language\nTarget: o\/learn-language/);
+});
+
+test('run needs no project, names projects in its output, keeps running and stops for a signal', { timeout: 60_000 }, async () => {
+  const { factory, args, cli } = commandsOn({});
+  assert.match(cli('run', '--project', 'nope').stderr, /No project yet/);
+  // The dashboard's port may be taken by a real factory; `run` only warns then.
+  const child = spawn('node', args(['run']));
+  const seen = { out: '' };
+  child.stdout.on('data', (chunk) => (seen.out += String(chunk)));
+  const exited = new Promise((resolve) => child.on('exit', resolve));
+  const until = async (what: () => boolean): Promise<void> => {
+    while (!what()) await new Promise((resolve) => setTimeout(resolve, 50));
+  };
+  try {
+    await until(() => existsSync(join(factory.root, 'runtime.json')));
+    Object.entries(both).forEach(([id, project]) => {
+      mkdirSync(projectPaths(factory, id).work, { recursive: true });
+      pause(projectPaths(factory, id), 'not yet');
+      saveProject(factory, id, project);
+    });
+    await until(() => /\[learn-language\] held/.test(seen.out) && /\[film-search\] paused .*can't run yet/.test(seen.out));
+    assert.equal(child.exitCode, null);
+    assert.match(cli('status').stdout, /Factory process: running[^]*Factory running time: /);
+    assert.match(cli('costs').stdout, /Factory running time of film-search: [^]*Factory running time in total: /);
+  } finally {
+    child.kill('SIGINT');
+  }
+  assert.equal(await exited, 130);
+  [factory.root, ...Object.keys(both).map((id) => projectPaths(factory, id).work)].forEach((work) => assert.equal(readRuntime({ work }).length, 1, work));
 });
 
 test('with two projects, watch follows both and names the project on every line', { timeout: 30_000 }, async () => {

@@ -6,41 +6,28 @@ import { currentHold, pause, resume } from './checkpoints.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import type { Config, Factory, Paths, PrKind, RewriteConfig } from './config.ts';
+import type { Config, Factory, Paths, PrKind } from './config.ts';
 import { loadFactory } from './config.ts';
 import { hasOldLayout, importInstallation } from './import.ts';
 import { loadProject, projectIds, projectPaths, selectProjects } from './projects.ts';
-import { diskPauseOf, waitForDisk } from './disk.ts';
+import { waitForDisk } from './disk.ts';
 import { installPermissions } from './permissions.ts';
 import { checkoutPr, ensureBranch, exposeLegacy, hasClones, prepareWorkspace, syncBranch } from './git.ts';
 import type { Pr } from './github.ts';
-import { block, comment, merge, openPrs, prState, mergeable, retarget } from './github.ts';
+import { comment, merge, openPrs, mergeable, retarget } from './github.ts';
 import { runGates } from './gates.ts';
 import { describeEvent, runAgent } from './opencode.ts';
-import { allEntries, costReport, itemCost, quotaNow, quotaPauseOf, readLedger, sumQuota, usd } from './costs.ts';
+import { allEntries, costReport, itemCost, quotaNow, readLedger, sumQuota, usd } from './costs.ts';
 import type { CostMeta } from './costs.ts';
 import { percent, windowLabel } from './quota.ts';
 import { LEGACY_AWARE, itemOf, prKind } from './pr.ts';
-import { must, sleep } from './sh.ts';
-import type { Pause, Slots } from './slots.ts';
-import { pausingSlots, sessionSlots } from './slots.ts';
+import { sessionSlots } from './slots.ts';
 import type { State } from './state.ts';
 import { journal, journalPause, loadState, saveState } from './state.ts';
+import type { Ctx, Outcome } from './supervisor.ts';
+import { cycleSafely, hold, openCtx, projectLoop, stop, supervise } from './supervisor.ts';
 import { serveUi } from './ui.ts';
-import { duration, readRuntime, totalRuntime, trackRuntime } from './runtime.ts';
-
-type Outcome = 'continue' | 'blocked' | 'held' | 'done';
-
-type Ctx = {
-  factory: Factory;
-  config: RewriteConfig;
-  paths: Paths;
-  state: State;
-  /** The session slots all projects share; at a quota limit or with low disk space, this project's sessions wait. */
-  slots: Slots;
-  /** Whether this process has brought the project's clones up to date. */
-  prepared: boolean;
-};
+import { duration, factoryRuntime, readRuntime, runningTime, runtimeTracker, startFactoryRuntime } from './runtime.ts';
 
 const branchRule = (branch: string): string =>
   `All work happens on the branch \`${branch}\`. Create your branch from \`origin/${branch}\` and open pull requests against it (\`gh pr create --base ${branch}\`). Never commit to, push to or open pull requests against any other branch.`;
@@ -69,15 +56,6 @@ const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: s
     state: ctx.paths.state,
     slots: ctx.slots,
   });
-};
-
-const stop = (ctx: Ctx, pr: Pr | null, reason: string): Outcome => {
-  const url = pr
-    ? block(ctx.config.target.repo, pr, reason, ctx.paths.target)
-    : must('gh', ['issue', 'create', '--repo', ctx.config.target.repo, '--title', 'Factory stopped', '--body', `${reason}\n\nRun \`npm run factory -- unblock --project ${ctx.config.id}\` after fixing it.`], ctx.paths.work);
-  ctx.state.blocked = { pr: pr?.number ?? 0, url, reason, since: new Date().toISOString() };
-  journal(ctx.paths.state, 'blocked', { pr: pr?.number, reason });
-  return 'blocked';
 };
 
 const expectPr = (ctx: Ctx, prefix: string, stage: string): Outcome => {
@@ -178,20 +156,8 @@ const installFactoryFiles = (ctx: Ctx): void => {
 };
 
 const cycle = async (ctx: Ctx): Promise<Outcome> => {
-  const { config, paths, state } = ctx;
+  const { config, paths } = ctx;
   const repo = config.target.repo;
-
-  // Until the clones are ensured below, commands run in paths.work: paths.target may be missing.
-  if (state.blocked) {
-    const errorBlockExpired = state.blocked.pr === 0 && Date.now() - Date.parse(state.blocked.since) > config.budget.errorRetryMinutes * 60_000;
-    const stillBlocked = state.blocked.pr === 0 ? !errorBlockExpired : prState(repo, state.blocked.pr, paths.work) === 'OPEN';
-    if (stillBlocked) return 'blocked';
-    journal(paths.state, 'unblocked', { pr: state.blocked.pr });
-    state.blocked = null;
-  }
-
-  const paused = currentHold(config, paths, null);
-  if (paused) return hold(ctx, paused);
 
   // Before anything else touches the target: without its own .git, git would act on the factory's checkout around it.
   if (!ctx.prepared || !hasClones(paths)) {
@@ -265,27 +231,6 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   return expectPr(ctx, `${item.changeId} - archive`, `archive:${item.id}`);
 };
 
-/** Journals a hold once (not on every poll, but again after re-cloning) and tells the loop to wait for `resume`. */
-const hold = (ctx: Ctx, h: { id: string; reason: string }): Outcome => {
-  const last = readJournal(ctx.paths, 50).reverse().find((e) => e.event === 'held' || e.event === 'resumed' || e.event === 'cloning');
-  if (!(last?.event === 'held' && last.checkpoint === h.id)) {
-    journal(ctx.paths.state, 'held', { checkpoint: h.id, reason: h.reason });
-  }
-  return 'held';
-};
-
-const minutes = (hhmm: string): number => {
-  const [h, m] = hhmm.split(':').map(Number);
-  return h * 60 + m;
-};
-
-const inWindow = (config: Config, now = new Date()): boolean => {
-  if (!config.schedule) return true;
-  const t = now.getHours() * 60 + now.getMinutes();
-  const [start, end] = [minutes(config.schedule.windowStart), minutes(config.schedule.windowEnd)];
-  return start <= end ? t >= start && t < end : t >= start || t < end;
-};
-
 const withLock = async <T>({ root, lock }: Factory, fn: () => Promise<T>): Promise<T> => {
   mkdirSync(root, { recursive: true });
   const pid = lockedPid({ lock });
@@ -296,65 +241,6 @@ const withLock = async <T>({ root, lock }: Factory, fn: () => Promise<T>): Promi
   } finally {
     rmSync(lock, { force: true });
   }
-};
-
-const cycleSafely = (ctx: Ctx): Promise<Outcome> =>
-  cycle(ctx).then(
-    (o) => {
-      ctx.state.fixAttempts.errors = 0;
-      return o;
-    },
-    (e: unknown) => {
-      journal(ctx.paths.state, 'cycle-error', { error: String(e) });
-      const errors = (ctx.state.fixAttempts.errors ?? 0) + 1;
-      ctx.state.fixAttempts.errors = errors;
-      return errors > ctx.config.budget.maxFixAttempts
-        ? stop(ctx, null, `The orchestrator failed ${errors} times in a row:\n\n\`\`\`\n${String(e).slice(0, 3000)}\n\`\`\``)
-        : ('continue' as Outcome);
-    },
-  );
-
-const msUntil = (hhmm: string, now = new Date()): number => {
-  const [h, m] = hhmm.split(':').map(Number);
-  const next = new Date(now);
-  next.setHours(h, m, 0, 0);
-  if (next <= now) next.setDate(next.getDate() + 1);
-  return next.getTime() - now.getTime();
-};
-
-/** Why the factory should wait before the next cycle, if it should: schedule window or subscription quota. */
-const pauseReason = (ctx: Ctx): Pause | null => {
-  const { config } = ctx;
-  if (config.schedule && !inWindow(config)) {
-    return { ms: msUntil(config.schedule.windowStart), reason: `outside the schedule window (${config.schedule.windowStart}-${config.schedule.windowEnd})` };
-  }
-  return quotaPauseOf(ctx.factory, config);
-};
-
-const HOLD_POLL_MS = 10_000;
-
-/** Runs until the backlog is done. Waits out blocks, the schedule window and exhausted quota instead of exiting. */
-const runForever = async (ctx: Ctx): Promise<Outcome> => {
-  for (;;) {
-    ctx.state = loadState(ctx.paths.state);
-    const pause = pauseReason(ctx);
-    if (pause) {
-      journalPause(ctx.paths.state, pause);
-      await sleep(pause.ms);
-      continue;
-    }
-    const outcome = await cycleSafely(ctx);
-    saveState(ctx.paths.state, ctx.state);
-    if (outcome === 'done') return outcome;
-    if (outcome === 'blocked') await sleep(ctx.config.budget.blockedPollMinutes * 60_000);
-    if (outcome === 'held') await sleep(HOLD_POLL_MS);
-  }
-};
-
-/** Time counts up to now only for the project the running process works on: its last span is refreshed every 30 seconds. */
-const runningTime = (paths: Paths): number => {
-  const runs = readRuntime(paths);
-  return totalRuntime(runs, lockedPid(paths) !== null && Date.now() - (runs.at(-1)?.last ?? 0) < 120_000);
 };
 
 /**
@@ -382,7 +268,7 @@ const status = ({ config, paths, state }: Opened): void => {
   if (last) console.log(`Last event: ${JSON.stringify(last)}`);
   const ledger = readLedger(paths.costs);
   console.log(`Cost: ${usd(ledger.reduce((n, e) => n + e.apiCost, 0))} API-equivalent over ${ledger.length} agent runs (npm run factory -- costs)`);
-  console.log(`Running time: ${duration(runningTime(paths))}`);
+  console.log(`Running time: ${duration(runningTime(readRuntime(paths), lockedPid(paths)))}`);
   console.log(`Blocked: ${state.blocked ? `${state.blocked.url} - ${state.blocked.reason.split('\n')[0]}` : 'no'}`);
   console.log(`Held: ${held ? `${held.id} - ${held.reason} Resume with \`npm run factory -- resume --project ${config.id}\`.` : 'no'}`);
 };
@@ -401,6 +287,7 @@ const statusOf = (factory: Factory, ids: string[]): void => {
   });
   const pid = lockedPid(factory);
   console.log(`Factory process: ${pid ? `running (pid ${pid})` : 'not running'}`);
+  console.log(`Factory running time: ${duration(runningTime(factoryRuntime(factory), pid))}`);
   // The subscription is shared, so the newest reading of any project counts.
   console.log(`Subscription quota now: ${quotaNow(allEntries(factory))}`);
 };
@@ -442,11 +329,6 @@ const openProject = (factory: Factory, id: string): Opened => {
   return { config, paths, state: loadState(paths.state) };
 };
 
-const asRewrite = (config: Config): RewriteConfig => {
-  if (config.workflow !== 'rewrite') throw new Error(`Project \`${config.id}\` has the workflow \`${config.workflow}\`, which this version can't run yet.`);
-  return config;
-};
-
 /** Only `run` and `once` import an old installation, because only they hold the lock. */
 const assertImported = (factory: Factory): void => {
   if (!hasOldLayout(factory) && existsSync(factory.projects)) return;
@@ -455,6 +337,31 @@ const assertImported = (factory: Factory): void => {
     pid
       ? `The running factory (pid ${pid}) is an earlier version. To use this command and the dashboard, restart it: Ctrl+C in its terminal, then \`npm run factory -- run\`.`
       : 'The project is not set up in its own directory yet. Start the factory once with `npm run factory -- run`; that does it.',
+  );
+};
+
+/** Works on all projects, or only on the wanted one, and serves the dashboard, until the process is stopped. */
+const runAll = async (factory: Factory, wanted: string | undefined): Promise<never> => {
+  importInstallation(factory);
+  // Without any project yet, the other commands can tell this from an earlier version's work directory.
+  mkdirSync(factory.projects, { recursive: true });
+  if (wanted !== undefined) selectProjects(factory, wanted, false);
+  const works = (id: string): boolean => wanted === undefined || id === wanted;
+  startFactoryRuntime(factory);
+  const track = runtimeTracker();
+  track({ work: factory.root });
+  serveUi(factory, works);
+  const slots = sessionSlots(factory.maxParallelSessions);
+  return supervise(
+    () => projectIds(factory).filter(works),
+    async (id) => {
+      const stopTracking = track(projectPaths(factory, id));
+      try {
+        await projectLoop(factory, id, slots, cycle);
+      } finally {
+        stopTracking();
+      }
+    },
   );
 };
 
@@ -471,21 +378,16 @@ const main = async (): Promise<void> => {
   }
   const factory = loadFactory(configFile);
 
-  if (command === 'run' || command === 'once') {
+  if (command === 'run') return withLock(factory, () => runAll(factory, options.project));
+
+  if (command === 'once') {
     await withLock(factory, async () => {
       importInstallation(factory);
       const [id] = selectProjects(factory, options.project, false);
-      const { config, paths, state } = openProject(factory, id);
-      const slots = pausingSlots(sessionSlots(factory.maxParallelSessions), () => quotaPauseOf(factory, config) ?? diskPauseOf(factory));
-      const ctx: Ctx = { factory, config: asRewrite(config), paths, state, slots, prepared: false };
-      if (command === 'run') {
-        trackRuntime(paths);
-        serveUi(factory);
-      }
-      const outcome = command === 'once'
-        ? await cycleSafely(ctx).then((o) => { saveState(paths.state, ctx.state); return o; })
-        : await runForever(ctx);
-      journal(paths.state, 'run-finished', { outcome });
+      const ctx = openCtx(factory, id, sessionSlots(factory.maxParallelSessions));
+      const outcome = await cycleSafely(ctx, cycle);
+      saveState(ctx.paths.state, ctx.state);
+      journal(ctx.paths.state, 'run-finished', { outcome });
     });
     process.exit(process.exitCode ?? 0);
   }
@@ -505,8 +407,12 @@ const main = async (): Promise<void> => {
   if (command === 'costs') {
     const all = ids.map((id) => ({ id, paths: projectPaths(factory, id) }));
     all.forEach(({ id, paths }) =>
-      console.log(`Factory running time${ids.length > 1 ? ` of ${id}` : ''}: ${duration(runningTime(paths))} over ${readRuntime(paths).length} runs`),
+      console.log(`Factory running time${ids.length > 1 ? ` of ${id}` : ''}: ${duration(runningTime(readRuntime(paths), lockedPid(paths)))} over ${readRuntime(paths).length} runs`),
     );
+    if (ids.length > 1) {
+      const runs = factoryRuntime(factory);
+      console.log(`Factory running time in total: ${duration(runningTime(runs, lockedPid(factory)))} over ${runs.length} runs`);
+    }
     console.log(costReport(Object.fromEntries(all.map(({ id, paths }) => [id, readLedger(paths.costs)]))));
     return;
   }
@@ -521,7 +427,7 @@ const main = async (): Promise<void> => {
   }
 
   if (command === 'reset') {
-    asRewrite(config);
+    if (config.workflow !== 'rewrite') throw new Error(`Starting over isn't possible yet for a project with the workflow \`${config.workflow}\`.`);
     const plan = resetPlan(config, paths);
     console.log(`Project: ${id}`);
     console.log(describePlan(plan, paths));

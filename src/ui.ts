@@ -18,7 +18,7 @@ import { loadProject, projectIds } from './projects.ts';
 import { loadState } from './state.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
-import { readRuntime, totalRuntime } from './runtime.ts';
+import { factoryRuntime, readRuntime, runningTime } from './runtime.ts';
 
 /** Caches a slow lookup (git, GitHub, OpenCode API) for a while, keeping the last good value on errors. */
 const cached = <T>(ms: number, fn: () => T): (() => T | null) => {
@@ -93,7 +93,7 @@ type Answer = (method: string | undefined, action: string, query: URLSearchParam
 
 type Api = { answer: Answer; overview: () => { summary: Summary; ledger: CostEntry[] } };
 
-const projectApi = (config: Config, paths: Paths): Api => {
+const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
   const pricing = config.pricing ?? {};
   const progress = cached(30_000, () => readProgress(paths.target, config.target.branch));
   const prs = cached(30_000, () =>
@@ -119,7 +119,7 @@ const projectApi = (config: Config, paths: Paths): Api => {
     const finished = new Set(ledger.map((e) => e.sessionID));
     const journal = readJournal(paths, 300);
     const { blocked } = loadState(paths.state);
-    const pid = lockedPid(paths);
+    const pid = worked ? lockedPid(paths) : null;
     const hold = currentHold(config, paths, progress());
     const newest = logFiles(paths).at(-1);
     const newestSession = newest ? sessionOf(join(paths.logs, newest)) : null;
@@ -170,7 +170,7 @@ const projectApi = (config: Config, paths: Paths): Api => {
       bottlenecks: bottlenecks(),
       costs: {
         total: ledger.reduce((n, e) => n + e.apiCost, 0),
-        runtimeMs: totalRuntime(readRuntime(paths), pid !== null),
+        runtimeMs: runningTime(readRuntime(paths), pid),
         runtimeRuns: readRuntime(paths).length,
         agentMs: ledger.reduce((n, e) => n + (e.durationMs ?? 0), 0),
         billed: ledger.reduce((n, e) => n + e.reportedCost, 0),
@@ -240,8 +240,11 @@ const projectApi = (config: Config, paths: Paths): Api => {
   };
 };
 
-/** The dashboard of all projects, not listening yet. Projects are looked up per request, so new ones appear without a restart. */
-export const uiServer = (factory: Factory): Server => {
+/**
+ * The dashboard of all projects, not listening yet. Projects are looked up per request, so new ones
+ * appear without a restart. `works`: whether the running factory works on a project (not if it was started for another one).
+ */
+export const uiServer = (factory: Factory, works: (id: string) => boolean = () => true): Server => {
   const apis = new Map<string, { key: string; api: Api }>();
   /** Keeps a project's API, with its cached lookups, until its configuration changes. */
   const apiOf = (id: string): Api => {
@@ -249,7 +252,7 @@ export const uiServer = (factory: Factory): Server => {
     const key = JSON.stringify(config);
     const known = apis.get(id);
     if (known?.key === key) return known.api;
-    const api = projectApi(config, paths);
+    const api = projectApi(config, paths, works(id));
     apis.set(id, { key, api });
     return api;
   };
@@ -266,7 +269,7 @@ export const uiServer = (factory: Factory): Server => {
   const answer = (req: IncomingMessage): Reply => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/') return { status: 200, type: 'text/html; charset=utf-8', body: readFileSync(join(factory.dir, 'ui/index.html'), 'utf8') };
-    if (url.pathname === '/api/projects') return json(overviewOf(projectIds(factory).map(overviewEntry)));
+    if (url.pathname === '/api/projects') return json(overviewOf(projectIds(factory).map(overviewEntry), runningTime(factoryRuntime(factory), lockedPid(factory))));
     const [, id, action] = /^\/api\/projects\/([^/]+)\/([^/]+)$/.exec(url.pathname) ?? [];
     if (!id) return NOT_FOUND;
     // A custom header can't be sent cross-origin without a preflight this server never answers,
@@ -291,8 +294,8 @@ export const uiServer = (factory: Factory): Server => {
   });
 };
 
-export const serveUi = (factory: Factory): void => {
-  uiServer(factory)
+export const serveUi = (factory: Factory, works?: (id: string) => boolean): void => {
+  uiServer(factory, works)
     .on('error', (e) => console.warn(`[factory] dashboard not started on ${HOST}:${PORT}: ${e.message}`))
     .listen(PORT, HOST, () => console.log(`[factory] dashboard on http://${HOST}:${PORT}`));
 };

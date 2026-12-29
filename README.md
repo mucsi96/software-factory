@@ -43,7 +43,7 @@ is a gate pipeline that fails closed.
         │
         ├─ all pass ──► orchestrator merges (always a merge commit, never squash or rebase), deletes the branch, next stage starts in a new session
         └─ fail ──────► findings posted on the PR ─► `fix` session (max 3) ─► gates again
-                         └─ still failing ─► PR labelled factory:blocked + issue, factory stops
+                         └─ still failing ─► PR labelled factory:blocked + issue, project stops
 ```
 
 - **One repository, two branches.** On its first run the factory creates `rewrite` from `main`
@@ -99,15 +99,17 @@ is a gate pipeline that fails closed.
   the branch (a merge commit, never a rebase or force push) and resolves the conflicts, keeping
   the already-merged behavior. This counts as a fix attempt; then the PR is gated as usual.
 - **Fail closed, stop loudly.** A gate that can't verify something fails. When fixes run out, the
-  factory labels the PR, opens an issue (GitHub notifies you) and stops. Merge or close that PR
-  (after fixing it yourself if you like), and the next run continues.
+  factory labels the PR, opens an issue (GitHub notifies you) and stops work on that project. Merge or close that PR
+  (after fixing it yourself if you like), and it continues.
 
 ## Cost tracking
 
-**Running time.** `run` records how long the factory process runs in the project's
-`runtime.json` (one span per run, refreshed every 30 seconds and on exit). The dashboard shows the total next to the API cost
-(hover for how much of it agents were busy), `status` and `costs` print it, and every agent run in
-the ledger records its own duration.
+**Running time.** `run` records how long it works on each project in the project's `runtime.json`,
+and how long the factory runs in total in `work/runtime.json` (one span per run, refreshed every 30
+seconds and on exit). Projects run side by side, so theirs add up to more than the total. The dashboard
+shows the total in the overview and a project's time on its page, next to the API cost (hover for how
+much of it agents were busy). `status` and `costs` print both, and every agent run in the ledger records
+its own duration.
 
 After every OpenCode session (stage, gate, fix, including failed or timed-out attempts), the
 factory reads the session and all of its subagent sessions from the OpenCode API. It appends one
@@ -233,7 +235,31 @@ The very first `run` creates it from the same fields in `factory.json`, with `pr
 From then on `project.json` counts, and those fields in `factory.json` are ignored. All other settings
 in `factory.json` but `maxParallelSessions` and `minFreeDiskGb`, which all projects share, are
 defaults: to change one for the project only, add it to `project.json` (for example
-`"budget": { "maxFixAttempts": 5 }`; objects are merged by key, lists are replaced). This version works on one project at a time: with several, `run` needs `--project <id>`.
+`"budget": { "maxFixAttempts": 5 }`; objects are merged by key, lists are replaced).
+
+### Several projects
+
+The factory works on all projects in `work/projects/` at the same time, each in its own loop with its own
+clone, state, history and cost. Within one project, work stays sequential: one session and one pull
+request at a time. While one project waits for CI, another one's agent works.
+
+To add one, create `work/projects/<id>/project.json` with the content above, for another repository. The
+ID is lowercase kebab-case. A running factory finds it within seconds and starts working on it. To have it
+wait for you first, create `work/projects/<id>/checkpoints.json` before `project.json`, with
+`{ "pause": { "since": "2027-01-01T00:00:00Z", "reason": "Not started yet." } }`, and resume it when you
+are ready. This version runs only the `rewrite` workflow.
+
+The projects share:
+
+- the **limit on parallel sessions**, `maxParallelSessions` (2). Every project also needs memory for its
+  builds and its test pod; set it to 1 to let the projects take turns;
+- the **subscription quota**: when a window reaches its limit, all of them wait;
+- the **disk**: each clone with its build caches can take tens of GB. See `minFreeDiskGb` below.
+
+Nothing else is shared. A project that is blocked, held, paused, failing or done doesn't stop the others,
+and its issue is opened in its own repository. Git and GitHub commands run one at a time in the factory's
+process, so they can delay other projects by seconds. A project whose `project.json` can't be used waits,
+with the reason on the dashboard, until you have corrected it.
 
 ### Upgrading from a version without projects
 
@@ -269,7 +295,7 @@ tmux new -s factory          # a new tmux session named "factory"
 npm run factory -- run       # inside it
 ```
 
-That's all: it works through the whole backlog by itself, one stage after another, and serves the
+That's all: it works through the backlog of every project by itself, one stage after another, and serves the
 [dashboard](#dashboard) on http://localhost:4545 from the same process.
 
 | To | Do |
@@ -281,20 +307,24 @@ That's all: it works through the whole backlog by itself, one stage after anothe
 | Start it again | in the session: `npm run factory -- run` |
 | Close the tmux session too | `exit` in it, or `tmux kill-session -t factory` |
 
-`Ctrl+C` kills the current agent session. The next `run` resumes from the repository's state;
-nothing is lost but the interrupted session's work. Nothing starts the factory by itself: after a
+`Ctrl+C` kills the running agent sessions. The next `run` resumes every project from its repository's
+state; nothing is lost but the interrupted sessions' work, and a paused project stays paused. Nothing starts the factory by itself: after a
 reboot the tmux session is gone, and you start it again as above.
 
 At most `maxParallelSessions` (2, in `factory.json`) agent sessions run at the same time. Another one
 waits for a free session, first come, first served. The wait before a retry and the wait for CI don't
-count. This version works on one project at a time, so nothing waits yet.
+count.
 
-It doesn't exit to wait for something:
+In the terminal, every line starts with the ID of its project; `[factory]` is the process itself.
+
+It doesn't exit to wait for something. Except for the quota and the disk, only the project concerned waits:
 
 - **Blocked** (a PR still fails after its fix attempts): it labels the PR, opens an issue and checks
   every `blockedPollMinutes` (5). Fix the PR by hand and merge it, or close it, and the factory
   carries on by itself. If the orchestrator itself keeps failing (network, GitHub), it opens an issue
-  and retries after `errorRetryMinutes` (60).
+  and retries after `errorRetryMinutes` (60), or after `blockedPollMinutes` if it can't open the issue either.
+- **Done**: when a backlog is complete, the project is shown as done. The factory looks for new items on
+  the work branch every `blockedPollMinutes` and continues if you add some.
 - **Subscription quota**: before each cycle and each agent session it checks the latest Claude
   readings of all projects. When a window reaches its `pauseAtQuota` limit (5h at 95%, weekly at 90%),
   no new session starts until that window resets. Running sessions finish.
@@ -305,7 +335,7 @@ It doesn't exit to wait for something:
 - **Schedule** (optional): set `schedule` to `{ "windowStart": "22:00", "windowEnd": "07:00" }`
   to work only at night. It then waits for the window instead of stopping. `null` means always.
 
-It exits only when the backlog is complete.
+It runs until you stop it, also when every project is done or there is none yet.
 
 ### Checkpoints, pausing and intervening
 
@@ -317,18 +347,21 @@ The factory is meant to run unattended, but you can steer it at any time.
   built), `inventory` (the backlog is merged) or a backlog item ID such as `F01` (that item is
   archived: a good moment to review the first real feature). The process keeps running while held.
 - **Pause** any time with the dashboard's **Pause** button or `npm run factory -- pause [reason]`.
-  The running agent session finishes; the factory stops before the next one.
+  The running agent session finishes; the project stops before the next one, also when that one is already
+  waiting for a free session, for the quota or for disk space. If that is in the middle of a pull request's
+  gates, they start over on resume.
 - **Resume** with the dashboard's **Resume** button or `npm run factory -- resume`. It works whether
   or not the factory is running; held, it continues within seconds.
 
-While it is held (or stopped), you can change:
+While a project is held (or the factory is stopped), you can change:
 
 | What | Where | Takes effect |
 | --- | --- | --- |
 | Project skills, `AGENTS.md`, `openspec/config.yaml`, specs, the backlog (reorder, edit, skip with `[-]`) | the `rewrite` branch: push, or merge your own PR | the next session |
 | The factory's agents and skills | `.opencode/agents/`, `.opencode/skills/` | the next session |
 | Gate scripts, leak terms, firewall permissions, workflow template | `gates/`, `templates/` | the next cycle |
-| `factory.json`, `project.json` | here, `work/projects/<id>/` | the next `run` (restart it) |
+| `project.json` | `work/projects/<id>/` | the next cycle |
+| `factory.json` | here | the next `run` (restart it) |
 
 And while it runs:
 
@@ -354,7 +387,7 @@ branch name (`rewrite`) to confirm:
 - clears the factory state and the checkpoints, and cleans the local checkout.
 
 It refuses while an agent session runs: pause first and wait until the factory is held, or stop
-it. A running factory stays paused after the reset; resume it to begin. Stopped, the next `run`
+it. In a running factory, the project stays paused after the reset; resume it to begin. Stopped, the next `run`
 recreates `rewrite` from `main` with an empty tree. If branch protection prevents deleting
 `rewrite`, the reset stops with that error; lift it, start over, and protect the new branch again.
 
@@ -364,7 +397,7 @@ Open **http://localhost:4545** while `run` is running, or start it alone with `n
 ui` to look at the factory while it's stopped. It refreshes by itself.
 
 It opens with an **overview**: a card per project with its state, current item and step, progress and
-cost, and above them the total cost, the sessions running now and the subscription quota, which all
+cost, and above them the total cost and running time, the sessions running now and the subscription quota, which all
 projects share. Projects that need you come first: blocked ones with the reason and a link to the
 issue, projects whose `project.json` can't be used, then those waiting at a checkpoint. The tab title
 says so too.
@@ -426,13 +459,13 @@ buttons can pause, resume and reset the factory, so don't expose it publicly.
 ### Commands
 
 Every command but `ui` works on projects and takes `--project <id>`. With one project you can leave it
-out. With several, `status`, `costs` and `watch` then cover all of them, and every other command
+out. With several, `run`, `status`, `costs` and `watch` then cover all of them, and every other command
 refuses, changes nothing and lists the project IDs.
 
 | Command | What it does |
 | --- | --- |
-| `npm run factory -- run` | The factory, with the dashboard. Works on one project; the dashboard shows all. |
-| `npm run factory -- status` | Per project: bootstrap stages, backlog progress, current change and tasks, open factory PRs, last event, cost, running time, blocked and held state. Then whether the factory is running, and the shared quota. Read-only, safe while it runs. |
+| `npm run factory -- run` | The factory, with the dashboard. Works on all projects, or with `--project` only on that one; the others are then shown as stopped. |
+| `npm run factory -- status` | Per project: bootstrap stages, backlog progress, current change and tasks, open factory PRs, last event, cost, running time, blocked and held state. Then whether the factory is running, its total running time, and the shared quota. Read-only, safe while it runs. |
 | `npm run factory -- ui` | Only the dashboard, with all projects, for when the factory isn't running. |
 | `npm run factory -- watch` | Follows the current agent session live in the terminal. With several projects, every line names its project. |
 | `npm run factory -- costs` | The cost report (see [Cost tracking](#cost-tracking)), over all projects with a table per project, or for one. |
@@ -452,11 +485,13 @@ session list).
 ```
 factory.json                  the limit on parallel sessions; defaults for projects: models, prices, budget, schedule, checkpoints, gates per PR kind;
                               and the rewrite (repos, product) that the first run turns into a project
-src/factory.ts                orchestrator: cycle, stages, gating, merge or fix or block, holds
+src/factory.ts                the commands, and a project's cycle: stages, gating, merge or fix
+src/supervisor.ts             one loop per project, what each waits for, and how errors stay within one
 src/{config,projects}.ts      the project model: project.json over the defaults, validation, paths
 src/import.ts                 moves the files of earlier versions into their project
 src/slots.ts                  the limit on parallel agent sessions, first in, first out
 src/permissions.ts            the generated opencode.jsonc: other projects denied, the firewall for rewrites
+src/runtime.ts                running time per project and in total
 src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report
 src/quota.ts                  the shared subscription quota: what is charged already, and the pause at a limit

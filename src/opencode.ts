@@ -4,7 +4,7 @@ import type { CostMeta, Price } from './costs.ts';
 import { recordSession, usd } from './costs.ts';
 import { run, runLogged, sleep } from './sh.ts';
 import type { Slots } from './slots.ts';
-import { journal, journalPause } from './state.ts';
+import { journal, journalPause, projectOf } from './state.ts';
 
 export type Verdict = {
   verdict: 'pass' | 'fail';
@@ -109,8 +109,9 @@ export const runAgent = async (spec: AgentRun): Promise<string> => {
     stopTestPod(spec.cwd);
     const started = Date.now();
     const log = join(spec.logs, `${new Date().toISOString().replaceAll(':', '-')}-${spec.agent}.jsonl`);
-    const label = spec.agent.replace(/^factory-/, '');
-    console.log(`[factory] ${spec.agent} started (log: ${log})`);
+    const project = projectOf(spec.state);
+    const label = `${project} ${spec.agent.replace(/^factory-/, '')}`;
+    console.log(`[${project}] ${spec.agent} started (log: ${log})`);
     const { code, timedOut } = await runLogged('opencode', args, spec.cwd, log, spec.timeoutMinutes * 60_000, (line) => {
       const text = describeEvent(line);
       if (text) console.log(`  [${label}] ${text}`);
@@ -118,7 +119,7 @@ export const runAgent = async (spec: AgentRun): Promise<string> => {
     const sessionID = sessionIdFrom(log);
     if (sessionID) {
       const cost = recordSession(spec.costs, spec.cwd, spec.costs.pricing, { sessionID, agent: spec.agent, title: spec.title, meta: spec.meta, chainGapMinutes: spec.costs.chainGapMinutes, durationMs: Date.now() - started });
-      console.log(`[factory] ${spec.agent} ${sessionID}: ${usd(cost.apiCost)} API-equivalent (${cost.sessions.length} sessions)`);
+      console.log(`[${project}] ${spec.agent} ${sessionID}: ${usd(cost.apiCost)} API-equivalent (${cost.sessions.length} sessions)`);
     }
     return { code, timedOut, log };
   };

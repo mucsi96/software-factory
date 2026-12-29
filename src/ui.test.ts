@@ -45,6 +45,7 @@ const cost = (sessionID: string, apiCost: number): CostEntry => ({
 const withDashboard = async (
   projects: Record<string, Project>,
   fn: (d: { factory: ReturnType<typeof loadFactory>; call: (path: string, init?: RequestInit) => Promise<Response>; raw: (path: string) => Promise<number> }) => Promise<void>,
+  works?: (id: string) => boolean,
 ): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-ui-'));
   writeFileSync(join(dir, 'factory.json'), JSON.stringify({ workDir: 'work', ...defaults }));
@@ -58,7 +59,7 @@ const withDashboard = async (
     writeFileSync(join(paths.work, 'journal.jsonl'), `${JSON.stringify({ at: '2026-12-29T10:00:00.000Z', event: 'implement', item: `${id}-item` })}\n`);
     writeFileSync(paths.costs, `${JSON.stringify(cost(id, i + 1))}\n`);
   });
-  const server = uiServer(factory);
+  const server = uiServer(factory, works);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   try {
@@ -85,7 +86,7 @@ test('the project list names every project, also one added later or with an unus
     const [film, language] = await list();
     assert.deepEqual([film.id, film.workflow, film.repo, film.branch, film.cost], ['film-search', 'goal', 'o/film-tracker', 'factory/film-search', 1]);
     assert.deepEqual([language.id, language.workflow, language.repo, language.branch, language.cost], ['learn-language', 'rewrite', 'o/learn-language', 'rewrite', 2]);
-    assert.deepEqual((await overview()).totals, { cost: 3, sessions: 0, quotaUsed: {}, quotaNow: [] });
+    assert.deepEqual((await overview()).totals, { cost: 3, runtimeMs: 0, sessions: 0, quotaUsed: {}, quotaNow: [] });
 
     saveProject(factory, 'another', { ...goal, target: { ...goal.target, repo: 'o/another' } });
     writeFileSync(join(factory.projects, 'film-search/project.json'), '{"workflow":"goal"}');
@@ -104,7 +105,7 @@ test('the project list names every project, also one added later or with an unus
   }));
 
 test('without projects, the list is empty', () =>
-  withDashboard({}, async ({ call }) => assert.deepEqual(await (await call('/api/projects')).json(), { projects: [], totals: { cost: 0, sessions: 0, quotaUsed: {}, quotaNow: [] } })));
+  withDashboard({}, async ({ call }) => assert.deepEqual(await (await call('/api/projects')).json(), { projects: [], totals: { cost: 0, runtimeMs: 0, sessions: 0, quotaUsed: {}, quotaNow: [] } })));
 
 test('every project has its own state, logs and feed', () =>
   withDashboard(two, async ({ call }) => {
@@ -148,6 +149,28 @@ test('the overview counts running sessions and puts a blocked project first with
     const [first, second] = (await overview()).projects;
     assert.deepEqual([first.id, first.phase, first.reason, first.issue], ['learn-language', 'blocked', 'Still failing', 'https://github.com/o/learn-language/issues/8']);
     assert.deepEqual([second.id, second.phase, second.needsOwner], ['film-search', 'working', false]);
+  }));
+
+test('a project the factory was not started for is stopped', () =>
+  withDashboard(two, async ({ factory, call }) => {
+    writeFileSync(factory.lock, String(process.pid));
+    const { projects, totals } = (await (await call('/api/projects')).json()) as { projects: ProjectSummary[]; totals: Overview['totals'] };
+    assert.deepEqual(projects.map((p) => [p.id, p.phase]), [['film-search', 'working'], ['learn-language', 'stopped']]);
+    assert.equal(totals.sessions, 1);
+  }, (id) => id === 'film-search'));
+
+test('running time is shown per project and in total', () =>
+  withDashboard(two, async ({ factory, call }) => {
+    const total = async () => ((await (await call('/api/projects')).json()) as Overview).totals.runtimeMs;
+    const runs = (dir: string, ...spans: [number, number][]) => writeFileSync(join(dir, 'runtime.json'), JSON.stringify({ runs: spans.map(([start, last]) => ({ start, last })) }));
+    runs(projectPaths(factory, 'film-search').work, [0, 60_000]);
+    runs(projectPaths(factory, 'learn-language').work, [100_000, 130_000]);
+    // Before the factory's own runs were recorded, its projects ran one after the other.
+    assert.equal(await total(), 90_000);
+    runs(factory.root, [0, 100_000]);
+    assert.equal(await total(), 100_000);
+    const state = (await (await call('/api/projects/film-search/state')).json()) as { costs: { runtimeMs: number } };
+    assert.equal(state.costs.runtimeMs, 60_000);
   }));
 
 test('a project in the queue runs no session, even if its last log looks unfinished', () =>
