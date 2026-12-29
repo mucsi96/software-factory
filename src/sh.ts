@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 
@@ -14,13 +14,24 @@ export const run = (cmd: string, args: readonly string[], cwd: string, env: Reco
   return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? String(r.error ?? '') };
 };
 
+const failure = (cmd: string, args: readonly string[], cwd: string, code: unknown, output: string): Error =>
+  new Error(`${cmd} ${args.join(' ')} failed (${code}) in ${cwd}\n${output}`);
+
 export const must = (cmd: string, args: readonly string[], cwd: string, env: Record<string, string> = {}): string => {
   const r = run(cmd, args, cwd, env);
   if (r.code !== 0) {
-    throw new Error(`${cmd} ${args.join(' ')} failed (${r.code}) in ${cwd}\n${r.stderr || r.stdout}`);
+    throw failure(cmd, args, cwd, r.code, r.stderr || r.stdout);
   }
   return r.stdout.trim();
 };
+
+/** `must` for commands that take minutes: the process keeps doing other work meanwhile. */
+export const mustAsync = (cmd: string, args: readonly string[], cwd: string): Promise<string> =>
+  new Promise((resolve, reject) =>
+    execFile(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) =>
+      error ? reject(failure(cmd, args, cwd, error.code ?? error.signal, stderr || stdout || error.message)) : resolve(stdout.trim()),
+    ),
+  );
 
 export const runLogged = (
   cmd: string,

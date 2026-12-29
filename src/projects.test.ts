@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readCheckpoints } from './checkpoints.ts';
 import type { Factory, Project } from './config.ts';
 import { loadFactory } from './config.ts';
 import { readLedger } from './costs.ts';
+import { hasClones, prepareWorkspace } from './git.ts';
 import { hasOldLayout, importInstallation } from './import.ts';
 import type { Rule } from './permissions.ts';
 import { installPermissions } from './permissions.ts';
@@ -340,4 +341,148 @@ test('the permissions follow the projects and the edited firewall at the next cy
     permissions: [{ action: 'shell', resource: 'x // y, ]', effect: 'deny' }],
   });
   assert.equal(existsSync(join(paths.work, 'opencode.jsonc.tmp')), false);
+});
+
+const git = (cwd: string, ...args: string[]): string => {
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
+
+/**
+ * A rewrite whose repositories are local bare ones, with a `gh` that clones from them, has no pull
+ * requests and records its calls. Its scaffold is merged, so a cycle ends at that checkpoint, without
+ * an agent session.
+ */
+const withLocalGitHub = () => {
+  const { factory, file } = factoryIn();
+  const hub = join(factory.dir, 'hub');
+  const repositories = { 'o/learn-language': 'old app', 'o/film-tracker': 'stack' };
+  Object.entries(repositories).forEach(([repo, readme]) => {
+    const [bare, seed] = [join(hub, `${repo}.git`), join(factory.dir, 'seed', repo)];
+    [bare, seed].forEach((dir) => mkdirSync(dir, { recursive: true }));
+    git(bare, 'init', '-q', '--bare', '-b', 'main');
+    git(seed, 'init', '-q', '-b', 'main');
+    writeFileSync(join(seed, 'README.md'), readme);
+    git(seed, 'add', '-A');
+    git(seed, 'commit', '-q', '-m', 'first');
+    git(seed, 'push', '-q', bare, 'main');
+  });
+  const seed = join(factory.dir, 'seed/o/learn-language');
+  mkdirSync(join(seed, 'openspec'));
+  writeFileSync(join(seed, 'openspec/config.yaml'), 'schema: spec-driven\n');
+  git(seed, 'add', '-A');
+  git(seed, 'commit', '-q', '-m', 'scaffold');
+  git(seed, 'push', '-q', join(hub, 'o/learn-language.git'), 'main:rewrite');
+
+  const bin = join(factory.dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/usr/bin/env bash
+echo "$*" >> '${factory.dir}/gh-calls'
+case "$1 $2" in
+  'repo clone') [ ! -e '${factory.dir}/offline' ] || { echo 'no network' >&2; exit 1; }; git clone --quiet "${hub}/$3.git" "$4" ;;
+  'pr list') echo '[]' ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, 'gh'), 0o755);
+  ['gates', 'templates'].forEach((dir) => cpSync(join(import.meta.dirname, '..', dir), join(factory.dir, dir), { recursive: true }));
+  saveProject(factory, 'learn-language', rewrite);
+  const PATH = `${bin}:${process.env.PATH}`;
+  return {
+    factory,
+    hub,
+    paths: projectPaths(factory, 'learn-language'),
+    clones: (): number => (existsSync(join(factory.dir, 'gh-calls')) ? readFileSync(join(factory.dir, 'gh-calls'), 'utf8').split('\n').filter((l) => l.startsWith('repo clone')).length : 0),
+    offline: (on: boolean): void => (on ? writeFileSync(join(factory.dir, 'offline'), '') : rmSync(join(factory.dir, 'offline'))),
+    cli: (...args: string[]) => {
+      const r = spawnSync('node', [join(import.meta.dirname, 'factory.ts'), ...args, '--config', file], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, PATH } });
+      assert.equal(r.status, 0, r.stderr + r.stdout);
+      return r.stdout;
+    },
+    /** Runs `fn` with the fake `gh` in this process. */
+    here: async <T>(fn: () => Promise<T>): Promise<T> => {
+      const before = process.env.PATH;
+      process.env.PATH = PATH;
+      try {
+        return await fn();
+      } finally {
+        process.env.PATH = before;
+      }
+    },
+  };
+};
+
+test("a paused project's deleted clone comes back after the resume; the owner's clone is unchanged", () => {
+  const { factory, hub, paths, clones, cli } = withLocalGitHub();
+  // The owner's own clone of the same repository, in the middle of something.
+  const own = join(factory.dir, 'learn-language');
+  git(factory.dir, 'clone', '-q', join(hub, 'o/learn-language.git'), own);
+  git(own, 'switch', '-q', '-c', 'mine');
+  writeFileSync(join(own, 'README.md'), 'stashed');
+  git(own, 'stash');
+  writeFileSync(join(own, 'README.md'), 'uncommitted');
+  writeFileSync(join(own, 'new.txt'), 'untracked');
+  const before = files(own);
+
+  cli('once');
+  assert.equal(readJournal(paths, 2)[0].checkpoint, 'scaffold');
+  assert.equal(hasClones(paths), true);
+  assert.equal(clones(), 3);
+  writeFileSync(join(paths.legacySealed, 'BACKLOG-SOURCES.md'), '# map');
+
+  cli('pause');
+  rmSync(paths.target, { recursive: true });
+  cli('once');
+  assert.equal(existsSync(paths.target), false, 'nothing is cloned while paused');
+  cli('resume');
+  cli('once');
+  assert.equal(git(paths.target, 'rev-parse', 'HEAD'), git(join(hub, 'o/learn-language.git'), 'rev-parse', 'rewrite'));
+  assert.equal(git(paths.target, 'status', '--porcelain'), '');
+  assert.equal(readFileSync(join(paths.template, 'README.md'), 'utf8'), 'stack');
+  assert.equal(readFileSync(join(paths.legacySealed, 'BACKLOG-SOURCES.md'), 'utf8'), '# map');
+  assert.equal(clones(), 5, 'only the target and the template inside it were missing');
+  // Held at its checkpoint again, so starting over is possible again.
+  assert.deepEqual(readJournal(paths, 2).map((e) => e.event), ['held', 'run-finished']);
+
+  assert.deepEqual(files(own), before);
+});
+
+test('a failed clone is recorded and leaves nothing that looks like a clone; the next cycle clones', () => {
+  const { paths, offline, cli } = withLocalGitHub();
+  offline(true);
+  cli('once');
+  const error = readJournal(paths, 2)[0];
+  assert.equal(error.event, 'cycle-error');
+  assert.match(String(error.error), /no network/);
+  assert.equal(existsSync(paths.target), false);
+  offline(false);
+  cli('once');
+  assert.equal(hasClones(paths), true);
+});
+
+test('cloning does not hold up the process, and replaces what an interruption or a deletion left', async () => {
+  const { paths, here } = withLocalGitHub();
+  // A partial clone, and a target without its repository that still has the legacy checkout in it.
+  mkdirSync(join(`${paths.target}.partial`, '.git'), { recursive: true });
+  mkdirSync(paths.legacy, { recursive: true });
+  writeFileSync(join(paths.legacy, 'BACKLOG-SOURCES.md'), '# map');
+  const repos = { target: 'o/learn-language', legacy: former.legacy, template: former.template };
+  const cloned: string[] = [];
+  const ticks = { count: 0 };
+  const timer = setInterval(() => (ticks.count += 1), 1);
+  await here(() => prepareWorkspace(paths, repos, (repo) => cloned.push(repo)));
+  clearInterval(timer);
+  assert.ok(ticks.count > 0, 'timers ran while cloning');
+  assert.deepEqual(cloned, ['o/learn-language', 'o/learn-language', 'o/film-tracker']);
+  assert.equal(hasClones(paths), true);
+  assert.equal(existsSync(`${paths.target}.partial`), false);
+  assert.equal(readFileSync(join(paths.legacySealed, 'README.md'), 'utf8'), 'old app');
+  assert.equal(readFileSync(join(paths.legacySealed, 'BACKLOG-SOURCES.md'), 'utf8'), '# map');
+
+  await here(() => prepareWorkspace(paths, repos, (repo) => cloned.push(repo)));
+  assert.equal(cloned.length, 3, 'complete clones are only brought up to date');
 });

@@ -10,7 +10,7 @@ import { loadFactory } from './config.ts';
 import { hasOldLayout, importInstallation } from './import.ts';
 import { loadProject, projectIds } from './projects.ts';
 import { installPermissions } from './permissions.ts';
-import { checkoutPr, ensureBranch, exposeLegacy, prepareWorkspace, syncBranch } from './git.ts';
+import { checkoutPr, ensureBranch, exposeLegacy, hasClones, prepareWorkspace, syncBranch } from './git.ts';
 import type { Pr } from './github.ts';
 import { block, comment, merge, openPrs, prState, mergeable, retarget } from './github.ts';
 import { runGates } from './gates.ts';
@@ -26,7 +26,13 @@ import { duration, readRuntime, totalRuntime, trackRuntime } from './runtime.ts'
 
 type Outcome = 'continue' | 'blocked' | 'held' | 'done';
 
-type Ctx = { config: RewriteConfig; paths: Paths; state: State };
+type Ctx = {
+  config: RewriteConfig;
+  paths: Paths;
+  state: State;
+  /** Whether this process has brought the project's clones up to date. */
+  prepared: boolean;
+};
 
 const branchRule = (branch: string): string =>
   `All work happens on the branch \`${branch}\`. Create your branch from \`origin/${branch}\` and open pull requests against it (\`gh pr create --base ${branch}\`). Never commit to, push to or open pull requests against any other branch.`;
@@ -58,7 +64,7 @@ const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: s
 const stop = (ctx: Ctx, pr: Pr | null, reason: string): Outcome => {
   const url = pr
     ? block(ctx.config.target.repo, pr, reason, ctx.paths.target)
-    : must('gh', ['issue', 'create', '--repo', ctx.config.target.repo, '--title', 'Factory stopped', '--body', `${reason}\n\nRun \`npm run factory -- unblock\` after fixing it.`], ctx.paths.target);
+    : must('gh', ['issue', 'create', '--repo', ctx.config.target.repo, '--title', 'Factory stopped', '--body', `${reason}\n\nRun \`npm run factory -- unblock\` after fixing it.`], ctx.paths.work);
   ctx.state.blocked = { pr: pr?.number ?? 0, url, reason, since: new Date().toISOString() };
   journal(ctx.paths.state, 'blocked', { pr: pr?.number, reason });
   return 'blocked';
@@ -164,11 +170,11 @@ const installFactoryFiles = (ctx: Ctx): void => {
 const cycle = async (ctx: Ctx): Promise<Outcome> => {
   const { config, paths, state } = ctx;
   const repo = config.target.repo;
-  installFactoryFiles(ctx);
 
+  // Until the clones are ensured below, commands run in paths.work: paths.target may be missing.
   if (state.blocked) {
     const errorBlockExpired = state.blocked.pr === 0 && Date.now() - Date.parse(state.blocked.since) > config.budget.errorRetryMinutes * 60_000;
-    const stillBlocked = state.blocked.pr === 0 ? !errorBlockExpired : prState(repo, state.blocked.pr, paths.target) === 'OPEN';
+    const stillBlocked = state.blocked.pr === 0 ? !errorBlockExpired : prState(repo, state.blocked.pr, paths.work) === 'OPEN';
     if (stillBlocked) return 'blocked';
     journal(paths.state, 'unblocked', { pr: state.blocked.pr });
     state.blocked = null;
@@ -176,6 +182,15 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
 
   const paused = currentHold(config, paths, null);
   if (paused) return hold(ctx, paused);
+
+  // Before anything else touches the target: without its own .git, git would act on the factory's checkout around it.
+  if (!ctx.prepared || !hasClones(paths)) {
+    await prepareWorkspace(paths, { target: repo, legacy: config.legacy, template: config.template }, (cloning) =>
+      journal(paths.state, 'cloning', { repo: cloning }),
+    );
+    ctx.prepared = true;
+  }
+  installFactoryFiles(ctx);
 
   const branch = config.target.branch;
   if (ensureBranch(paths.target, branch, config.legacy.ref)) {
@@ -239,9 +254,9 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   return expectPr(ctx, `${item.changeId} - archive`, `archive:${item.id}`);
 };
 
-/** Journals a hold once (not on every poll) and tells the loop to wait for `resume`. */
+/** Journals a hold once (not on every poll, but again after re-cloning) and tells the loop to wait for `resume`. */
 const hold = (ctx: Ctx, h: { id: string; reason: string }): Outcome => {
-  const last = readJournal(ctx.paths, 50).reverse().find((e) => e.event === 'held' || e.event === 'resumed');
+  const last = readJournal(ctx.paths, 50).reverse().find((e) => e.event === 'held' || e.event === 'resumed' || e.event === 'cloning');
   if (!(last?.event === 'held' && last.checkpoint === h.id)) {
     journal(ctx.paths.state, 'held', { checkpoint: h.id, reason: h.reason });
   }
@@ -408,7 +423,7 @@ const openProject = (factory: Factory): Ctx => {
   }
   const { config, paths } = loadProject(factory, ids[0]);
   if (config.workflow !== 'rewrite') throw new Error(`Project \`${config.id}\` has the workflow \`${config.workflow}\`, which this version can't run yet.`);
-  return { config, paths, state: loadState(paths.state) };
+  return { config, paths, state: loadState(paths.state), prepared: false };
 };
 
 /** Only `run` and `once` import an old installation, because only they hold the lock. */
@@ -437,7 +452,6 @@ const main = async (): Promise<void> => {
       importInstallation(factory);
       const ctx = openProject(factory);
       const { config, paths } = ctx;
-      prepareWorkspace(paths, { target: config.target.repo, legacy: config.legacy, template: config.template });
       if (command === 'run') {
         trackRuntime(paths);
         serveUi(config, paths);
