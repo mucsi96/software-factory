@@ -47,6 +47,7 @@ const withDashboard = async (
   projects: Record<string, Project>,
   fn: (d: { factory: ReturnType<typeof loadFactory>; token: string; call: (path: string, init?: RequestInit) => Promise<Response>; raw: (path: string) => Promise<number> }) => Promise<void>,
   works?: (id: string) => boolean,
+  busy?: (id: string) => boolean,
 ): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-ui-'));
   writeFileSync(join(dir, 'factory.json'), JSON.stringify({ workDir: 'work', ...defaults }));
@@ -62,7 +63,7 @@ const withDashboard = async (
   });
   mkdirSync(factory.root, { recursive: true });
   const token = accessToken(factory);
-  const server = uiServer(factory, token, works);
+  const server = uiServer(factory, token, works, busy);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   try {
@@ -299,6 +300,50 @@ test('starting over needs the branch name and archives one project only', () =>
     assert.equal(existsSync(projectPaths(factory, 'learn-language').costs), false);
     assert.equal(existsSync(projectPaths(factory, 'film-search').costs), true);
   }));
+
+test('removing a project needs the token and its ID, and is refused while it is worked on', () => {
+  const working = new Set(['learn-language']);
+  return withDashboard(two, async ({ factory, token, call }) => {
+    const base = '/api/projects/learn-language';
+    const { work } = projectPaths(factory, 'learn-language');
+    const plan = async () => (await (await call(`${base}/removal-plan`)).json()) as { text: string; blocker: string | null };
+    const remove = (confirm: string, init: RequestInit) => call(`${base}/remove?confirm=${confirm}`, init);
+
+    assert.equal((await remove('learn-language', { method: 'POST' })).status, 403);
+    for (const init of [change, changeWith('wrong')]) assert.equal((await remove('learn-language', init)).status, 401);
+    assert.equal((await call(`${base}/remove?confirm=learn-language`)).status, 404);
+    assert.match((await plan()).blocker ?? '', /Pause it first/);
+    const busy = await remove('learn-language', changeWith(token));
+    assert.equal(busy.status, 409);
+    assert.match(await busy.text(), /Pause it first/);
+
+    working.clear();
+    assert.equal((await plan()).blocker, null);
+    assert.match((await plan()).text, /leaves its branches, pull requests/);
+    for (const wrong of ['', 'rewrite', 'film-search']) assert.equal((await remove(wrong, changeWith(token))).status, 409, wrong);
+    assert.equal(existsSync(work), true);
+    assert.equal((await call('/api/projects/nope/remove?confirm=nope', changeWith(token))).status, 404);
+
+    const done = await remove('learn-language', changeWith(token));
+    assert.equal(done.status, 200);
+    const { archive, leftover } = (await done.json()) as { archive: string; leftover: null };
+    assert.equal(leftover, null);
+    assert.match(readFileSync(join(archive, 'costs.jsonl'), 'utf8'), /learn-language/);
+    assert.equal(existsSync(work), false);
+    const { projects } = (await (await call('/api/projects')).json()) as Overview;
+    assert.deepEqual(projects.map((p) => p.id), ['film-search']);
+    assert.equal((await call(`${base}/state`)).status, 404);
+
+    // A new project with that ID starts from nothing.
+    saveProject(factory, 'learn-language', rewrite);
+    const state = (await (await call(`${base}/state`)).json()) as { costs: { total: number }; journal: unknown[] };
+    assert.deepEqual([state.costs.total, state.journal], [0, []]);
+
+    // One whose file can't be used can be removed too.
+    writeFileSync(join(factory.projects, 'film-search/project.json'), '{');
+    assert.equal((await call('/api/projects/film-search/remove?confirm=film-search', changeWith(token))).status, 200);
+  }, undefined, (id) => working.has(id));
+});
 
 test('an edited project.json shows without a restart', () =>
   withDashboard(two, async ({ factory, call }) => {

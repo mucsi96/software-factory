@@ -129,4 +129,12 @@ test('the newest reading of any project pauses all of them', () => {
   // A newer reading below the limit, whatever the older one said.
   measured('b', 20, 0.1);
   assert.deepEqual(reasons(), [null, null]);
+
+  // The newest one stays known when its project is removed, because it was charged.
+  chargeSharedQuota(factory.quota, [reading(30, 0.95, resetsAt)], GAP);
+  assert.deepEqual(reasons(), ['subscription quota: week at 95%', 'subscription quota: week at 95%']);
+  measured('b', 40, 0.2);
+  assert.deepEqual(reasons(), [null, null]);
+  writeFileSync(factory.quota, '{');
+  assert.deepEqual(reasons(), [null, null]);
 });

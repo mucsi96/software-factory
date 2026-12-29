@@ -189,8 +189,9 @@ const turn = async (ctx: Ctx, cycle: Cycle): Promise<number> => {
  * Works on one project until it is removed. Waits out blocks, holds, the schedule window and
  * exhausted quota, and looks for new items when everything is done. Its files are read again before
  * every cycle. Nothing that goes wrong here ends the loop, or reaches the other projects' loops.
+ * `busy` has the project's ID during every cycle, when it must not be removed.
  */
-export const projectLoop = async (factory: Factory, id: string, slots: Slots, cycle: Cycle): Promise<void> => {
+export const projectLoop = async (factory: Factory, id: string, slots: Slots, cycle: Cycle, busy: Set<string> = new Set()): Promise<void> => {
   const paths = projectPaths(factory, id);
   const exists = (): boolean => projectIds(factory).includes(id);
   let ctx: Ctx | null = null;
@@ -212,7 +213,12 @@ export const projectLoop = async (factory: Factory, id: string, slots: Slots, cy
       unusable(e);
       return PROBLEM_POLL_MS;
     }
-    return turn(ctx, cycle);
+    busy.add(id);
+    try {
+      return await turn(ctx, cycle);
+    } finally {
+      busy.delete(id);
+    }
   };
 
   /** The content of project.json, or null while it can't be read. */

@@ -350,14 +350,15 @@ const runAll = async (factory: Factory, wanted: string | undefined): Promise<nev
   startFactoryRuntime(factory);
   const track = runtimeTracker();
   track({ work: factory.root });
-  serveUi(factory, works);
+  const busy = new Set<string>();
+  serveUi(factory, works, (id) => busy.has(id));
   const slots = sessionSlots(factory.maxParallelSessions);
   return supervise(
     () => projectIds(factory).filter(works),
     async (id) => {
       const stopTracking = track(projectPaths(factory, id));
       try {
-        await projectLoop(factory, id, slots, cycle);
+        await projectLoop(factory, id, slots, cycle, busy);
       } finally {
         stopTracking();
       }

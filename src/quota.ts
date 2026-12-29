@@ -101,9 +101,24 @@ export const chargeSharedQuota = (file: string, snapshots: QuotaSnapshot[], chai
   return use;
 };
 
+/** What the rises in the shared file end with, for every window that any session was charged for, also of projects that were removed or started over since. */
+export const chargedReadings = (file: string): QuotaSnapshot[] => {
+  try {
+    const charged = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Charged) : {};
+    return Object.entries(charged).flatMap(([window, rises]) => rises.map(({ at, to, resetsAt }) => ({ window, at, utilization: to, resetsAt })));
+  } catch {
+    // Written in one step, so this is somebody's edit. The projects' own readings still count.
+    return [];
+  }
+};
+
 export const windowLabel = (window: string): string => window.replace('five_hour', '5h').replace('seven_day', 'week').replaceAll('_', ' ');
 
 export const percent = (n: number): string => `${Math.round(n * 100)}%`;
+
+/** The newest reading per window. */
+export const newestReadings = (readings: readonly QuotaSnapshot[]): QuotaSnapshot[] =>
+  [...Map.groupBy(readings, (r) => r.window).values()].map((own) => own.reduce((newest, r) => (r.at > newest.at ? r : newest)));
 
 /** The wait until every window that reached its limit has reset, given the newest reading per window. */
 export const quotaPause = (readings: readonly QuotaSnapshot[], limits: Record<string, number>, now = Date.now()): Pause | null => {

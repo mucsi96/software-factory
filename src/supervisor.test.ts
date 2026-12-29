@@ -8,6 +8,7 @@ import type { Factory, Project } from './config.ts';
 import { loadFactory } from './config.ts';
 import { readJournal } from './progress.ts';
 import { loadProject, projectIds, projectPaths, saveProject } from './projects.ts';
+import { removeProject } from './remove.ts';
 import { resetPlan } from './reset.ts';
 import { sessionSlots } from './slots.ts';
 import { loadState, saveState } from './state.ts';
@@ -42,6 +43,8 @@ type World = {
   factory: Factory;
   /** Starts the factory with these fake cycles. A second call is a restart: call `stopAll` before. */
   start: (cycles: Record<string, Cycle>) => void;
+  /** The projects in the middle of a cycle. */
+  busy: Set<string>;
   stopAll: () => void;
   pass: (ms: number) => Promise<void>;
   events: (id: string) => string[];
@@ -65,12 +68,14 @@ const withProjects = async (ids: string[], fn: (w: World) => Promise<void>, gh =
   const clock = { now: Date.parse('2026-12-29T10:00:00Z') };
   const startClock = (): void => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: clock.now });
   startClock();
+  const busy = new Set<string>();
   try {
     await fn({
       factory,
+      busy,
       start: (cycles) => {
         const slots = sessionSlots(2);
-        void supervise(() => projectIds(factory), (id) => projectLoop(factory, id, slots, cycles[id]));
+        void supervise(() => projectIds(factory), (id) => projectLoop(factory, id, slots, cycles[id], busy));
       },
       // Timers that are dropped never fire, so nothing of the stopped process goes on.
       stopAll: () => {
@@ -188,6 +193,45 @@ test('projects can be added and removed while the factory runs, also when there 
     saveProject(factory, 'late', rewrite('late'));
     await pass(11 * SECOND);
     assert.ok(count.n > last);
+  }));
+
+test('a project can be removed only between its cycles; then its loop ends, and one added with its ID begins anew', () =>
+  withProjects(['a', 'b'], async ({ factory, start, busy, pass, events }) => {
+    const { count, cycle } = working();
+    const release: (() => void)[] = [];
+    const begun = { n: 0, prepared: [] as boolean[] };
+    start({
+      a: async (ctx) => {
+        begun.n += 1;
+        begun.prepared.push(ctx.prepared);
+        ctx.prepared = true;
+        await new Promise<void>((resolve) => release.push(resolve));
+        return 'continue';
+      },
+      b: cycle,
+    });
+    await pass(SECOND);
+    const paths = projectPaths(factory, 'a');
+    pause(paths);
+    // The pause waits for the running cycle, and so does the removal.
+    await pass(MINUTE);
+    const refused = await removeProject(factory, 'a', 'a', busy.has('a'));
+    assert.match('refused' in refused ? refused.refused : '', /Pause it first/);
+    release.forEach((r) => r());
+    await pass(SECOND);
+    assert.deepEqual([busy.has('a'), events('a')], [false, ['pause-requested', 'held']]);
+
+    const removal = await removeProject(factory, 'a', 'a', busy.has('a'));
+    assert.ok('archive' in removal);
+    const others = count.n;
+    await pass(5 * MINUTE);
+    assert.equal(begun.n, 1);
+    assert.equal(existsSync(paths.work), false);
+    assert.ok(count.n > others);
+
+    saveProject(factory, 'a', rewrite('a'));
+    await pass(11 * SECOND);
+    assert.deepEqual([begun.n, begun.prepared], [2, [false, false]]);
   }));
 
 test('a completed project continues when items are added, is done again after a pause, and can start over', () =>
