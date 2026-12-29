@@ -11,6 +11,7 @@ import { loadFactory } from './config.ts';
 import type { CostEntry } from './costs.ts';
 import type { Overview, ProjectSummary } from './overview.ts';
 import { readJournal } from './progress.ts';
+import { journalPause } from './state.ts';
 import { projectPaths, saveProject } from './projects.ts';
 import { uiServer } from './ui.ts';
 
@@ -159,6 +160,19 @@ test('a project in the queue runs no session, even if its last log looks unfinis
     assert.equal(totals.sessions, 1);
     const state = (await (await call('/api/projects/film-search/state')).json()) as { active: unknown; pipeline: { queuedSince: string } };
     assert.deepEqual([state.active, state.pipeline.queuedSince], [null, '2026-12-29T10:05:00.000Z']);
+  }));
+
+test('a project that waits for disk space is paused with the reason, and runs no session', () =>
+  withDashboard(two, async ({ factory, call }) => {
+    writeFileSync(factory.lock, String(process.pid));
+    journalPause(projectPaths(factory, 'film-search').state, { ms: 60_000, reason: 'low disk space', openEnded: true });
+    const { projects } = (await (await call('/api/projects')).json()) as { projects: ProjectSummary[] };
+    assert.deepEqual(projects.map((p) => [p.id, p.phase, p.reason, p.until, p.agent]), [
+      ['film-search', 'paused', 'low disk space', null, null],
+      ['learn-language', 'working', null, null, 'factory-implement'],
+    ]);
+    const state = (await (await call('/api/projects/film-search/state')).json()) as { active: unknown; factory: { phase: string; reason: string } };
+    assert.deepEqual([state.active, state.factory.phase, state.factory.reason], [null, 'paused', 'low disk space']);
   }));
 
 test('an unknown project or request is not found, and changes nothing', () =>

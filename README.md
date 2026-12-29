@@ -231,9 +231,9 @@ What the factory builds is a **project** with its own directory, `work/projects/
 
 The very first `run` creates it from the same fields in `factory.json`, with `product.name` as the ID.
 From then on `project.json` counts, and those fields in `factory.json` are ignored. All other settings
-in `factory.json` but `maxParallelSessions`, which all projects share, are defaults: to change one for
-the project only, add it to `project.json` (for example `"budget": { "maxFixAttempts": 5 }`; objects
-are merged by key, lists are replaced). This version works on one project at a time: with several, `run` needs `--project <id>`.
+in `factory.json` but `maxParallelSessions` and `minFreeDiskGb`, which all projects share, are
+defaults: to change one for the project only, add it to `project.json` (for example
+`"budget": { "maxFixAttempts": 5 }`; objects are merged by key, lists are replaced). This version works on one project at a time: with several, `run` needs `--project <id>`.
 
 ### Upgrading from a version without projects
 
@@ -299,6 +299,9 @@ It doesn't exit to wait for something:
   readings of all projects. When a window reaches its `pauseAtQuota` limit (5h at 95%, weekly at 90%),
   no new session starts until that window resets. Running sessions finish.
   Lower the weekly limit to keep some quota for yourself.
+- **Disk space**: with less than `minFreeDiskGb` (10, in `factory.json`; 0 turns it off) free, it
+  clones nothing and starts no agent session. The dashboard shows the reason, with the space left when the wait began. It checks every
+  minute and continues by itself once you have freed enough. Running sessions finish.
 - **Schedule** (optional): set `schedule` to `{ "windowStart": "22:00", "windowEnd": "07:00" }`
   to work only at night. It then waits for the window instead of stopping. `null` means always.
 

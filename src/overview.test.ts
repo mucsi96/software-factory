@@ -4,7 +4,7 @@ import type { Config } from './config.ts';
 import type { CostEntry } from './costs.ts';
 import type { QuotaSnapshot } from './quota.ts';
 import type { Snapshot } from './overview.ts';
-import { overviewOf, summaryOf } from './overview.ts';
+import { overviewOf, phaseOf, summaryOf } from './overview.ts';
 import { pipelineOf } from './pipeline.ts';
 import type { JournalEvent, Progress } from './progress.ts';
 
@@ -55,6 +55,15 @@ test('a summary says why the project waits, and links the issue only while it is
   assert.deepEqual([p.reason, p.until], ['subscription quota', '2026-12-30T10:00:00.000Z']);
   // A pause that was requested but waits for the running session.
   assert.equal(summaryOf(snapshot('x', { hold: { id: 'pause', reason: 'later' } })).reason, null);
+});
+
+test('a pause without a known end lasts until the project does something again', () => {
+  const phase = (...events: Record<string, unknown>[]) =>
+    phaseOf(1, false, null, events.map((e) => ({ at: '2026-12-29T10:00:00.000Z', ...e }) as JournalEvent));
+  const low = { event: 'paused', reason: 'low disk space' };
+  assert.deepEqual(phase({ event: 'implement' }, low), { phase: 'paused', reason: 'low disk space' });
+  assert.equal(phase({ event: 'implement' }, low, { event: 'pause-requested' }).phase, 'paused');
+  ['session-started', 'session-queued', 'cloning'].forEach((event) => assert.equal(phase({ event: 'implement' }, low, { event }).phase, 'working', event));
 });
 
 test('a project in the queue for a session says so, but not once it is held or stopped', () => {

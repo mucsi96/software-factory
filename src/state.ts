@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { Pause } from './slots.ts';
 
 export type Blocked = { pr: number; url: string; reason: string; since: string };
 
@@ -21,3 +22,7 @@ export const journal = (file: string, event: string, data: Record<string, unknow
   appendFileSync(join(dirname(file), 'journal.jsonl'), `${line}\n`);
   console.log(`[factory] ${event} ${Object.keys(data).length ? JSON.stringify(data) : ''}`);
 };
+
+/** Without `until`, the pause lasts until the next event. */
+export const journalPause = (file: string, { ms, reason, openEnded }: Pause): void =>
+  journal(file, 'paused', openEnded ? { reason } : { reason, until: new Date(Date.now() + ms).toISOString() });

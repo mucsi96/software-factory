@@ -27,6 +27,9 @@ const defaults = {
   gates: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] },
 };
 
+/** Cycles in these tests don't depend on how full this machine's disk is. */
+const shared = { minFreeDiskGb: 0 };
+
 const former = {
   target: { repo: 'o/learn-language', branch: 'rewrite' },
   product: { name: 'learn-language', title: 'Learn Language', summary: 'an app' },
@@ -40,7 +43,7 @@ const goal: Project = { workflow: 'goal', target: { repo: 'o/film-tracker', bran
 /** A factory in a temporary directory, never this checkout: its work/ may belong to a running factory. */
 const factoryIn = (rewriteFields: object = former): { factory: Factory; file: string } => {
   const file = join(mkdtempSync(join(tmpdir(), 'factory-projects-')), 'factory.json');
-  writeFileSync(file, JSON.stringify({ name: 'old-name', workDir: 'work', ...rewriteFields, ...defaults }));
+  writeFileSync(file, JSON.stringify({ name: 'old-name', workDir: 'work', ...rewriteFields, ...shared, ...defaults }));
   return { factory: loadFactory(file), file };
 };
 
@@ -394,6 +397,8 @@ esac
   const PATH = `${bin}:${process.env.PATH}`;
   return {
     factory,
+    file,
+    env: { ...process.env, PATH },
     hub,
     paths: projectPaths(factory, 'learn-language'),
     clones: (): number => (existsSync(join(factory.dir, 'gh-calls')) ? readFileSync(join(factory.dir, 'gh-calls'), 'utf8').split('\n').filter((l) => l.startsWith('repo clone')).length : 0),
@@ -462,6 +467,24 @@ test('a failed clone is recorded and leaves nothing that looks like a clone; the
   offline(false);
   cli('once');
   assert.equal(hasClones(paths), true);
+});
+
+test('with low disk space, the factory waits before it clones, and says so', { timeout: 30_000 }, async () => {
+  const { paths, file, env, clones } = withLocalGitHub();
+  writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, 'utf8')) as object), minFreeDiskGb: 1e9 }));
+  const child = spawn('node', [join(import.meta.dirname, 'factory.ts'), 'once', '--config', file], { env });
+  try {
+    for await (const chunk of child.stdout) if (/paused/.test(String(chunk))) break;
+    const [event, ...more] = readJournal(paths, 5);
+    assert.equal(event.event, 'paused');
+    assert.match(String(event.reason), /low disk space/);
+    assert.equal('until' in event, false);
+    assert.deepEqual(more, []);
+    assert.equal(clones(), 0);
+    assert.equal(child.exitCode, null, 'it waits');
+  } finally {
+    child.kill();
+  }
 });
 
 test('cloning does not hold up the process, and replaces what an interruption or a deletion left', async () => {

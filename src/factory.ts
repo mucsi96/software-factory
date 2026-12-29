@@ -10,6 +10,7 @@ import type { Config, Factory, Paths, PrKind, RewriteConfig } from './config.ts'
 import { loadFactory } from './config.ts';
 import { hasOldLayout, importInstallation } from './import.ts';
 import { loadProject, projectIds, projectPaths, selectProjects } from './projects.ts';
+import { diskPauseOf, waitForDisk } from './disk.ts';
 import { installPermissions } from './permissions.ts';
 import { checkoutPr, ensureBranch, exposeLegacy, hasClones, prepareWorkspace, syncBranch } from './git.ts';
 import type { Pr } from './github.ts';
@@ -24,7 +25,7 @@ import { must, sleep } from './sh.ts';
 import type { Pause, Slots } from './slots.ts';
 import { pausingSlots, sessionSlots } from './slots.ts';
 import type { State } from './state.ts';
-import { journal, loadState, saveState } from './state.ts';
+import { journal, journalPause, loadState, saveState } from './state.ts';
 import { serveUi } from './ui.ts';
 import { duration, readRuntime, totalRuntime, trackRuntime } from './runtime.ts';
 
@@ -35,7 +36,7 @@ type Ctx = {
   config: RewriteConfig;
   paths: Paths;
   state: State;
-  /** The session slots all projects share; at a quota limit, this project's sessions wait. */
+  /** The session slots all projects share; at a quota limit or with low disk space, this project's sessions wait. */
   slots: Slots;
   /** Whether this process has brought the project's clones up to date. */
   prepared: boolean;
@@ -194,9 +195,10 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
 
   // Before anything else touches the target: without its own .git, git would act on the factory's checkout around it.
   if (!ctx.prepared || !hasClones(paths)) {
-    await prepareWorkspace(paths, { target: repo, legacy: config.legacy, template: config.template }, (cloning) =>
-      journal(paths.state, 'cloning', { repo: cloning }),
-    );
+    await prepareWorkspace(paths, { target: repo, legacy: config.legacy, template: config.template }, async (cloning) => {
+      await waitForDisk(ctx.factory, (pause) => journalPause(paths.state, pause));
+      journal(paths.state, 'cloning', { repo: cloning });
+    });
     ctx.prepared = true;
   }
   installFactoryFiles(ctx);
@@ -337,7 +339,7 @@ const runForever = async (ctx: Ctx): Promise<Outcome> => {
     ctx.state = loadState(ctx.paths.state);
     const pause = pauseReason(ctx);
     if (pause) {
-      journal(ctx.paths.state, 'paused', { reason: pause.reason, until: new Date(Date.now() + pause.ms).toISOString() });
+      journalPause(ctx.paths.state, pause);
       await sleep(pause.ms);
       continue;
     }
@@ -474,7 +476,7 @@ const main = async (): Promise<void> => {
       importInstallation(factory);
       const [id] = selectProjects(factory, options.project, false);
       const { config, paths, state } = openProject(factory, id);
-      const slots = pausingSlots(sessionSlots(factory.maxParallelSessions), () => quotaPauseOf(factory, config));
+      const slots = pausingSlots(sessionSlots(factory.maxParallelSessions), () => quotaPauseOf(factory, config) ?? diskPauseOf(factory));
       const ctx: Ctx = { factory, config: asRewrite(config), paths, state, slots, prepared: false };
       if (command === 'run') {
         trackRuntime(paths);
