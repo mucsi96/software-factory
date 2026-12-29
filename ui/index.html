@@ -36,7 +36,7 @@
   .banner button { margin-top: 6px; }
   .menu { position: relative; }
   .menu > button { padding: 4px 10px; }
-  .menu [role="menu"] { position: absolute; left: 0; top: calc(100% + 4px); z-index: 10; min-width: 220px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px #0008; }
+  .menu [role="menu"] { position: absolute; left: 0; top: calc(100% + 4px); z-index: 10; box-sizing: border-box; width: 230px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px #0008; }
   .menu [role="menuitem"] { display: block; width: 100%; white-space: normal; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 6px; }
   .menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus { background: #ffffff12; outline: none; }
   .menu .danger { color: var(--bad); }
@@ -869,11 +869,21 @@ $('log-select').addEventListener('change', (e) => {
 });
 $('follow').addEventListener('change', (e) => { if (e.target.checked) { current.pinned = false; refreshFeed(); } });
 $('show-text').addEventListener('change', () => { current.offset = 0; $('feed').innerHTML = ''; refreshFeed(); });
+/** Below its button, moved left as far as needed to stay on the page: the header wraps, so the button can be anywhere. */
+function placeMenu() {
+  const items = $('menu-items');
+  items.style.left = '0';
+  const over = items.getBoundingClientRect().right + 8 - document.documentElement.clientWidth;
+  if (over > 0) items.style.left = `${-over}px`;
+}
 function toggleMenu(open = $('menu-items').hidden) {
   $('menu-items').hidden = !open;
   $('menu').setAttribute('aria-expanded', String(open));
-  if (open) $('menu-items').querySelector('[role="menuitem"]').focus();
+  if (!open) return;
+  placeMenu();
+  $('menu-items').querySelector('[role="menuitem"]').focus();
 }
+window.addEventListener('resize', () => { if (!$('menu-items').hidden) placeMenu(); });
 $('menu').addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(); });
 document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) toggleMenu(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('menu-items').hidden) { toggleMenu(false); $('menu').focus(); } });
