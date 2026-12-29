@@ -342,7 +342,7 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
   const answer = (req: IncomingMessage): Reply | Promise<Reply> => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/') return { status: 200, type: 'text/html; charset=utf-8', body: readFileSync(join(factory.dir, 'ui/index.html'), 'utf8') };
-    if (url.pathname === '/api/defaults') return json({ values: newValues(factory) });
+    if (url.pathname === '/api/defaults') return json({ values: newValues(factory, 'rewrite'), goal: newValues(factory, 'goal') });
     if (url.pathname === '/api/projects' && req.method === 'POST') {
       return refusal(req, true) ?? configure(req, (values) => ({ id: (values.id ?? '').trim(), problems: addProject(factory, values) }));
     }

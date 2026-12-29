@@ -21,6 +21,7 @@ const defaults = {
   opencode: { archiveSessions: true },
   budget: { sessionTimeoutMinutes: 90, maxFixAttempts: 3, maxAgentRetries: 2, blockedPollMinutes: 5, errorRetryMinutes: 60 },
   schedule: null,
+  pauseAfter: { goal: ['roadmap'] },
   ci: { timeoutMinutes: 75, pollSeconds: 30, noChecksGraceMinutes: 5 },
   gates: { rewrite: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci'], step: ['ci', 'review'], archive: ['ci'] }, goal: { roadmap: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] } },
 };
@@ -377,6 +378,7 @@ const GITHUB: Record<string, { full_name?: string; default_branch?: string; arch
   'o/learn-language': {},
   'o/template': {},
   'o/stack': { default_branch: 'trunk', branches: ['trunk'], push: false },
+  'o/trunk': { default_branch: 'trunk', branches: ['trunk'] },
   'o/read-only': { push: false },
   'o/archived': { archived: true },
   'o/empty': { branches: [] },
@@ -489,7 +491,8 @@ test('every problem of a new project names its field, and nothing is saved', () 
       [{ 'schedule.windowStart': '25:00', 'schedule.windowEnd': '07:00' }, { 'schedule.windowStart': /time/ }],
       [{ 'schedule.windowStart': '07:00', 'schedule.windowEnd': '07:00' }, { 'schedule.windowEnd': /differ/ }],
       [{ pauseAfter: 'scaffold, later' }, { pauseAfter: /not `later`/ }],
-      [{ workflow: 'goal' }, { workflow: /only be `rewrite`/ }],
+      [{ workflow: 'port' }, { workflow: /`rewrite` or `goal`/ }],
+      [{ goal: 'Search films.', confirmDefaultBranch: 'main' }, { goal: /can't be set here/, confirmDefaultBranch: /can't be set here/ }],
       [{ gates: 'none' }, { gates: /can't be set here/ }],
       // All at once.
       [{ id: 'A', 'product.title': ' ', 'target.repo': 'o/read-only', 'template.repo': 'o/nope' }, { id: /kebab/, 'product.title': /missing/, 'target.repo': /push/, 'template.repo': /exist/ }],
@@ -573,16 +576,100 @@ test('before the start, repository and branches can still change, with the same 
     assert.deepEqual([projectJson(factory, 'old-app').target.repo, projectJson(factory, 'old-app').legacy], ['o/template', { repo: 'o/template', ref: 'main' }]);
     await call('/api/projects/old-app/resume', change);
     assert.deepEqual(Object.keys(await problemsOf(await save(path, { 'legacy.ref': 'develop' }))), ['legacy.ref']);
-    // Goal projects come later.
-    const goalEditor = await call('/api/projects/film-search/config');
-    assert.equal(goalEditor.status, 500);
-    assert.match(await goalEditor.text(), /can't be edited on the dashboard yet/);
+  }));
+
+const wanted = { id: 'film-search', workflow: 'goal', 'target.repo': 'o/film-tracker', goal: 'Visitors find films.' };
+
+test('a new goal project gets the default branch as its base and a work branch of its own, and keeps the lines of the goal', () =>
+  withGitHub({ 'learn-language': rewrite }, async ({ factory, call, save }) => {
+    const r = await save('/api/projects', { ...wanted, goal: '\r\n Visitors find films:\r\n\r\n- by title\n- by  year\n' });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(projectJson(factory, 'film-search'), {
+      workflow: 'goal',
+      target: { repo: 'o/film-tracker', branch: 'factory/film-search' },
+      goal: 'Visitors find films:\n\n- by title\n- by  year',
+      baseBranch: 'main',
+    });
+    assert.equal(readCheckpoints(projectPaths(factory, 'film-search')).pause?.unstarted, true);
+    const { projects } = (await (await call('/api/projects')).json()) as { projects: ProjectSummary[] };
+    assert.deepEqual(projects.filter((p) => p.id === 'film-search').map((p) => [p.workflow, p.branch, p.agent]), [['goal', 'factory/film-search', null]]);
+
+    assert.equal((await save('/api/projects', { ...wanted, id: 'other', 'target.repo': 'o/old-app', 'target.branch': 'next', baseBranch: 'develop', pauseAfter: 'roadmap, F02' })).status, 200);
+    const other = projectJson(factory, 'other');
+    assert.deepEqual([other.target.branch, other.baseBranch, other.pauseAfter], ['next', 'develop', ['roadmap', 'F02']]);
+  }));
+
+test('every problem of a new goal project names its field, and nothing is saved', () =>
+  withGitHub({ 'learn-language': rewrite }, async ({ factory, save }) => {
+    const rejected: [Record<string, string>, Record<string, RegExp>][] = [
+      [{ goal: ' \n ' }, { goal: /^is missing$/ }],
+      // The work branch that follows from the ID isn't blamed.
+      [{ id: 'Film Search' }, { id: /kebab-case/ }],
+      [{ id: '' }, { id: /kebab-case/ }],
+      [{ 'target.repo': '/home/me/film-tracker' }, { 'target.repo': /`owner\/name`/ }],
+      [{ 'target.repo': 'o/read-only' }, { 'target.repo': /no push access/ }],
+      [{ 'target.repo': 'o/learn-language' }, { 'target.repo': /already belongs to the project `learn-language`/ }],
+      [{ 'target.repo': 'o/empty' }, { baseBranch: /has no `main`/ }],
+      [{ 'target.branch': '--force' }, { 'target.branch': /branch name/ }],
+      [{ baseBranch: 'nope' }, { baseBranch: /`o\/film-tracker` has no `nope`/ }],
+      [{ pauseAfter: 'scaffold' }, { pauseAfter: /not `scaffold`/ }],
+      [{ 'product.name': 'films', 'template.repo': 'o/template' }, { 'product.name': /can't be set here/, 'template.repo': /can't be set here/ }],
+    ];
+    for (const [wrong, expected] of rejected) {
+      const problems = await problemsOf(await save('/api/projects', { ...wanted, ...wrong }));
+      assert.deepEqual(Object.keys(problems).sort(), Object.keys(expected).sort(), JSON.stringify(wrong));
+      Object.entries(expected).forEach(([field, reason]) => assert.match(problems[field], reason, JSON.stringify(wrong)));
+    }
+    assert.deepEqual(readdirSync(factory.projects), ['learn-language']);
+  }));
+
+test('a goal project works on the default branch only after the owner has confirmed that very branch', () =>
+  withGitHub({}, async ({ factory, save }) => {
+    const direct = { ...wanted, id: 'direct', 'target.repo': 'o/trunk', 'target.branch': 'trunk' };
+    for (const confirmDefaultBranch of [undefined, '', 'yes', 'main']) {
+      const problems = await problemsOf(await save('/api/projects', { ...direct, ...(confirmDefaultBranch === undefined ? {} : { confirmDefaultBranch }) }));
+      assert.deepEqual(Object.keys(problems), ['confirmDefaultBranch']);
+      assert.match(problems.confirmDefaultBranch, /`trunk` is the default branch of `o\/trunk`.*merged into it without you, and may be deployed/);
+    }
+    assert.equal(existsSync(projectPaths(factory, 'direct').work), false);
+
+    assert.equal((await save('/api/projects', { ...direct, confirmDefaultBranch: 'trunk' })).status, 200);
+    // The confirmation is no setting.
+    assert.deepEqual(projectJson(factory, 'direct'), { workflow: 'goal', target: { repo: 'o/trunk', branch: 'trunk' }, goal: 'Visitors find films.', baseBranch: 'trunk' });
+
+    // Moving there later needs it too.
+    assert.equal((await save('/api/projects', wanted)).status, 200);
+    const path = '/api/projects/film-search/config';
+    assert.deepEqual(Object.keys(await problemsOf(await save(path, { 'target.branch': 'main' }))), ['confirmDefaultBranch']);
+    assert.equal(projectJson(factory, 'film-search').target.branch, 'factory/film-search');
+    assert.equal((await save(path, { 'target.branch': 'main', confirmDefaultBranch: 'main' })).status, 200);
+    assert.equal(projectJson(factory, 'film-search').target.branch, 'main');
+  }));
+
+test('a started goal project keeps its repository and branches; its goal can change, and other overrides stay', () =>
+  withGitHub({ 'film-search': { ...goal, budget: { maxFixAttempts: 5 } } as Project }, async ({ factory, call, save, asked }) => {
+    const path = '/api/projects/film-search/config';
+    const editor = (await (await call(path)).json()) as { values: Record<string, string>; fixed: string[] };
+    assert.deepEqual([editor.values.workflow, editor.values.goal, editor.values.baseBranch, 'product.name' in editor.values], ['goal', 'Search films.', 'main', false]);
+    assert.deepEqual(editor.fixed, ['workflow', 'target.repo', 'target.branch', 'baseBranch']);
+    const before = projectJson(factory, 'film-search');
+    for (const [field, value] of Object.entries({ 'target.repo': 'o/old-app', 'target.branch': 'main', baseBranch: 'develop' })) {
+      assert.deepEqual(await problemsOf(await save(path, { ...editor.values, goal: 'Changed', [field]: value })), { [field]: "can't be changed after the project has been started" });
+    }
+    assert.deepEqual(await problemsOf(await save(path, { workflow: 'rewrite' })), { workflow: "can't be changed" });
+    assert.deepEqual(await problemsOf(await save(path, { goal: '' })), { goal: 'is missing' });
+    assert.deepEqual(projectJson(factory, 'film-search'), before);
+
+    assert.equal((await save(path, { ...editor.values, goal: 'Search films.\nAnd series.', 'models.gate': 'x/gate' })).status, 200);
+    assert.deepEqual(projectJson(factory, 'film-search'), { ...before, goal: 'Search films.\nAnd series.', models: { gate: 'x/gate' } });
+    assert.deepEqual(asked(), []);
   }));
 
 test('the form of a new project starts with the shared defaults', () =>
   withDashboard({}, async ({ call }) => {
-    const { values } = (await (await call('/api/defaults')).json()) as { values: Record<string, string> };
+    const { values, goal: forGoal } = (await (await call('/api/defaults')).json()) as Record<'values' | 'goal', Record<string, string>>;
     assert.deepEqual([values.workflow, values['target.repo'], values['models.author'], values['schedule.windowStart'], values.pauseAfter], ['rewrite', '', '', '', '']);
+    assert.deepEqual([forGoal.workflow, forGoal.goal, forGoal.baseBranch, forGoal.pauseAfter, 'product.name' in forGoal], ['goal', '', '', 'roadmap', false]);
   }));
 
 test("a project's page gets the stages of its workflow, with their agents", () =>

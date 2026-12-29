@@ -64,6 +64,10 @@
   #project-form small { display: block; color: var(--muted); margin-top: 4px; }
   #project-form .problem { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; } #project-form #project-problem { margin: 0; }
   #project-form .buttons { position: sticky; bottom: -1px; z-index: 1; align-items: center; margin: 16px -20px 0; padding: 12px 20px; background: var(--panel); border-top: 1px solid var(--line); }
+  #project-form .choice { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-weight: 400; cursor: pointer; }
+  #project-form .choice b { display: block; } #project-form .choice:has(:checked) { border-color: #1f6feb; background: #1f6feb1a; } #project-form .choice:has(:disabled) { opacity: .6; cursor: default; }
+  #project-form .choice input { width: auto; flex: none; margin: 3px 0 0; accent-color: #1f6feb; }
+  #project-form .confirm .choice { border-color: var(--bad); }
   @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } }
   .muted { color: var(--muted); }
   details.log > summary { cursor: pointer; margin: 0; list-style: none; display: flex; align-items: center; gap: 8px; }
@@ -345,6 +349,7 @@
   <form id="project-form" novalidate>
     <h2 id="project-title"></h2>
     <p id="project-intro" class="muted"></p>
+    <div id="project-workflow"></div>
     <div id="project-fields"></div>
     <div class="buttons">
       <p id="project-problem" class="problem spacer" role="alert"></p>
@@ -742,8 +747,6 @@ async function refreshProject() {
   document.title = (f.phase === 'blocked' ? '⛔ BLOCKED · ' : f.phase === 'held' ? '✋ HELD · ' : f.phase === 'paused' ? '⏸ ' : '') + `${project} · Software factory`;
   announce(project, f.phase, f.phase === 'blocked' ? f.blocked?.reason : f.hold?.reason);
   $('pause').hidden = !f.pid || Boolean(f.hold);
-  // The form knows only rewrites so far.
-  $('edit-project').hidden = f.workflow !== 'rewrite';
 
   const banner = $('banner');
   if (f.phase === 'blocked' && f.blocked) {
@@ -758,7 +761,7 @@ async function refreshProject() {
     banner.className = 'banner held';
     banner.innerHTML = `<h3>✋ Not started yet</h3>
       <p>The factory clones nothing and starts no agent until you start this project. From then on, its repositories and branches are fixed.${f.pid ? '' : ' The factory is not running: starting only records it, run <code>npm run factory -- run</code> too.'}</p>
-      <button id="resume" class="primary">Start</button> ${f.workflow === 'rewrite' ? '<button data-edit-project>Edit…</button>' : ''}`;
+      <button id="resume" class="primary">Start</button> <button data-edit-project>Edit…</button>`;
     banner.hidden = false;
     $('resume').onclick = () => act('resume');
   } else if (f.hold) {
@@ -876,42 +879,77 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) togg
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('menu-items').hidden) { toggleMenu(false); $('menu').focus(); } });
 
 /* ---------- The form of a project. The names are the fields of its project.json. ---------- */
-const FORM = [
-  { title: 'Project', fields: [
-    { name: 'id', label: 'ID', placeholder: 'my-app', hint: 'Lowercase words joined by hyphens. Can’t be changed later.' },
-    { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.' },
-    { name: 'target.branch', label: 'Work branch', placeholder: 'rewrite', hint: 'Everything is merged here. An existing branch is continued.' },
-    { name: 'legacy.ref', label: 'Branch of the old application', placeholder: 'the default branch', hint: 'The requirements are read from it.' },
-  ] },
-  { title: 'New application', fields: [
-    { name: 'product.name', label: 'Name', placeholder: 'my-app', hint: 'As used in the code.' },
-    { name: 'product.title', label: 'Title', placeholder: 'My App', hint: 'As users see it.' },
-    { name: 'product.summary', label: 'Summary', placeholder: 'a personal web app for …', area: true, hint: 'What it is, in business terms. The agents that build it know the product only from this and the specs.' },
-    { name: 'template.repo', label: 'Template repository', placeholder: 'owner/name', hint: 'Its stack, skills and pipeline are taken over.' },
-    { name: 'template.ref', label: 'Template branch', placeholder: 'the default branch' },
-  ] },
-  { title: 'Settings', fields: [
-    { name: 'pauseAfter', label: 'Checkpoints', placeholder: 'none', full: true, hint: 'Where it waits for you: scaffold, inventory or backlog items like F01, separated by commas.' },
-    { name: 'models.author', label: 'Model for planning', placeholder: 'OpenCode’s default' },
-    { name: 'models.implement', label: 'Model for implementing', placeholder: 'OpenCode’s default' },
-    { name: 'models.gate', label: 'Model for the gates', placeholder: 'OpenCode’s default', full: true },
-    { name: 'schedule.windowStart', label: 'Works from', time: true, hint: 'Leave both empty to work at any time.' },
-    { name: 'schedule.windowEnd', label: 'Works until', time: true },
-  ] },
-];
+const WORKFLOWS = {
+  rewrite: { name: 'Rewrite', what: 'Rebuilds the application of the repository on the stack of a template, on an empty branch.' },
+  goal: { name: 'Goal', what: 'Delivers a larger goal in an existing repository, with its own stack and rules, as a series of small changes.' },
+};
+const ID = { name: 'id', label: 'ID', placeholder: 'my-app', hint: 'Lowercase words joined by hyphens. Can’t be changed later.' };
+const REPO = { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.' };
+const settings = (checkpoints) => ({ title: 'Settings', fields: [
+  { name: 'pauseAfter', label: 'Checkpoints', placeholder: 'none', full: true, hint: checkpoints },
+  { name: 'models.author', label: 'Model for planning', placeholder: 'OpenCode’s default' },
+  { name: 'models.implement', label: 'Model for implementing', placeholder: 'OpenCode’s default' },
+  { name: 'models.gate', label: 'Model for the gates', placeholder: 'OpenCode’s default', full: true },
+  { name: 'schedule.windowStart', label: 'Works from', time: true, hint: 'Leave both empty to work at any time.' },
+  { name: 'schedule.windowEnd', label: 'Works until', time: true },
+] });
+const FORMS = {
+  rewrite: [
+    { title: 'Project', fields: [
+      ID,
+      REPO,
+      { name: 'target.branch', label: 'Work branch', placeholder: 'rewrite', hint: 'Everything is merged here. An existing branch is continued.' },
+      { name: 'legacy.ref', label: 'Branch of the old application', placeholder: 'the default branch', hint: 'The requirements are read from it.' },
+    ] },
+    { title: 'New application', fields: [
+      { name: 'product.name', label: 'Name', placeholder: 'my-app', hint: 'As used in the code.' },
+      { name: 'product.title', label: 'Title', placeholder: 'My App', hint: 'As users see it.' },
+      { name: 'product.summary', label: 'Summary', placeholder: 'a personal web app for …', area: 3, hint: 'What it is, in business terms. The agents that build it know the product only from this and the specs.' },
+      { name: 'template.repo', label: 'Template repository', placeholder: 'owner/name', hint: 'Its stack, skills and pipeline are taken over.' },
+      { name: 'template.ref', label: 'Template branch', placeholder: 'the default branch' },
+    ] },
+    settings('Where it waits for you: scaffold, inventory or backlog items like F01, separated by commas.'),
+  ],
+  goal: [
+    { title: 'Project', fields: [
+      { ...ID, placeholder: 'film-search' },
+      REPO,
+      { name: 'target.branch', label: 'Work branch', placeholder: 'factory/<ID>', hint: 'Everything is merged here. Created from the base branch if it doesn’t exist.' },
+      { name: 'baseBranch', label: 'Base branch', placeholder: 'the default branch', hint: 'When the goal is reached, a pull request to it waits for you.' },
+      { name: 'confirmDefaultBranch', label: 'Work directly on this branch', confirm: true },
+    ] },
+    { title: 'Goal', fields: [
+      { name: 'goal', label: 'What should be reached', placeholder: 'Visitors can search the films by title, genre and year. …', area: 8, hint: 'In your own words: what people can do afterwards, what matters, what to leave out. The factory turns it into a roadmap of small changes.' },
+    ] },
+    settings('Where it waits for you: roadmap or roadmap items like F01, separated by commas.'),
+  ],
+};
 const fieldHtml = (f, value, fixed) => {
-  const id = `f-${f.name}`, attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem" ${fixed ? 'disabled' : ''}`;
+  const id = `f-${f.name}`;
+  // Shown only once the factory has found that the work branch is the default branch.
+  if (f.confirm) return `<div id="confirm-branch" class="full confirm" hidden><label class="choice" for="${id}"><input id="${id}" name="${f.name}" type="checkbox" aria-describedby="${id}-problem"><span><b>${f.label}</b></span></label><p id="${id}-problem" class="problem" hidden></p></div>`;
+  const attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem" ${fixed ? 'disabled' : ''}`;
   const text = `placeholder="${esc(f.placeholder ?? '')}" autocomplete="off" spellcheck="false" autocapitalize="off"`;
   const hint = fixed ? 'Fixed since the project was started.' : f.hint;
   return `<div class="${f.area || f.full ? 'full' : ''}"><label for="${id}">${f.label}</label>${
-    f.area ? `<textarea ${attrs} rows="3" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>` : `<input ${attrs} ${f.time ? 'type="time"' : `type="text" ${text}`} value="${esc(value)}">`
+    f.area ? `<textarea ${attrs} rows="${f.area}" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>` : `<input ${attrs} ${f.time ? 'type="time"' : `type="text" ${text}`} value="${esc(value)}">`
   }<p id="${id}-problem" class="problem" hidden></p><small id="${id}-hint">${hint ?? ''}</small></div>`;
 };
-const formValues = () => Object.fromEntries([...$('project-form').querySelectorAll('[name]')].filter((e) => !e.disabled).map((e) => [e.name, e.value]));
+const formInputs = () => [...$('project-fields').querySelectorAll('[name]')];
+const formValues = () => Object.fromEntries(formInputs().filter((e) => !e.disabled && (e.type !== 'checkbox' || e.checked)).map((e) => [e.name, e.value]));
+
+/** The choice of the workflow, for a new project. A factory process older than this page knows only rewrites. */
+const choiceHtml = (chosen, known) => `<fieldset><legend>Workflow</legend>${Object.entries(WORKFLOWS).map(([id, w]) =>
+  `<label class="choice"><input type="radio" name="workflow" value="${id}" ${id === chosen ? 'checked' : ''} ${known.includes(id) ? '' : 'disabled'}><span><b>${w.name}</b><span class="muted">${w.what}${known.includes(id) ? '' : ' Restart the factory to use it.'}</span></span></label>`).join('')}</fieldset>`;
 
 /** Shows what is wrong next to the fields, and the rest above the buttons. */
 function showProblems(problems) {
-  const inputs = [...$('project-form').querySelectorAll('[name]')];
+  const inputs = formInputs();
+  if (problems.some((p) => p.field === 'confirmDefaultBranch')) {
+    $('confirm-branch').hidden = false;
+    // The agreement names the branch, so it can't count for another one.
+    $('f-confirmDefaultBranch').value = $('f-target.branch').value.trim();
+  }
   inputs.forEach((e) => {
     const found = problems.filter((p) => p.field === e.name);
     e.removeAttribute('aria-invalid');
@@ -927,20 +965,47 @@ function showProblems(problems) {
 
 /** Opens the form for a new project, or for the one with this ID. */
 async function openForm(id) {
-  const r = await fetch(id ? `/api/projects/${id}/config` : '/api/defaults');
-  if (r.status === 404) return alert('The running factory is older than this page. Restart it first (Ctrl+C in its terminal, then `npm run factory -- run`).');
-  if (!r.ok) return alert(`Could not open the form: ${await r.text()}`);
-  const { values, fixed = [] } = await r.json();
+  const RESTART = 'The running factory is older than this page. Restart it first (Ctrl+C in its terminal, then `npm run factory -- run`).';
+  const asked = await fetch('/api/defaults');
+  if (asked.status === 404) return alert(RESTART);
+  if (!asked.ok) return alert(`Could not open the form: ${await asked.text()}`);
+  const { values: rewrite, goal } = await asked.json();
+  const defaults = goal ? { rewrite, goal } : { rewrite };
+  const r = id ? await fetch(`/api/projects/${id}/config`) : null;
+  if (r && !r.ok) return alert(goal ? `Could not open the form: ${await r.text()}` : RESTART);
+  const { values: stored, fixed = [] } = r ? await r.json() : { values: null };
+  let workflow = stored?.workflow ?? 'rewrite';
   const dialog = $('project-dialog');
   $('project-title').textContent = id ? `Edit ${id}` : 'Add a project';
   $('project-intro').textContent = id
     ? 'Changes count from the project’s next cycle. A running agent session finishes as it began.'
-    : 'A rewrite: the factory rebuilds the repository’s application on the stack of a template, on a branch of its own. The project waits until you start it.';
+    : 'One GitHub repository the factory works on by itself. The project waits until you start it.';
   $('project-save').textContent = id ? 'Save' : 'Add project';
   $('project-save').disabled = false;
-  $('project-fields').innerHTML = FORM.map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.filter((f) => !(id && f.name === 'id')).map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name))).join('')}</fieldset>`).join('');
-  $('project-problem').textContent = '';
-  const before = JSON.stringify(formValues());
+  $('project-workflow').innerHTML = id ? '' : choiceHtml(workflow, Object.keys(defaults));
+  const fill = (values) => {
+    $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.filter((f) => !(id && f.name === 'id')).map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name))).join('')}</fieldset>`).join('');
+    $('project-problem').textContent = '';
+    ['target.repo', 'target.branch'].forEach((name) => $(`f-${name}`).addEventListener('input', () => {
+      if (!$('confirm-branch')) return;
+      $('confirm-branch').hidden = true;
+      $('f-confirmDefaultBranch').checked = false;
+    }));
+  };
+  fill(stored ?? defaults[workflow]);
+  let before = JSON.stringify(formValues());
+  /** What was typed for each workflow, so that looking at the other one loses nothing. */
+  const typed = {};
+  $('project-workflow').onchange = (e) => {
+    const now = formValues();
+    const untouched = JSON.stringify(now) === before;
+    typed[workflow] = now;
+    workflow = e.target.value;
+    fill({ ...defaults[workflow], ...typed[workflow] });
+    if (untouched) before = JSON.stringify(formValues());
+    // What both have in common moves along.
+    ['id', 'target.repo', 'models.author', 'models.implement', 'models.gate', 'schedule.windowStart', 'schedule.windowEnd'].forEach((name) => { $(`f-${name}`).value = now[name]; });
+  };
   const mayClose = () => JSON.stringify(formValues()) === before || confirm('Discard what you entered?');
   dialog.oncancel = (e) => { if (e.target === dialog && !mayClose()) e.preventDefault(); };
   $('project-cancel').onclick = () => { if (mayClose()) dialog.close(); };
@@ -950,7 +1015,7 @@ async function openForm(id) {
     $('project-save').disabled = true;
     $('project-problem').textContent = '';
     try {
-      const saved = await change(id ? `/api/projects/${id}/config` : '/api/projects', formValues());
+      const saved = await change(id ? `/api/projects/${id}/config` : '/api/projects', id ? formValues() : { workflow, ...formValues() });
       if (!saved) $('project-problem').textContent = 'No access token given; nothing was saved.';
       else if (saved.status === 422) showProblems((await saved.json()).problems);
       else if (!saved.ok) $('project-problem').textContent = `Not saved: ${await saved.text()}`;
