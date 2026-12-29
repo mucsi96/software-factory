@@ -75,7 +75,7 @@ export const comment = (repo: string, pr: number, body: string, cwd: string): vo
 export const merge = (repo: string, pr: Pr, branch: string, cwd: string): void => {
   const base = must('gh', ['pr', 'view', String(pr.number), '--repo', repo, '--json', 'baseRefName', '--jq', '.baseRefName'], cwd);
   if (base !== branch) {
-    throw new Error(`Refusing to merge #${pr.number}: it targets ${base}, not the migration branch ${branch}.`);
+    throw new Error(`Refusing to merge #${pr.number}: it targets ${base}, not the work branch ${branch}.`);
   }
   must('gh', ['pr', 'merge', String(pr.number), '--repo', repo, '--merge', '--delete-branch'], cwd);
   cleanUpBranch(pr.headRefName, branch, cwd);

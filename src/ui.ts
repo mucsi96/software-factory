@@ -10,7 +10,6 @@ import type { Check } from './github.ts';
 import { openPrs, prChecks } from './github.ts';
 import { pipelineOf } from './pipeline.ts';
 import { parseEvent } from './opencode.ts';
-import { prKind } from './pr.ts';
 import type { Summary } from './overview.ts';
 import { WORK_EVENTS, overviewOf, phaseOf, summaryOf } from './overview.ts';
 import { lockedPid, readJournal, readProgress } from './progress.ts';
@@ -25,7 +24,7 @@ import { describePlan, reset, resetPlan } from './reset.ts';
 import { factoryRuntime, readRuntime, runningTime } from './runtime.ts';
 import { accessToken, isToken } from './token.ts';
 import type { Workflow } from './workflows.ts';
-import { workflowOf } from './workflows.ts';
+import { kindOf, workflowOf } from './workflows.ts';
 
 /** Caches a slow lookup (git, GitHub, OpenCode API) for a while, keeping the last good value on errors. */
 const cached = <T>(ms: number, fn: () => T): (() => T | null) => {
@@ -140,8 +139,8 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
   const prs = cached(30_000, () =>
     // Before the first clone there is nothing to ask about.
     (existsSync(paths.target) ? openPrs(config.target.repo, paths.target) : [])
-      .filter((pr) => prKind(pr.title) !== null)
-      .map((pr) => ({ number: pr.number, title: pr.title, url: pr.url, kind: prKind(pr.title), base: pr.baseRefName })),
+      .map((pr) => ({ number: pr.number, title: pr.title, url: pr.url, kind: kindOf(workflow, pr.title), base: pr.baseRefName }))
+      .filter((pr) => pr.kind !== null),
   );
   const bottlenecks = cached(30_000, () => bottlenecksOf(readJournal(paths, Infinity), readRuntime(paths)));
   const checks = new Map<number, () => Check[] | null>();

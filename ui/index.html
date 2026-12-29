@@ -366,8 +366,10 @@ const tokens = (t) => t ? `${((t.input + t.cacheWrite) / 1e6).toFixed(2)}M in ·
 const STAGES = {
   scaffold: { ico: '🏗️', name: 'Scaffold', sub: 'walking skeleton' },
   inventory: { ico: '📋', name: 'Inventory', sub: 'the backlog' },
+  roadmap: { ico: '🗺️', name: 'Roadmap', sub: 'the goal in small changes' },
   requirements: { ico: '📜', name: 'Requirements', sub: 'proposal + specs' },
   design: { ico: '📐', name: 'Design', sub: 'design + tasks' },
+  plan: { ico: '📐', name: 'Plan', sub: 'specs, design + tasks' },
   implement: { ico: '🛠️', name: 'Implement', sub: 'one step per PR' },
   archive: { ico: '📦', name: 'Archive', sub: 'close the change' },
 };
@@ -499,7 +501,7 @@ function renderFloor(s) {
   const stages = bootstrapping ? all.bootstrap : all.item;
   const item = !bootstrapping && prog ? (prog.items.find((i) => i.id === p.item) ?? prog.current?.item) : null;
   $('floor-what').innerHTML = bootstrapping
-    ? 'Bootstrap <span class="muted">· set up the new application and its backlog</span>'
+    ? `Bootstrap <span class="muted">· ${f.workflow === 'goal' ? 'turn the goal into a roadmap' : 'set up the new application and its backlog'}</span>`
     : item ? `${esc(item.id)} <code>${esc(item.capability)}</code> ${esc(item.title)}` : f.phase === 'done' ? 'The backlog is complete 🎉' : '';
 
   // Backlog strip: one square per item.
@@ -561,7 +563,7 @@ function renderFloor(s) {
     link(step === 'merged' ? (working ? 'flow ok' : 'done') : '') +
     `<div class="node ${mergeState}" id="n-merge"><span class="ico">⛙</span><div class="name">Merge</div><div class="sub">into <code>${esc(f.branch)}</code></div></div>` +
     `<div class="loop ${isFix ? 'active' : ''}" id="loop"></div>` +
-    `<div class="node fix-node ${isFix ? 'fixing' : p.fix ? '' : 'todo'}" id="n-fix"><span class="ico">🔧</span><b>Fix</b> <span class="muted">${p.fix ? `attempt ${p.fix.attempt}/${f.maxFixAttempts}${p.fix.failed.length ? ` · ${esc(p.fix.failed.join(', '))}` : ''}` : `up to ${f.maxFixAttempts} attempts`}</span>${agentHere(['factory-fix', 'factory-requirements-fix'])}${queueHere(isFix)}</div>`;
+    `<div class="node fix-node ${isFix ? 'fixing' : p.fix ? '' : 'todo'}" id="n-fix"><span class="ico">🔧</span><b>Fix</b> <span class="muted">${p.fix ? `attempt ${p.fix.attempt}/${f.maxFixAttempts}${p.fix.failed.length ? ` · ${esc(p.fix.failed.join(', '))}` : ''}` : `up to ${f.maxFixAttempts} attempts`}</span>${agentHere(['factory-fix', 'factory-requirements-fix', 'factory-goal-fix'])}${queueHere(isFix)}</div>`;
   placeLoop();
 
   // Ticker: one line of what is happening right now, instead of the full log.
@@ -591,6 +593,7 @@ const ACTIVITIES = {
   fix: { name: 'Fix agents', color: '#f85149' },
   requirements: { name: 'Requirements agent', color: '#39c5cf' },
   design: { name: 'Design agent', color: '#db61a2' },
+  plan: { name: 'Plan agent', color: '#db61a2' },
   archive: { name: 'Archive agent', color: '#8b93a3' },
   other: { name: 'Everything else', color: '#4b5263' },
 };
@@ -788,7 +791,7 @@ async function refreshProject() {
       const isCur = i.id === cur;
       const tasks = isCur ? `<div class="tasks">${p.current.tasks.map((t) => `${t.done ? '☑' : '☐'} ${esc(t.id)} ${esc(t.text)}`).join('<br>') || 'not specified yet'}</div>` : '';
       return `<div class="item ${isCur ? 'cur' : i.done ? 'done' : ''}"><span class="s">${i.done ? '✔' : isCur ? '▶' : '·'}</span><span><b>${esc(i.id)}</b> <code>${esc(i.capability)}</code> ${esc(i.title)}</span></div>${tasks}`;
-    }).join('') || '<p class="muted">The backlog appears after the inventory stage.</p>';
+    }).join('') || `<p class="muted">The backlog appears after the ${s.factory.workflow === 'goal' ? 'roadmap' : 'inventory'} stage.</p>`;
   }
 
   $('prs').innerHTML = (s.prs ?? []).map((pr) => `<div><a href="${esc(pr.url)}" target="_blank">#${pr.number}</a> ${esc(pr.title)} <span class="muted">(${esc(pr.kind)})</span></div>`).join('') || '<p class="muted">None.</p>';

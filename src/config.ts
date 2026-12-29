@@ -3,10 +3,11 @@ import { dirname, join, resolve } from 'node:path';
 import type { Price } from './costs.ts';
 
 /**
- * scaffold and inventory are the bootstrap PRs; requirements (proposal and specs), plan (design and
- * tasks), step and archive are the PRs of each backlog item.
+ * scaffold and inventory (rewrite) and roadmap (goal) are the bootstrap PRs; requirements (proposal
+ * and specs, rewrite only), plan (design and tasks; all planning artifacts for a goal), step and
+ * archive are the PRs of each item.
  */
-export type PrKind = 'scaffold' | 'inventory' | 'requirements' | 'plan' | 'step' | 'archive';
+export type PrKind = 'scaffold' | 'inventory' | 'roadmap' | 'requirements' | 'plan' | 'step' | 'archive';
 
 type RepoRef = { repo: string; ref: string };
 
@@ -34,11 +35,12 @@ type SharedConfig = {
   schedule: { windowStart: string; windowEnd: string } | null;
   /**
    * Checkpoints after which the factory stops and waits for `resume` (dashboard button or CLI):
-   * `scaffold`, `inventory` or a backlog item ID (paused after that item is archived).
+   * a bootstrap stage (`scaffold`, `inventory`; `roadmap` for a goal) or an item ID (paused after that item is archived).
    */
   pauseAfter?: string[];
   ci: { timeoutMinutes: number; pollSeconds: number; noChecksGraceMinutes: number };
-  gates: Record<PrKind, string[]>;
+  /** For the kinds of pull requests its workflow has. */
+  gates: Partial<Record<PrKind, string[]>>;
 };
 
 /** The clean-room rebuild of a legacy application. Its work branch starts from `legacy.ref` with an empty tree. */
@@ -59,8 +61,14 @@ export type GoalConfig = SharedConfig & {
 
 export type Config = RewriteConfig | GoalConfig;
 
-/** The settings factory.json gives every project; a project can override each of them. */
+/** The settings a project of one workflow gets from factory.json; it can override each of them. */
 export type Defaults = Omit<SharedConfig, 'id' | 'target'>;
+
+/** The defaults as factory.json has them: what depends on the stages is there once per workflow. */
+export type SharedDefaults = Omit<Defaults, 'gates' | 'pauseAfter'> & {
+  gates: Record<Config['workflow'], Defaults['gates']>;
+  pauseAfter?: Partial<Record<Config['workflow'], string[]>>;
+};
 
 /** The content of a project's project.json: the project itself, plus the defaults it overrides, by key. */
 export type Project = (Omit<RewriteConfig, 'id' | keyof Defaults> | Omit<GoalConfig, 'id' | keyof Defaults>) & {
@@ -86,7 +94,7 @@ export type Factory = {
   maxParallelSessions: number;
   /** With less free disk space than this, nothing is cloned and no agent session starts. */
   minFreeDiskGb: number;
-  defaults: Defaults;
+  defaults: SharedDefaults;
   former: FormerProject;
 };
 
@@ -113,7 +121,7 @@ export type Paths = {
 };
 
 export const loadFactory = (file: string): Factory => {
-  const { workDir, maxParallelSessions = 2, minFreeDiskGb = 10, name: _name, product, legacy, template, target, ...defaults } = JSON.parse(readFileSync(file, 'utf8')) as Defaults &
+  const { workDir, maxParallelSessions = 2, minFreeDiskGb = 10, name: _name, product, legacy, template, target, ...defaults } = JSON.parse(readFileSync(file, 'utf8')) as SharedDefaults &
     FormerProject & { workDir: string; maxParallelSessions?: number; minFreeDiskGb?: number; name?: string };
   // With less than one, every session would wait forever.
   if (!Number.isInteger(maxParallelSessions) || maxParallelSessions < 1) {

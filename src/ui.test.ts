@@ -22,7 +22,7 @@ const defaults = {
   budget: { sessionTimeoutMinutes: 90, maxFixAttempts: 3, maxAgentRetries: 2, blockedPollMinutes: 5, errorRetryMinutes: 60 },
   schedule: null,
   ci: { timeoutMinutes: 75, pollSeconds: 30, noChecksGraceMinutes: 5 },
-  gates: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci'], step: ['ci', 'review'], archive: ['ci'] },
+  gates: { rewrite: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci'], step: ['ci', 'review'], archive: ['ci'] }, goal: { roadmap: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] } },
 };
 
 const rewrite: Project = {

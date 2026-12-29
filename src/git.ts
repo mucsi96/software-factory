@@ -61,9 +61,12 @@ export const exposeLegacy = (paths: LegacyPaths, visible: boolean): void => {
 
 type WorkspacePaths = { target: string; template: string; out: string } & LegacyPaths;
 
+/** What a project works with. Only a rewrite has a legacy application and a template. */
+export type Repos = { target: string; legacy?: { repo: string; ref: string }; template?: { repo: string; ref: string } };
+
 /** Whether every clone of the project is there. The legacy one counts in either of its places. */
-export const hasClones = (paths: WorkspacePaths): boolean =>
-  isClone(paths.target) && isClone(paths.template) && (isClone(paths.legacySealed) || isClone(paths.legacy));
+export const hasClones = (paths: WorkspacePaths, repos: Repos): boolean =>
+  isClone(paths.target) && (!repos.template || isClone(paths.template)) && (!repos.legacy || isClone(paths.legacySealed) || isClone(paths.legacy));
 
 /**
  * Clones what is missing and brings the legacy and template checkouts up to date. `beforeClone`
@@ -71,7 +74,7 @@ export const hasClones = (paths: WorkspacePaths): boolean =>
  */
 export const prepareWorkspace = async (
   paths: WorkspacePaths,
-  repos: { target: string; legacy: { repo: string; ref: string }; template: { repo: string; ref: string } },
+  repos: Repos,
   beforeClone: (repo: string) => unknown = () => {},
 ): Promise<void> => {
   const ensure = async (repo: string, dir: string): Promise<void> => {
@@ -83,26 +86,34 @@ export const prepareWorkspace = async (
   exposeLegacy(paths, false);
   await ensure(repos.target, paths.target);
   exclude(paths.target, ['.factory/']);
-  await ensure(repos.legacy.repo, paths.legacySealed);
-  update(repos.legacy.ref, paths.legacySealed);
-  await ensure(repos.template.repo, paths.template);
-  update(repos.template.ref, paths.template);
-  hideInstructions(paths.legacySealed);
-  hideInstructions(paths.template);
+  if (repos.legacy) {
+    await ensure(repos.legacy.repo, paths.legacySealed);
+    update(repos.legacy.ref, paths.legacySealed);
+    hideInstructions(paths.legacySealed);
+  }
+  if (repos.template) {
+    await ensure(repos.template.repo, paths.template);
+    update(repos.template.ref, paths.template);
+    hideInstructions(paths.template);
+  }
   mkdirSync(paths.out, { recursive: true });
 };
 
 const KEEP_ON_START = ['LICENSE'];
 
 /**
- * Creates the migration branch on first run: it starts from the legacy ref, so it shares history
- * with it and cutover is a normal merge, but with an empty tree (only the license kept), because
- * the new application reuses paths like server/, client/ and test/.
+ * Creates the work branch on GitHub if it isn't there. A goal continues the code of the branch `from`.
+ * A rewrite starts from the legacy ref, so it shares history with it and cutover is a normal merge,
+ * but `emptied` (only the license kept), because the new application reuses paths like server/, client/ and test/.
  */
-export const ensureBranch = (target: string, branch: string, from: string): boolean => {
+export const ensureBranch = (target: string, branch: string, from: string, content: 'full' | 'emptied'): boolean => {
   must('git', ['fetch', '--quiet', '--prune', 'origin'], target);
   if (run('git', ['rev-parse', '--verify', '--quiet', `origin/${branch}`], target).code === 0) {
     return false;
+  }
+  if (content === 'full') {
+    must('git', ['push', '--quiet', 'origin', `refs/remotes/origin/${from}:refs/heads/${branch}`], target);
+    return true;
   }
   must('git', ['switch', '--quiet', '--force', '-C', branch, `origin/${from}`], target);
   must('git', ['rm', '-r', '-q', '--', '.', ...KEEP_ON_START.map((f) => `:!${f}`)], target);

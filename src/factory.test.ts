@@ -74,6 +74,7 @@ test('reads tasks in order with their done state', () => {
 test('classifies only factory pull requests', () => {
   assert.equal(prKind('factory-bootstrap - scaffold'), 'scaffold');
   assert.equal(prKind('factory-bootstrap - inventory'), 'inventory');
+  assert.equal(prKind('factory-bootstrap - roadmap'), 'roadmap');
   assert.equal(prKind('f02-card-review-grading - requirements'), 'requirements');
   assert.equal(prKind('f02-card-review-grading - plan'), 'plan');
   assert.equal(prKind('f02-card-review-grading - 1.2-1.3 - Save and schedule'), 'step');
@@ -142,11 +143,11 @@ test('starts the migration branch from the legacy ref with only the license, onc
   git(target, 'config', 'user.name', 't');
   git(target, 'config', 'user.email', 't@example.com');
 
-  assert.equal(ensureBranch(target, 'rewrite', 'main'), true);
+  assert.equal(ensureBranch(target, 'rewrite', 'main', 'emptied'), true);
   assert.equal(git(target, 'ls-tree', '-r', '--name-only', 'origin/rewrite'), 'LICENSE');
   assert.equal(git(target, 'merge-base', '--is-ancestor', 'origin/main', 'origin/rewrite') === '', true);
   assert.equal(git(target, 'ls-tree', '-r', '--name-only', 'origin/main').split('\n').length, 4);
-  assert.equal(ensureBranch(target, 'rewrite', 'main'), false);
+  assert.equal(ensureBranch(target, 'rewrite', 'main', 'emptied'), false);
 });
 
 test('a missing backlog (before the inventory stage) is an empty backlog', () => {

@@ -5,7 +5,7 @@ import type { Defaults, Factory, Project, RewriteConfig } from './config.ts';
 import type { RepoInfo } from './github.ts';
 import { hasBranch, repoInfo } from './github.ts';
 import type { Problem } from './projects.ts';
-import { loadProject, projectOfRepo, projectPaths, projectProblems, readProject, saveProject } from './projects.ts';
+import { defaultsOf, loadProject, projectOfRepo, projectPaths, projectProblems, readProject, saveProject } from './projects.ts';
 
 /**
  * A project as the dashboard's form shows it: every field by its name in project.json
@@ -36,7 +36,7 @@ const valuesOf = (config: Defaults & Partial<Pick<RewriteConfig, 'target' | 'pro
 const FIXED = ['workflow', 'target.repo', 'target.branch', 'legacy.repo', 'legacy.ref', 'template.repo', 'template.ref'];
 
 /** The form's starting point for a new project. */
-export const newValues = (factory: Factory): Values => valuesOf(factory.defaults);
+export const newValues = (factory: Factory): Values => valuesOf(defaultsOf(factory, 'rewrite'));
 
 /** The form of an existing project. */
 export const editorOf = (factory: Factory, id: string): { values: Values; started: boolean; fixed: string[] } => {
@@ -50,7 +50,8 @@ export const editorOf = (factory: Factory, id: string): { values: Values; starte
 const fill = (base: Values, given: Values): Values => ({ ...base, ...Object.fromEntries(Object.entries(given).map(([field, value]) => [field, value.replace(/\s+/g, ' ').trim()])) });
 
 /** The project the values describe. A setting equal to the shared default isn't stored, so it follows the default. */
-const projectOf = ({ defaults }: Factory, v: Values, existing: Partial<Project>): Project => {
+const projectOf = (factory: Factory, v: Values, existing: Partial<Project>): Project => {
+  const defaults = defaultsOf(factory, 'rewrite');
   const { models: _models, schedule: _schedule, pauseAfter: _pauseAfter, ...kept } = existing;
   const models = Object.fromEntries(MODELS.map((role) => [role, v[`models.${role}`] || null] as const).filter(([role, model]) => model !== defaults.models[role]));
   const [windowStart, windowEnd] = [v['schedule.windowStart'], v['schedule.windowEnd']];

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Config, Factory, Paths, Project } from './config.ts';
+import type { Config, Defaults, Factory, Paths, Project } from './config.ts';
 
 /** Why a project can't be used: the field as written in project.json (`legacy.ref`), and what is wrong with it. */
 export type Problem = { field: string; reason: string };
@@ -46,6 +46,9 @@ const isModel: Check = (v) => (/^[^\s-]\S*\/\S+$/.test(v) ? null : 'must be a mo
 
 const isTime: Check = (v) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(v) ? null : 'must be a time like `22:00`');
 
+/** The checkpoints a project can name besides its items: the bootstrap stages of its workflow. */
+const CHECKPOINTS: Record<Config['workflow'], string[]> = { rewrite: ['scaffold', 'inventory'], goal: ['roadmap'] };
+
 /** Problems of the settings that can be changed on the dashboard and would otherwise fail only in a session. */
 const overrideProblems = (project: Record<string, unknown>, workflow: Config['workflow']): Problem[] => {
   const { models, schedule, pauseAfter } = project;
@@ -57,12 +60,13 @@ const overrideProblems = (project: Record<string, unknown>, workflow: Config['wo
       return reason ? [{ field: `${parent}.${key}`, reason }] : [];
     });
   const window = isObject(schedule) ? checked('schedule', ['windowStart', 'windowEnd'], isTime, true) : [];
-  const unknown = workflow === 'rewrite' && Array.isArray(pauseAfter) ? pauseAfter.filter((id) => !/^(scaffold|inventory|F\d+)$/.test(String(id))) : [];
+  const stages = CHECKPOINTS[workflow];
+  const unknown = Array.isArray(pauseAfter) ? pauseAfter.filter((id) => !stages.includes(String(id)) && !/^F\d+$/.test(String(id))) : [];
   return [
     ...(models === undefined ? [] : checked('models', ['author', 'implement', 'gate'], isModel, false)),
     ...window,
     ...(isObject(schedule) && !window.length && schedule.windowStart === schedule.windowEnd ? [{ field: 'schedule.windowEnd', reason: 'must differ from the start' }] : []),
-    ...(unknown.length ? [{ field: 'pauseAfter', reason: `can only name \`scaffold\`, \`inventory\` and backlog items like \`F01\`, not ${unknown.map((id) => `\`${String(id)}\``).join(', ')}` }] : []),
+    ...(unknown.length ? [{ field: 'pauseAfter', reason: `can only name ${stages.map((id) => `\`${id}\``).join(', ')} and backlog items like \`F01\`, not ${unknown.map((id) => `\`${String(id)}\``).join(', ')}` }] : []),
   ];
 };
 
@@ -96,6 +100,13 @@ const assertValid = (id: string, project: unknown, where: string): void => {
     throw new Error(`Project \`${id}\` (${where}) can't be used:\n${problems.map((p) => `- ${p.field} ${p.reason}`).join('\n')}`);
   }
 };
+
+/** What a project of this workflow gets from factory.json. */
+export const defaultsOf = ({ defaults }: Factory, workflow: Config['workflow']): Defaults => ({
+  ...defaults,
+  gates: defaults.gates[workflow] ?? {},
+  pauseAfter: defaults.pauseAfter?.[workflow],
+});
 
 /** `over` wins; objects are merged key by key, anything else (lists too) is replaced as a whole. */
 const merge = (base: unknown, over: unknown): unknown =>
@@ -165,7 +176,7 @@ export const loadProject = (factory: Factory, id: string): { config: Config; pat
   const file = projectFile(factory, id);
   const project = readProject(factory, id) as Project;
   assertValid(id, project, file);
-  return { config: { ...(merge(factory.defaults, project) as Omit<Config, 'id'>), id } as Config, paths: projectPaths(factory, id) };
+  return { config: { ...(merge(defaultsOf(factory, project.workflow), project) as Omit<Config, 'id'>), id } as Config, paths: projectPaths(factory, id) };
 };
 
 /** Writes project.json in one step, so a reader never sees half of it. */
