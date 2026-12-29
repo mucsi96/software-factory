@@ -44,8 +44,9 @@ export const runLogged = (
   new Promise((resolve) => {
     const log = createWriteStream(logFile, { flags: 'a' });
     const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-    child.stdout.pipe(log);
-    child.stderr.pipe(log);
+    // Not ended by the first of the two that closes: the other can still write.
+    child.stdout.pipe(log, { end: false });
+    child.stderr.pipe(log, { end: false });
     createInterface({ input: child.stdout }).on('line', onLine);
     const timer = setTimeout(() => {
       child.kill('SIGTERM');
@@ -53,8 +54,8 @@ export const runLogged = (
     }, timeoutMs);
     child.on('close', (code, signal) => {
       clearTimeout(timer);
-      log.end();
-      resolve({ code: code ?? 1, timedOut: signal !== null });
+      // Only once the log is on disk, because the caller reads it right away.
+      log.end(() => resolve({ code: code ?? 1, timedOut: signal !== null }));
     });
   });
 
