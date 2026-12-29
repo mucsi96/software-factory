@@ -95,12 +95,15 @@ These are pattern rules, not a sandbox, the same strength as today's firewall.
 - A first-in, first-out semaphore wraps `runAgent`, so stages, fixes and agent gates all take a slot;
   the CI gate and script gates don't. The wait before a retry releases the slot. Waiting is
   journaled (`session-queued`, `session-started`), and `bottlenecksOf` treats it as waiting time.
-- `pauseReason` uses the newest reading across all ledgers.
-- `work/quota.json` holds, per window, the highest utilization already charged. A finishing session is
-  charged only for rises above it, then raises it; a new window starts at zero. Today's rule for gaps
-  longer than `chainGapMinutes` still applies when no session overlapped. The total is right, while
+- `pauseReason` uses the newest reading across all ledgers. The quota is checked again whenever a
+  session gets its slot, because another project can reach the limit while it queues or during a
+  cycle. That wait holds no slot and is journaled as `paused`.
+- `work/quota.json` holds, per window, the rises already charged (from, to, last reading). A finishing
+  session is charged only for the parts of its rise not in there, then adds them; a new window starts
+  at zero. Today's rule for gaps longer than `chainGapMinutes` still applies. The total is right, while
   the split favors whichever session finishes first. An exact split would need the live readings of
-  every overlapping session.
+  every overlapping session. *Alternative: only the highest utilization charged.* It loses the start
+  of a long session after a gap when a shorter one that began later finishes first.
 - Free space is checked with `statfs` before cloning and before each session. Low space is a wait
   with a reason, like the quota pause, not a block.
 

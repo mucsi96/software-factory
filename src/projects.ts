@@ -94,6 +94,7 @@ export const projectPaths = (factory: Factory, id: string): Paths => {
     logs: join(work, 'logs'),
     state: join(work, 'state.json'),
     costs: join(work, 'costs.jsonl'),
+    quota: factory.quota,
     gates: join(factory.dir, 'gates'),
     checkpoints: join(work, 'checkpoints.json'),
   };

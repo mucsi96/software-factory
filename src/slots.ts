@@ -1,5 +1,10 @@
-/** Told about a session only if it has to wait: when it joins the queue, and when its turn comes. */
-type Waiting = { queued: () => void; started: () => void };
+import { sleep } from './sh.ts';
+
+/** Why nothing may start now, and for how long. */
+export type Pause = { ms: number; reason: string };
+
+/** Told about a session only if it has to wait: when it joins the queue or is paused, and when it starts after that. */
+type Waiting = { queued: () => void; paused: (pause: Pause) => void; started: () => void };
 
 /** Runs one agent session as soon as fewer than the allowed number are running. */
 export type Slots = <T>(session: () => Promise<T>, waiting: Waiting) => Promise<T>;
@@ -32,4 +37,28 @@ export const sessionSlots = (limit: number): Slots => {
       release();
     }
   };
+};
+
+/**
+ * Slots that also wait while `pauseNow` gives a reason. It is asked when a session gets its slot,
+ * because the reason can come up while it queues. The wait itself holds no slot.
+ */
+export const pausingSlots = (slots: Slots, pauseNow: () => Pause | null): Slots => {
+  const turn = async <T>(session: () => Promise<T>, waiting: Waiting, resumed: boolean): Promise<T> => {
+    let waited = resumed;
+    const result = await slots(
+      async () => {
+        const pause = pauseNow();
+        if (pause) return { pause };
+        if (waited) waiting.started();
+        return { value: await session() };
+      },
+      { ...waiting, started: () => { waited = true; } },
+    );
+    if ('value' in result) return result.value as T;
+    waiting.paused(result.pause);
+    await sleep(result.pause.ms);
+    return turn(session, waiting, true);
+  };
+  return (session, waiting) => turn(session, waiting, false);
 };

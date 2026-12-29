@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Config } from './config.ts';
-import type { CostEntry, QuotaSnapshot } from './costs.ts';
+import type { CostEntry } from './costs.ts';
+import type { QuotaSnapshot } from './quota.ts';
 import type { Snapshot } from './overview.ts';
 import { overviewOf, summaryOf } from './overview.ts';
 import { pipelineOf } from './pipeline.ts';

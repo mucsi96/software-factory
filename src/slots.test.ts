@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { bottlenecksOf } from './bottlenecks.ts';
 import { loadFactory } from './config.ts';
+import { readLedger } from './costs.ts';
 import type { AgentRun } from './opencode.ts';
 import { runAgent } from './opencode.ts';
-import type { Slots } from './slots.ts';
-import { sessionSlots } from './slots.ts';
+import { quotaPause } from './quota.ts';
+import type { Pause, Slots } from './slots.ts';
+import { pausingSlots, sessionSlots } from './slots.ts';
 
 /** Lets everything that can continue do so. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -22,7 +25,7 @@ const recorder = (slots: Slots) => {
         events.push(`run ${name}`);
         return new Promise((resolve, reject) => running.set(name, { end: () => resolve(name), fail: reject }));
       },
-      { queued: () => events.push(`queued ${name}`), started: () => events.push(`started ${name}`) },
+      { queued: () => events.push(`queued ${name}`), paused: ({ reason }) => events.push(`paused ${name}: ${reason}`), started: () => events.push(`started ${name}`) },
     );
   return { events, ask, end: (name: string) => running.get(name)?.end(), fail: (name: string) => running.get(name)?.fail(new Error(name)) };
 };
@@ -67,7 +70,7 @@ test('a session that fails gives its slot to the next one', async () => {
   await settle();
   assert.deepEqual(events, ['run a', 'queued b', 'started b', 'run b']);
   // Neither does an error in reporting the turn keep the slot.
-  const c = slots(async () => 'c', { queued: () => {}, started: () => { throw new Error('disk full'); } });
+  const c = slots(async () => 'c', { queued: () => {}, paused: () => {}, started: () => { throw new Error('disk full'); } });
   const d = ask('d');
   end('b');
   await b;
@@ -76,6 +79,37 @@ test('a session that fails gives its slot to the next one', async () => {
   assert.equal(events.at(-1), 'run d');
   end('d');
   await d;
+});
+
+test('a session whose turn comes during a pause waits without a slot, and asks again', async () => {
+  let pause: Pause | null = null;
+  const shared = sessionSlots(1);
+  const { events, ask, end } = recorder(pausingSlots(shared, () => pause));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const [a, b] = ['a', 'b'].map(ask);
+    await settle();
+    // The limit is reached by the running session, which finishes, while the other one is queued.
+    pause = { ms: 1000, reason: 'quota' };
+    end('a');
+    await a;
+    await settle();
+    assert.deepEqual(events.splice(0), ['run a', 'queued b', 'paused b: quota']);
+    assert.equal(await shared(async () => 'free', { queued: () => assert.fail('the pause holds the slot'), paused: () => {}, started: () => {} }), 'free');
+
+    mock.timers.tick(1000);
+    await settle();
+    assert.deepEqual(events.splice(0), ['paused b: quota']);
+
+    pause = null;
+    mock.timers.tick(1000);
+    await settle();
+    assert.deepEqual(events, ['started b', 'run b']);
+    end('b');
+    assert.equal(await b, 'b');
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test('the limit comes from factory.json, 2 by default, and must be at least 1', () => {
@@ -111,7 +145,7 @@ const withFakeOpencode = async (fn: (project: (name: string, script: string, ove
         spec: {
           agent: `factory-${name}`, prompt: 'p', cwd: dir, title: name, model: null, timeoutMinutes: 5, retries: 0, archive: false,
           logs: join(dir, 'logs'), state: join(dir, 'state.json'), slots,
-          meta: { stage: 'implement:1.1', item: 'F01', pr: null }, costs: { ledger: join(dir, 'costs.jsonl'), pricing: {}, chainGapMinutes: 90 },
+          meta: { stage: 'implement:1.1', item: 'F01', pr: null }, costs: { ledger: join(dir, 'costs.jsonl'), quota: join(root, 'quota.json'), pricing: {}, chainGapMinutes: 90 },
           ...over,
         },
       };
@@ -161,3 +195,68 @@ test('the wait before a retry holds no slot, and the retry queues again', () =>
       mock.timers.reset();
     }
   }));
+
+/** An `opencode` whose session of each project sends the readings in its readings.json, and whose API returns them. */
+const METERED = `if [ "$1" = run ]; then
+  echo "{\\"sessionID\\":\\"ses_$(basename "$PWD")\\"}"
+  exit 0
+fi
+case "$3" in
+  /api/model*) echo '{"data":[]}' ;;
+  *parentID=*) echo '{"data":[]}' ;;
+  */message*) cat readings.json ;;
+  *) echo "{\\"data\\":{\\"id\\":\\"ses_$(basename "$PWD")\\"}}" ;;
+esac
+`;
+
+test('a weekly limit that one project reaches pauses the next session of another, and their rise is charged once', () =>
+  withFakeOpencode(async (project) => {
+    const now = Date.now();
+    const resetsAt = Math.ceil(now / 1000) + 3600;
+    const readings = (dir: string, ...values: [number, number][]) =>
+      writeFileSync(join(dir, 'readings.json'), JSON.stringify({
+        data: values.map(([minute, utilization]) => ({ type: 'assistant', time: { completed: now + minute * 60_000 }, native: { rateLimit: { unifiedWindows: { seven_day: { utilization, resetsAt } } } } })),
+      }));
+    const a = project('a', METERED);
+    const b = project('b', METERED);
+    readings(a.dir, [0, 0.86], [20, 0.9]);
+    readings(b.dir, [10, 0.88], [15, 0.89]);
+    const entries = () => [a, b].flatMap(({ spec }) => readLedger(spec.costs.ledger));
+    const latest = () => entries().flatMap((e) => e.quota?.last ?? []).sort((x, y) => y.at - x.at).slice(0, 1);
+    const slots = pausingSlots(a.spec.slots, () => quotaPause(latest(), { seven_day: 0.9 }));
+
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
+    try {
+      const first = runAgent({ ...a.spec, slots });
+      const second = runAgent({ ...b.spec, slots });
+      await first;
+      const deadline = performance.now() + 10_000;
+      while (!b.events().includes('paused')) {
+        assert.ok(performance.now() < deadline, 'the other project never paused');
+        await settle();
+      }
+      assert.deepEqual(b.events(), ['session-queued', 'paused']);
+      assert.equal(readLedger(b.spec.costs.ledger).length, 0);
+      await settle();
+      mock.timers.tick(3600_000 + 61_000);
+      await second;
+    } finally {
+      mock.timers.reset();
+    }
+    assert.deepEqual(b.events(), ['session-queued', 'paused', 'session-started']);
+    assert.equal(entries().reduce((sum, e) => sum + (e.quota?.used.seven_day ?? 0), 0).toFixed(2), '0.04');
+  }));
+
+test('a quota pause within an item does not count as working time', () => {
+  const at = (minute: number) => new Date(minute * 60_000).toISOString();
+  const b = bottlenecksOf(
+    [
+      { at: at(0), event: 'implement', item: 'F01', task: '1.1' },
+      { at: at(0), event: 'paused', reason: 'subscription quota' },
+      { at: at(300), event: 'session-started', agent: 'factory-implement' },
+      { at: at(320), event: 'merged', pr: 1, title: 'f01-x - 1.1 - Y' },
+    ],
+    [{ start: 0, last: 400 * 60_000 }],
+  );
+  assert.deepEqual(b?.rows.map((r) => [r.activity, r.ms / 60_000, r.runs]), [['implement', 20, 1]]);
+});

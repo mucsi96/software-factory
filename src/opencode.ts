@@ -22,11 +22,11 @@ export type AgentRun = {
   retries: number;
   archive: boolean;
   logs: string;
-  /** The project's state file; waiting for a free session is journaled next to it. */
+  /** The project's state file; waiting for a free session or the quota is journaled next to it. */
   state: string;
   slots: Slots;
   meta: CostMeta;
-  costs: { ledger: string; pricing: Record<string, Price>; chainGapMinutes: number };
+  costs: { ledger: string; quota: string; pricing: Record<string, Price>; chainGapMinutes: number };
 };
 
 type RunEvent = {
@@ -117,7 +117,7 @@ export const runAgent = async (spec: AgentRun): Promise<string> => {
     });
     const sessionID = sessionIdFrom(log);
     if (sessionID) {
-      const cost = recordSession(spec.costs.ledger, spec.cwd, spec.costs.pricing, { sessionID, agent: spec.agent, title: spec.title, meta: spec.meta, chainGapMinutes: spec.costs.chainGapMinutes, durationMs: Date.now() - started });
+      const cost = recordSession(spec.costs, spec.cwd, spec.costs.pricing, { sessionID, agent: spec.agent, title: spec.title, meta: spec.meta, chainGapMinutes: spec.costs.chainGapMinutes, durationMs: Date.now() - started });
       console.log(`[factory] ${spec.agent} ${sessionID}: ${usd(cost.apiCost)} API-equivalent (${cost.sessions.length} sessions)`);
     }
     return { code, timedOut, log };
@@ -125,6 +125,7 @@ export const runAgent = async (spec: AgentRun): Promise<string> => {
   const attempt = async (n: number): Promise<string> => {
     const { code, timedOut, log } = await spec.slots(session, {
       queued: () => journal(spec.state, 'session-queued', { agent: spec.agent }),
+      paused: ({ ms, reason }) => journal(spec.state, 'paused', { reason, until: new Date(Date.now() + ms).toISOString() }),
       started: () => journal(spec.state, 'session-started', { agent: spec.agent }),
     });
     if (code === 0) {

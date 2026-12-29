@@ -16,12 +16,13 @@ import type { Pr } from './github.ts';
 import { block, comment, merge, openPrs, prState, mergeable, retarget } from './github.ts';
 import { runGates } from './gates.ts';
 import { describeEvent, runAgent } from './opencode.ts';
-import { costReport, itemCost, lastReadings, percent, quotaNow, readLedger, sumQuota, usd, windowLabel } from './costs.ts';
+import { allEntries, costReport, itemCost, quotaNow, quotaPauseOf, readLedger, sumQuota, usd } from './costs.ts';
 import type { CostMeta } from './costs.ts';
+import { percent, windowLabel } from './quota.ts';
 import { LEGACY_AWARE, itemOf, prKind } from './pr.ts';
 import { must, sleep } from './sh.ts';
-import type { Slots } from './slots.ts';
-import { sessionSlots } from './slots.ts';
+import type { Pause, Slots } from './slots.ts';
+import { pausingSlots, sessionSlots } from './slots.ts';
 import type { State } from './state.ts';
 import { journal, loadState, saveState } from './state.ts';
 import { serveUi } from './ui.ts';
@@ -30,10 +31,11 @@ import { duration, readRuntime, totalRuntime, trackRuntime } from './runtime.ts'
 type Outcome = 'continue' | 'blocked' | 'held' | 'done';
 
 type Ctx = {
+  factory: Factory;
   config: RewriteConfig;
   paths: Paths;
   state: State;
-  /** The session slots all projects share. */
+  /** The session slots all projects share; at a quota limit, this project's sessions wait. */
   slots: Slots;
   /** Whether this process has brought the project's clones up to date. */
   prepared: boolean;
@@ -56,7 +58,7 @@ const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: s
     prompt: `${prompt}\n\n${branchRule(ctx.config.target.branch)}`,
     title,
     meta,
-    costs: { ledger: ctx.paths.costs, pricing: ctx.config.pricing ?? {}, chainGapMinutes: ctx.config.quota?.chainGapMinutes ?? 90 },
+    costs: { ledger: ctx.paths.costs, quota: ctx.paths.quota, pricing: ctx.config.pricing ?? {}, chainGapMinutes: ctx.config.quota?.chainGapMinutes ?? 90 },
     cwd: ctx.paths.target,
     model: ctx.config.models[role],
     timeoutMinutes: ctx.config.budget.sessionTimeoutMinutes,
@@ -319,21 +321,12 @@ const msUntil = (hhmm: string, now = new Date()): number => {
 };
 
 /** Why the factory should wait before the next cycle, if it should: schedule window or subscription quota. */
-const pauseReason = (ctx: Ctx): { ms: number; reason: string } | null => {
+const pauseReason = (ctx: Ctx): Pause | null => {
   const { config } = ctx;
   if (config.schedule && !inWindow(config)) {
     return { ms: msUntil(config.schedule.windowStart), reason: `outside the schedule window (${config.schedule.windowStart}-${config.schedule.windowEnd})` };
   }
-  const limits = config.budget.pauseAtQuota ?? {};
-  const now = Date.now();
-  const exhausted = lastReadings(readLedger(ctx.paths.costs)).filter(
-    (r) => limits[r.window] !== undefined && r.utilization >= limits[r.window] && r.resetsAt * 1000 > now,
-  );
-  if (!exhausted.length) return null;
-  return {
-    ms: Math.max(...exhausted.map((r) => r.resetsAt * 1000)) - now + 60_000,
-    reason: `subscription quota: ${exhausted.map((r) => `${windowLabel(r.window)} at ${percent(r.utilization)}`).join(', ')}`,
-  };
+  return quotaPauseOf(ctx.factory, config);
 };
 
 const HOLD_POLL_MS = 10_000;
@@ -407,7 +400,7 @@ const statusOf = (factory: Factory, ids: string[]): void => {
   const pid = lockedPid(factory);
   console.log(`Factory process: ${pid ? `running (pid ${pid})` : 'not running'}`);
   // The subscription is shared, so the newest reading of any project counts.
-  console.log(`Subscription quota now: ${quotaNow(projectIds(factory).flatMap((id) => readLedger(projectPaths(factory, id).costs)))}`);
+  console.log(`Subscription quota now: ${quotaNow(allEntries(factory))}`);
 };
 
 /**
@@ -481,7 +474,8 @@ const main = async (): Promise<void> => {
       importInstallation(factory);
       const [id] = selectProjects(factory, options.project, false);
       const { config, paths, state } = openProject(factory, id);
-      const ctx: Ctx = { config: asRewrite(config), paths, state, slots: sessionSlots(factory.maxParallelSessions), prepared: false };
+      const slots = pausingSlots(sessionSlots(factory.maxParallelSessions), () => quotaPauseOf(factory, config));
+      const ctx: Ctx = { factory, config: asRewrite(config), paths, state, slots, prepared: false };
       if (command === 'run') {
         trackRuntime(paths);
         serveUi(factory);

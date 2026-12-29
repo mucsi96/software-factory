@@ -128,9 +128,11 @@ reasoning, cache read and write) and three measures of what it cost:
   response, as utilization of the 5-hour and the weekly window. The factory records these readings
   and charges each run the rise in utilization since the previous reading, counting from zero again
   when a window resets. So "120% of a week window" means the migration used 1.2 weeks of your
-  subscription. Utilization comes in whole percent, so each run is measured from the previous run's
-  last reading when that run ended less than `quota.chainGapMinutes` (90) ago. That way small
-  sessions still add up. After a longer gap, a run starts from its own first reading, so your own
+  subscription. Utilization comes in whole percent, so each run is measured from the last reading of
+  the factory's previous run, of any project, when that was less than `quota.chainGapMinutes` (90)
+  ago. That way small sessions still add up. When runs of several projects overlap, a rise is charged
+  only once (`work/quota.json` remembers which are), mostly to the run that finishes first: the total
+  is right, the split between those projects is approximate. After a longer gap, a run starts from its own first reading, so your own
   daytime use isn't charged to the factory. The readings cover your whole account, though: anything
   else you run on the subscription during a factory run is counted too.
 - **Billed**: what the provider reported as charged (`$0` on subscriptions).
@@ -293,8 +295,9 @@ It doesn't exit to wait for something:
   every `blockedPollMinutes` (5). Fix the PR by hand and merge it, or close it, and the factory
   carries on by itself. If the orchestrator itself keeps failing (network, GitHub), it opens an issue
   and retries after `errorRetryMinutes` (60).
-- **Subscription quota**: before each cycle it checks the latest Claude readings. When a window
-  reaches its `pauseAtQuota` limit (5h at 95%, weekly at 90%), it pauses until that window resets.
+- **Subscription quota**: before each cycle and each agent session it checks the latest Claude
+  readings of all projects. When a window reaches its `pauseAtQuota` limit (5h at 95%, weekly at 90%),
+  no new session starts until that window resets. Running sessions finish.
   Lower the weekly limit to keep some quota for yourself.
 - **Schedule** (optional): set `schedule` to `{ "windowStart": "22:00", "windowEnd": "07:00" }`
   to work only at night. It then waits for the window instead of stopping. `null` means always.
@@ -453,6 +456,7 @@ src/slots.ts                  the limit on parallel agent sessions, first in, fi
 src/permissions.ts            the generated opencode.jsonc: other projects denied, the firewall for rewrites
 src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report
+src/quota.ts                  the shared subscription quota: what is charged already, and the pause at a limit
 src/ui.ts, ui/index.html      the dashboard
 src/overview.ts               the overview: a summary per project, those that need the owner first, totals
 src/bottlenecks.ts            where the time goes: the journal replayed into time per activity
