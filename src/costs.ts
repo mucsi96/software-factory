@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import type { Config, Factory } from './config.ts';
 import { projectIds, projectPaths } from './projects.ts';
 import type { QuotaSnapshot, QuotaUse } from './quota.ts';
-import { chargeSharedQuota, percent, quotaPause, windowLabel } from './quota.ts';
+import { chargedReadings, chargeSharedQuota, newestReadings, percent, quotaPause, windowLabel } from './quota.ts';
 import { must } from './sh.ts';
 import type { Pause } from './slots.ts';
 import { projectOf } from './state.ts';
@@ -146,10 +146,7 @@ const snapshotsOf = (sessionIDs: string[], cwd: string): QuotaSnapshot[] =>
     .sort((a, b) => a.at - b.at);
 
 /** The newest reading per window. The subscription is shared, so pass the entries of all projects to know its state. */
-export const lastReadings = (entries: CostEntry[]): QuotaSnapshot[] =>
-  [...Map.groupBy(entries.flatMap((e) => e.quota?.last ?? []), (s) => s.window).values()].map((readings) =>
-    readings.reduce((newest, s) => (s.at > newest.at ? s : newest)),
-  );
+export const lastReadings = (entries: CostEntry[]): QuotaSnapshot[] => newestReadings(entries.flatMap((e) => e.quota?.last ?? []));
 
 /** Live usage of a running session and its subagents (tokens grow while it works). */
 export const measureSession = (
@@ -218,9 +215,12 @@ export const allEntries = (factory: Factory): CostEntry[] =>
     }
   });
 
-/** The wait at a project's quota limits. The subscription is shared, so the newest reading of any project counts. */
+/**
+ * The wait at a project's quota limits. The subscription is shared, so the newest reading of any
+ * project counts, also of one whose ledger is archived by now.
+ */
 export const quotaPauseOf = (factory: Factory, config: Config): Pause | null =>
-  quotaPause(lastReadings(allEntries(factory)), config.budget.pauseAtQuota ?? {});
+  quotaPause(newestReadings([...lastReadings(allEntries(factory)), ...chargedReadings(factory.quota)]), config.budget.pauseAtQuota ?? {});
 
 export const usd = (n: number): string => `$${n.toFixed(n > 0 && n < 1 ? 4 : 2)}`;
 

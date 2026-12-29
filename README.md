@@ -188,7 +188,7 @@ The instructions forbid it, the permissions block the obvious paths, and `leak-g
 review gate catch what would come out of it.
 
 The generated `work/projects/<id>/opencode.jsonc` also denies every session the directories of the
-other projects (`src/permissions.ts`). For OpenCode's file tools that is complete. Shell commands are
+other projects and the archive of removed ones (`src/permissions.ts`). For OpenCode's file tools that is complete. Shell commands are
 matched as text, so the usual ways to write such a path are denied, but a command that never names
 the other project (`grep -r x ../..`) isn't: these are guard rails, not a sandbox.
 
@@ -260,6 +260,20 @@ start, the ID never. Settings equal to the shared default aren't stored, so they
 You can also write `project.json` by hand, for what the form doesn't offer (budget, gates, prices, an old
 application in another repository). A project whose file you create yourself starts within seconds, without
 waiting, and without the checks on GitHub.
+
+**Remove project…** in the same menu asks you to type the project's ID, then:
+
+- moves its history, costs and logs, its settings and the inventory's private map to
+  `work/archive/<id>-<timestamp>/`. Its cost no longer counts in the totals;
+- stops its test pod and deletes the factory's clones, with everything in them that isn't pushed;
+- leaves its branches, pull requests and issues on GitHub as they are. Close what you don't need there.
+
+Afterwards its ID and its repository can be used for a new project. Removal is refused while the factory
+works on the project, which includes waiting for CI in the middle of a pull request's gates: pause it and
+wait until it is held. A project paused while a session waits for the quota is held only once the quota
+resets; to remove it sooner, stop the factory and use the dashboard of `npm run factory -- ui`. If some files of a clone can't be
+deleted, or the factory is stopped meanwhile, what is left of it is in the archive directory; delete it
+by hand. A project whose `project.json` can't be used has a **Remove…** button on its card.
 
 The projects share:
 
@@ -471,7 +485,7 @@ see everything and pause and resume projects, so don't expose it publicly.
 
 #### Access token
 
-Changes that decide what the agents do (**Add project**, **Edit project…** and **Start over…**) need an access token. `run` and `ui`
+Changes that decide what the agents do (**Add project**, **Edit project…**, **Remove project…** and **Start over…**) need an access token. `run` and `ui`
 print it in the terminal when they start; it is also in `work/dashboard-token`, readable only by you. The
 page asks for it at the first such change, and the browser remembers it, also after a restart of the
 factory. To replace it, delete the file and restart: every browser then asks again. The commands below
@@ -521,6 +535,7 @@ src/costs.ts                  cost ledger and report
 src/quota.ts                  the shared subscription quota: what is charged already, and the pause at a limit
 src/ui.ts, ui/index.html      the dashboard
 src/editor.ts                 adding and editing projects on the dashboard, with the checks on GitHub
+src/remove.ts                 removing a project: history archived, clones deleted, GitHub untouched
 src/token.ts                  the access token for changes on the dashboard
 src/overview.ts               the overview: a summary per project, those that need the owner first, totals
 src/bottlenecks.ts            where the time goes: the journal replayed into time per activity

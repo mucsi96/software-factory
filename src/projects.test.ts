@@ -292,12 +292,18 @@ test('a rewrite alone gets the firewall, and nothing about other projects', () =
   assert.equal(rules['learn-language'].some((r) => r.resource.includes('projects/')), false);
 });
 
-test('a goal project alone is only kept from the access token: it can read its default branch', () => {
+test('a goal project alone is only kept from the access token and the removed projects: it can read its default branch', () => {
   const { factory, rules, denied } = permissionsOf({ 'film-search': goal });
-  assert.deepEqual(rules['film-search'].filter((r) => r.resource !== '*dashboard-token*'), []);
+  assert.deepEqual(rules['film-search'].filter((r) => r.resource !== '*dashboard-token*' && !/archive/.test(r.resource)), []);
   assert.equal(denied('film-search', 'read', factory.token), true);
   ['cat ../../../dashboard-token', `cat ${factory.token}`].forEach((command) => assert.equal(denied('film-search', 'shell', command), true, command));
   assert.equal(denied('film-search', 'shell', 'git show origin/main:README.md'), false);
+  const log = join(factory.root, 'archive/old-app-2026/logs/a.jsonl');
+  ['external_directory', 'read', 'edit'].forEach((action) => assert.equal(denied('film-search', action, log), true, action));
+  ['ls ../../../archive', `cat ${log}`, 'grep -r x ../../../archive/old-app-2026'].forEach((command) => assert.equal(denied('film-search', 'shell', command), true, command));
+  // The repository's own directories of that name stay usable.
+  assert.equal(denied('film-search', 'shell', 'ls openspec/changes/archive'), false);
+  assert.equal(denied('film-search', 'edit', `${projectPaths(factory, 'film-search').target}/openspec/changes/archive/x/tasks.md`), false);
 });
 
 test('side by side, every project is kept out of the others, and only the rewrite is behind the firewall', () => {
@@ -343,7 +349,8 @@ test('the permissions follow the projects and the edited firewall at the next cy
   const { config, paths } = loadProject(factory, 'learn-language');
   installPermissions(config, paths);
   const text = readFileSync(join(paths.work, 'opencode.jsonc'), 'utf8');
-  assert.deepEqual(JSON.parse(text.slice(text.indexOf('\n'))), {
+  const generated = JSON.parse(text.slice(text.indexOf('\n'))) as { permissions: Rule[] };
+  assert.deepEqual({ ...generated, permissions: generated.permissions.filter((r) => !/archive/.test(r.resource)) }, {
     $schema: 'https://opencode.ai/config.json',
     permissions: [
       { action: 'shell', resource: 'x // y, ]', effect: 'deny' },

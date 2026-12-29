@@ -20,6 +20,7 @@ import { loadState } from './state.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
 import type { Values } from './editor.ts';
 import { addProject, editProject, editorOf, newValues } from './editor.ts';
+import { removalPlan, removeProject } from './remove.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
 import { factoryRuntime, readRuntime, runningTime } from './runtime.ts';
 import { accessToken, isToken } from './token.ts';
@@ -93,7 +94,7 @@ const text = (status: number, body: string): Reply => ({ status, type: 'text/pla
 const NOT_FOUND = text(404, 'Not found');
 
 /** The changes that need the access token. Pausing and resuming don't: they only decide when agents work, not on what. */
-const NEEDS_TOKEN = new Set(['reset', 'config']);
+const NEEDS_TOKEN = new Set(['reset', 'config', 'remove']);
 
 const MAX_BODY = 64 * 1024;
 
@@ -279,8 +280,9 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
 /**
  * The dashboard of all projects, not listening yet. Projects are looked up per request, so new ones
  * appear without a restart. `token`: what a request must know to change a project. `works`: whether the running factory works on a project (not if it was started for another one).
+ * `busy`: whether it is in the middle of a cycle of the project.
  */
-export const uiServer = (factory: Factory, token: string, works: (id: string) => boolean = () => true): Server => {
+export const uiServer = (factory: Factory, token: string, works: (id: string) => boolean = () => true, busy: (id: string) => boolean = () => false): Server => {
   const apis = new Map<string, { key: string; api: Api }>();
   /** Keeps a project's API, with its cached lookups, until its configuration changes. */
   const apiOf = (id: string): Api => {
@@ -321,6 +323,14 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
     return verdict(id, problems);
   };
 
+  const remove = async (id: string, confirm: string): Promise<Reply> => {
+    const removal = await removeProject(factory, id, confirm, busy(id));
+    if ('refused' in removal) return text(409, removal.refused);
+    // A later project with this ID must not get this one's cached lookups.
+    apis.delete(id);
+    return json(removal);
+  };
+
   const answer = (req: IncomingMessage): Reply | Promise<Reply> => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/') return { status: 200, type: 'text/html; charset=utf-8', body: readFileSync(join(factory.dir, 'ui/index.html'), 'utf8') };
@@ -338,6 +348,9 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
     if (action === 'config') {
       return req.method === 'POST' ? configure(req, (values) => ({ id, problems: editProject(factory, id, values) })) : json(editorOf(factory, id));
     }
+    // Not in the project's own API, because a project with an unusable project.json has none.
+    if (action === 'removal-plan' && req.method !== 'POST') return json(removalPlan(factory, id, busy(id)));
+    if (action === 'remove' && req.method === 'POST') return remove(id, url.searchParams.get('confirm') ?? '');
     return apiOf(id).answer(req.method, action, url.searchParams);
   };
 
@@ -356,10 +369,10 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
   });
 };
 
-export const serveUi = (factory: Factory, works?: (id: string) => boolean): void => {
+export const serveUi = (factory: Factory, works?: (id: string) => boolean, busy?: (id: string) => boolean): void => {
   const token = accessToken(factory);
   console.log(`[factory] access token for changes on the dashboard: ${token}`);
-  uiServer(factory, token, works)
+  uiServer(factory, token, works, busy)
     .on('error', (e) => console.warn(`[factory] dashboard not started on ${HOST}:${PORT}: ${e.message}`))
     .listen(PORT, HOST, () => console.log(`[factory] dashboard on http://${HOST}:${PORT}`));
 };

@@ -15,19 +15,12 @@ const parseJsonc = (text: string): unknown =>
   );
 
 /**
- * Denies for one other project's directory. OpenCode resolves the paths of its file tools, relative
+ * Denies for a directory of the factory's. OpenCode resolves the paths of its file tools, relative
  * ones too, and checks them as `external_directory`. Of a shell command it mostly sees only the text, so
  * those get a rule per way to write the path. Every pattern ends at the end of a path component:
  * a deny for `film` must not lock `film-search` out of its own clone.
  */
-const denyProject = (projects: string, id: string): Rule[] => {
-  const dir = join(projects, id);
-  const written = [
-    `*/${basename(dirname(projects))}/${basename(projects)}/${id}`,
-    // As seen from a clone, where every session starts.
-    `*../../${id}`,
-    `*/factory-${id}`,
-  ];
+const denyDirectory = (dir: string, written: string[]): Rule[] => {
   const deny = (action: string, resources: string[]): Rule[] => resources.map((resource) => ({ action, resource, effect: 'deny' }));
   return [
     ...['external_directory', 'read', 'edit'].flatMap((action) => deny(action, [dir, `${dir}/*`])),
@@ -37,13 +30,24 @@ const denyProject = (projects: string, id: string): Rule[] => {
   ];
 };
 
+const denyProject = (projects: string, id: string): Rule[] =>
+  denyDirectory(join(projects, id), [
+    `*/${basename(dirname(projects))}/${basename(projects)}/${id}`,
+    // As seen from a clone, where every session starts.
+    `*../../${id}`,
+    `*/factory-${id}`,
+  ]);
+
+/** The removed projects, whose logs can show a legacy application to the agents that must not see it. */
+const denyArchive = (root: string): Rule[] => denyDirectory(join(root, 'archive'), [`*/${basename(root)}/archive`, '*../../../archive']);
+
 /** With the dashboard's access token, a session could change what the factory works on. */
 const DENY_TOKEN: Rule[] = ['read', 'edit', 'glob', 'shell'].map((action) => ({ action, resource: '*dashboard-token*', effect: 'deny' }));
 
 /**
  * Writes the permissions that bind the sessions in this project's clone, and only those: OpenCode
  * reads configuration from the parent directories of a session's checkout. Every other project's
- * directory is denied, and so is the dashboard's access token. A rewrite also gets the information firewall; a goal project must not, because
+ * directory is denied, and so are the removed ones and the dashboard's access token. A rewrite also gets the information firewall; a goal project must not, because
  * its agents work with their repository's default branch.
  */
 export const installPermissions = ({ id, workflow }: Pick<Config, 'id' | 'workflow'>, paths: Pick<Paths, 'factory' | 'work'>): void => {
@@ -58,7 +62,7 @@ export const installPermissions = ({ id, workflow }: Pick<Config, 'id' | 'workfl
     workflow === 'rewrite'
       ? (parseJsonc(readFileSync(join(paths.factory, 'templates/firewall.opencode.jsonc'), 'utf8')) as { permissions: Rule[] }).permissions
       : [];
-  const permissions = [...firewall, ...DENY_TOKEN, ...others.flatMap((other) => denyProject(projects, other))];
+  const permissions = [...firewall, ...DENY_TOKEN, ...denyArchive(dirname(projects)), ...others.flatMap((other) => denyProject(projects, other))];
   const file = join(paths.work, 'opencode.jsonc');
   // OpenCode reloads this file when it changes, so running sessions must never see half of it.
   writeFileSync(
