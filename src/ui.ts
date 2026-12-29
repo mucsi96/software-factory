@@ -24,6 +24,8 @@ import { removalPlan, removeProject } from './remove.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
 import { factoryRuntime, readRuntime, runningTime } from './runtime.ts';
 import { accessToken, isToken } from './token.ts';
+import type { Workflow } from './workflows.ts';
+import { workflowOf } from './workflows.ts';
 
 /** Caches a slow lookup (git, GitHub, OpenCode API) for a while, keeping the last good value on errors. */
 const cached = <T>(ms: number, fn: () => T): (() => T | null) => {
@@ -83,6 +85,9 @@ const slimRun = (e: CostEntry) => ({
   durationMs: e.durationMs,
 });
 
+/** What the floor shows of a stage. */
+const slimStage = ({ id, agent, legacy }: Workflow['item' | 'bootstrap'][number]) => ({ id, agent, legacy });
+
 // All interfaces, so a browser on the LAN can open it directly. Viewing, pausing and resuming need no login: keep the port firewalled to the LAN.
 const HOST = '0.0.0.0';
 const PORT = 4545;
@@ -130,7 +135,8 @@ type Api = { answer: Answer; overview: () => { summary: Summary; ledger: CostEnt
 
 const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
   const pricing = config.pricing ?? {};
-  const progress = cached(30_000, () => readProgress(paths.target, config.target.branch));
+  const workflow = workflowOf(config);
+  const progress = cached(30_000, () => readProgress(paths.target, config.target.branch, workflow));
   const prs = cached(30_000, () =>
     // Before the first clone there is nothing to ask about.
     (existsSync(paths.target) ? openPrs(config.target.repo, paths.target) : [])
@@ -160,7 +166,7 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
     const newest = logFiles(paths).at(-1);
     const newestSession = newest ? sessionOf(join(paths.logs, newest)) : null;
     const unfinished = Boolean(pid && newest && (!newestSession || !finished.has(newestSession)));
-    const pipeline = pipelineOf(journal, config.gates, unfinished && newest ? agentOf(newest) : null);
+    const pipeline = pipelineOf(journal, config.gates, unfinished && newest ? agentOf(newest) : null, workflow);
     const phase = phaseOf(pid, blocked !== null, hold, journal);
     // The log of a session that was killed looks unfinished, but a project in the queue or in a pause runs none.
     const activeRunning = unfinished && !pipeline.queuedSince && phase.phase !== 'paused';
@@ -178,6 +184,7 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
       now: Date.now(),
       factory: {
         workflow: config.workflow,
+        stages: { bootstrap: workflow.bootstrap.map(slimStage), item: workflow.item.map(slimStage) },
         repo: config.target.repo,
         branch: config.target.branch,
         legacy: config.workflow === 'rewrite' ? config.legacy.ref : null,

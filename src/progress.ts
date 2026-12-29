@@ -2,15 +2,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Item, Task } from './backlog.ts';
-import { BACKLOG, isArchived, nextItem, readBacklog, readTasks } from './backlog.ts';
+import { isArchived, nextItem, readBacklog, readTasks } from './backlog.ts';
 import type { Paths } from './config.ts';
 import { run } from './sh.ts';
-
-/** `legacy`: whether the stage may see the legacy application (only to extract requirements). */
-export const BOOTSTRAP = [
-  { id: 'scaffold', agent: 'factory-scaffold', legacy: false, done: (t: string) => existsSync(join(t, 'openspec/config.yaml')) },
-  { id: 'inventory', agent: 'factory-inventory', legacy: true, done: (t: string) => existsSync(join(t, BACKLOG)) },
-] as const;
+import type { Workflow } from './workflows.ts';
 
 export type Progress = {
   bootstrap: { id: string; done: boolean }[];
@@ -19,18 +14,18 @@ export type Progress = {
 };
 
 /**
- * The migration's progress as merged on origin/<branch>. Never touches the working tree (a running
+ * The project's progress as merged on origin/<branch>. Never touches the working tree (a running
  * factory may be using it): it extracts openspec/ from the branch into a temporary directory.
  */
-export const readProgress = (target: string, branch: string): Progress => {
+export const readProgress = (target: string, branch: string, workflow: Workflow): Progress => {
   run('git', ['fetch', '--quiet', 'origin', branch], target);
   const snapshot = mkdtempSync(join(tmpdir(), 'factory-progress-'));
   try {
     run('bash', ['-c', `git archive --format=tar origin/${branch} openspec 2>/dev/null | tar -x -C "${snapshot}"`], target);
-    const item = nextItem(snapshot);
+    const item = nextItem(snapshot, workflow.backlog);
     return {
-      bootstrap: BOOTSTRAP.map((s) => ({ id: s.id, done: s.done(snapshot) })),
-      items: readBacklog(snapshot).map((i) => ({ ...i, done: i.status === '-' || isArchived(snapshot, i.changeId) })),
+      bootstrap: workflow.bootstrap.map((s) => ({ id: s.id, done: s.done(snapshot) })),
+      items: readBacklog(snapshot, workflow.backlog).map((i) => ({ ...i, done: i.status === '-' || isArchived(snapshot, i.changeId) })),
       current: item ? { item, tasks: readTasks(snapshot, item.changeId) } : null,
     };
   } finally {

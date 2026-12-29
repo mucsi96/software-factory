@@ -13,9 +13,6 @@ export const prKind = (title: string): PrKind | null => {
   return 'step';
 };
 
-/** Kinds whose sessions and gates see the legacy application: they extract requirements from it. */
-export const LEGACY_AWARE: ReadonlySet<PrKind> = new Set(['inventory', 'requirements']);
-
 /** The backlog item a factory pull request belongs to, for cost attribution. */
 export const itemOf = (title: string): string | null => {
   if (title.startsWith('factory-bootstrap - ')) return 'bootstrap';

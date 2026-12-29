@@ -7,8 +7,9 @@ import type { Pipeline } from './pipeline.ts';
 import type { JournalEvent, Progress } from './progress.ts';
 import type { QuotaSnapshot } from './quota.ts';
 import type { Blocked } from './state.ts';
+import { REWRITE } from './workflows.ts';
 
-export const WORK_EVENTS: ReadonlySet<string> = new Set(['bootstrap', 'requirements', 'design', 'implement', 'archive', 'gating', 'fixing']);
+export const WORK_EVENTS: ReadonlySet<string> = new Set(['bootstrap', ...REWRITE.item.map((s) => s.id), 'gating', 'fixing']);
 
 export type Phase = 'working' | 'held' | 'paused' | 'blocked' | 'stopped' | 'done';
 

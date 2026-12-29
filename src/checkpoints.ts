@@ -3,6 +3,7 @@ import type { Config, Paths } from './config.ts';
 import type { Progress } from './progress.ts';
 import { readProgress } from './progress.ts';
 import { journal } from './state.ts';
+import { workflowOf } from './workflows.ts';
 
 /**
  * Holds let the owner stop the factory between sessions, adjust skills, instructions or the
@@ -70,7 +71,7 @@ export const resume = (config: Config, paths: Paths): string | null => {
     journal(paths.state, 'resumed', { checkpoint: 'pause' });
     return 'pause';
   }
-  const hold = currentHold(config, paths, readProgress(paths.target, config.target.branch));
+  const hold = currentHold(config, paths, readProgress(paths.target, config.target.branch, workflowOf(config)));
   if (!hold) return null;
   writeCheckpoints(paths, { ...current, resumed: { ...current.resumed, [hold.id]: new Date().toISOString() } });
   journal(paths.state, 'resumed', { checkpoint: hold.id });
