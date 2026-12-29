@@ -296,7 +296,8 @@ npm run factory -- run       # inside it
 ```
 
 That's all: it works through the backlog of every project by itself, one stage after another, and serves the
-[dashboard](#dashboard) on http://localhost:4545 from the same process.
+[dashboard](#dashboard) on http://localhost:4545 from the same process. At its start it prints the
+[access token](#access-token) for changes on the dashboard.
 
 | To | Do |
 | --- | --- |
@@ -453,8 +454,19 @@ A project's page shows:
   item, every finished agent run with its cost, and the event journal.
 
 It listens on port 4545 on all interfaces (hardcoded in `src/ui.ts`), so any browser on the LAN can
-open it at `http://<hostname>:4545` if the host's firewall admits the port. It has no login, and its
-buttons can pause, resume and reset the factory, so don't expose it publicly.
+open it at `http://<hostname>:4545` if the host's firewall admits the port. Everyone who can open it can
+see everything and pause and resume projects, so don't expose it publicly.
+
+#### Access token
+
+Changes that decide what the agents do, for now **Start over…**, need an access token. `run` and `ui`
+print it in the terminal when they start; it is also in `work/dashboard-token`, readable only by you. The
+page asks for it at the first such change, and the browser remembers it, also after a restart of the
+factory. To replace it, delete the file and restart: every browser then asks again. The commands below
+don't need it.
+
+The dashboard uses plain HTTP, so the token stops casual access from the LAN, not someone who can read
+the network traffic. Agent sessions are denied access to the file.
 
 ### Commands
 
@@ -496,6 +508,7 @@ src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report
 src/quota.ts                  the shared subscription quota: what is charged already, and the pause at a limit
 src/ui.ts, ui/index.html      the dashboard
+src/token.ts                  the access token for changes on the dashboard
 src/overview.ts               the overview: a summary per project, those that need the owner first, totals
 src/bottlenecks.ts            where the time goes: the journal replayed into time per activity
 src/pipeline.ts               the factory floor: the journal replayed into stage, PR, gates and fix loop

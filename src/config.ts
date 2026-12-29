@@ -78,6 +78,8 @@ export type Factory = {
   root: string;
   lock: string;
   projects: string;
+  /** The file with the access token for changes on the dashboard (see token.ts). */
+  token: string;
   /** Which rises of the subscription's utilization are charged already, over all projects (see quota.ts). */
   quota: string;
   /** How many agent sessions run at the same time, over all projects. */
@@ -122,5 +124,5 @@ export const loadFactory = (file: string): Factory => {
   }
   const dir = dirname(resolve(file));
   const root = resolve(dir, workDir);
-  return { dir, root, lock: join(root, '.lock'), projects: join(root, 'projects'), quota: join(root, 'quota.json'), maxParallelSessions, minFreeDiskGb, defaults, former: { product, legacy, template, target } };
+  return { dir, root, lock: join(root, '.lock'), projects: join(root, 'projects'), token: join(root, 'dashboard-token'), quota: join(root, 'quota.json'), maxParallelSessions, minFreeDiskGb, defaults, former: { product, legacy, template, target } };
 };
