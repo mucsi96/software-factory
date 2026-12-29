@@ -4,12 +4,14 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import type { Factory, Project } from './config.ts';
+import type { Factory, GoalConfig, Paths, Project } from './config.ts';
 import { loadFactory } from './config.ts';
+import { handOver } from './final.ts';
 import { ensureBranch, syncBranch } from './git.ts';
 import { readJournal } from './progress.ts';
 import { projectPaths, saveProject } from './projects.ts';
 import { must } from './sh.ts';
+import { loadState } from './state.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 const WORK = 'factory/film-search';
@@ -81,9 +83,21 @@ const pr = prs.find((p) => String(p.number) === args[2]);
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, stdio: 'pipe' });
 const command = args.slice(0, 2).join(' ');
 if (command === 'repo clone') git(DIR, 'clone', '-q', hub, args[3]);
-else if (command === 'pr list') console.log(JSON.stringify(prs.filter((p) => p.state === option('--state').toUpperCase())));
+else if (command === 'pr list') {
+  const wanted = (p) => ['all', p.state.toLowerCase()].includes(option('--state'))
+    && (!args.includes('--head') || p.headRefName === option('--head')) && (!args.includes('--base') || p.baseRefName === option('--base'));
+  // An open pull request follows its branch.
+  prs.filter((p) => p.state === 'OPEN' && !p.isCrossRepository).forEach((p) => { p.headRefOid = git(hub, 'rev-parse', p.headRefName).toString().trim(); });
+  save();
+  console.log(JSON.stringify(prs.filter(wanted)));
+}
 else if (command === 'pr create') {
-  prs.push({ number: prs.length + 1, title: option('--title'), headRefName: option('--head'), baseRefName: option('--base'), url: 'u', state: 'OPEN' });
+  const number = prs.length + 1, url = 'https://github.com/o/films/pull/' + number;
+  prs.push({ number, title: option('--title'), body: option('--body'), headRefName: option('--head'), baseRefName: option('--base'), url, state: 'OPEN', isCrossRepository: false, headRefOid: git(hub, 'rev-parse', option('--head')).toString().trim() });
+  save();
+  console.log(url);
+} else if (command === 'pr edit') {
+  pr.body = option('--body');
   save();
 } else if (command === 'pr checkout') {
   git(process.cwd(), 'fetch', '-q', 'origin');
@@ -114,25 +128,25 @@ const prompt = args.at(-1);
 appendFileSync(DIR + '/sessions.jsonl', JSON.stringify({ agent, prompt }) + '\n');
 const run = (cmd, ...a) => execFileSync(cmd, a, { stdio: 'pipe' });
 const git = (...a) => run('git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a);
-const roadmap = '${ROADMAP}', change = 'openspec/changes/f01-film-search';
+const roadmap = '${ROADMAP}', name = /Change name: .([a-z0-9-]+)/.exec(prompt)?.[1], change = 'openspec/changes/' + name;
 const work = {
   'factory-goal-roadmap': ['factory/bootstrap-roadmap', 'factory-bootstrap - roadmap', () => {
     mkdirSync('openspec/roadmaps', { recursive: true });
     writeFileSync('openspec/config.yaml', 'schema: spec-driven\n');
     writeFileSync(roadmap, '- [ ] **F01 \`film-search\` (new)** - Search films.\n');
   }],
-  'factory-goal-plan': ['openspec/f01-film-search/plan', 'f01-film-search - plan', () => {
+  'factory-goal-plan': ['openspec/' + name + '/plan', name + ' - plan', () => {
     mkdirSync(change, { recursive: true });
     writeFileSync(change + '/tasks.md', '- [ ] 1.1 Search\n');
   }],
-  'factory-goal-implement': ['openspec/f01-film-search/step-1.1', 'f01-film-search - 1.1 - Search', () => {
-    git('rm', '-q', 'test/old.test.ts');
-    writeFileSync('src/search.ts', 'search');
+  'factory-goal-implement': ['openspec/' + name + '/step-1.1', name + ' - 1.1 - Search', () => {
+    git('rm', '-q', '--ignore-unmatch', 'test/old.test.ts');
+    writeFileSync('src/' + (name === 'f01-film-search' ? 'search' : name) + '.ts', 'search');
     writeFileSync(change + '/tasks.md', '- [x] 1.1 Search\n');
   }],
-  'factory-goal-archive': ['openspec/f01-film-search/archive', 'f01-film-search - archive', () => {
+  'factory-goal-archive': ['openspec/' + name + '/archive', name + ' - archive', () => {
     mkdirSync('openspec/changes/archive', { recursive: true });
-    renameSync(change, 'openspec/changes/archive/2026-12-29-f01-film-search');
+    renameSync(change, 'openspec/changes/archive/2026-12-29-' + name);
   }],
 }[agent];
 if (work) {
@@ -142,9 +156,11 @@ if (work) {
   git('add', '-A');
   git('commit', '-qm', title);
   git('push', '-q', 'origin', branch);
-  run('gh', 'pr', 'create', '--title', title, '--head', branch, '--base', '${WORK}');
+  run('gh', 'pr', 'create', '--title', title, '--body', '', '--head', branch, '--base', '${WORK}');
 } else writeFileSync('.factory/out/verdict.json', JSON.stringify({ verdict: 'pass', summary: 'ok', findings: [] }));
 `;
+
+type StoredPr = { number: number; title: string; body: string; headRefName: string; baseRefName: string; state: string; headRefOid?: string; isCrossRepository: boolean };
 
 type Session = { agent: string; prompt: string };
 
@@ -216,7 +232,107 @@ test('a goal is delivered on its work branch: roadmap, checkpoint, plan, step an
     assert.equal(git(hub, 'show', `${WORK}:src/search.ts`), 'search');
     assert.equal(git(hub, 'show', `${WORK}:README.md`), 'films');
     assert.equal(git(hub, 'rev-parse', 'main'), main);
+
+    // One pull request hands it over, and stays for the owner however often the factory looks.
+    const prs = (): StoredPr[] => JSON.parse(readFileSync(join(dir, 'prs.json'), 'utf8')) as StoredPr[];
+    const finals = (): StoredPr[] => prs().filter((p) => p.title === 'factory - film-search complete');
+    const final = { number: 5, url: 'https://github.com/o/films/pull/5', state: 'OPEN' };
+    assert.deepEqual([outcome(), outcome()], ['done', 'done']);
+    assert.deepEqual(finals().map((p) => [p.number, p.headRefName, p.baseRefName, p.state]), [[5, WORK, 'main', 'OPEN']]);
+    assert.match(finals()[0].body, /- \*\*F01\*\* `film-search` - Search films\./);
+    assert.deepEqual(loadState(paths.state).final, final);
+
+    // An item added on the work branch is delivered while that pull request is open, which then names it too.
+    git(seed, 'fetch', '-q', hub, WORK);
+    git(seed, 'switch', '-q', '-C', 'more', 'FETCH_HEAD');
+    put(seed, { [ROADMAP]: `${readFileSync(join(seed, ROADMAP), 'utf8')}- [ ] **F02 \`film-sort\` (new)** - Sort films.\n` });
+    git(seed, 'commit', '-qam', 'add an item');
+    git(seed, 'push', '-q', hub, `more:${WORK}`);
+    assert.deepEqual(Array.from({ length: 7 }, outcome), [...Array.from({ length: 6 }, () => 'continue'), 'done']);
+    assert.equal(outcome(), 'done');
+    assert.deepEqual(prs().slice(5).map((p) => [p.title, p.state]), [['f02-film-sort - plan', 'MERGED'], ['f02-film-sort - 1.1 - Search', 'MERGED'], ['f02-film-sort - archive', 'MERGED']]);
+    assert.equal(finals().length, 1);
+    assert.equal(finals()[0].body.match(/\*\*F02\*\*/g)?.length, 1);
+
+    // Never gated, commented on or merged.
+    assert.deepEqual(loadState(paths.state).final, final);
+    assert.equal(readJournal(paths, Infinity).filter((e) => e.event === 'final-pr-opened').length, 1);
+    assert.deepEqual(readJournal(paths, Infinity).filter((e) => e.pr === 5).map((e) => e.event), ['final-pr-opened']);
+    assert.doesNotMatch(readFileSync(join(dir, 'gh-calls'), 'utf8'), /^pr (merge|comment|checkout|checks) 5\b/m);
+    assert.equal(git(hub, 'rev-parse', 'main'), main);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a completed goal is handed over once per state of the work branch, and only when there is something to merge', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-final-'));
+  const { PATH } = process.env;
+  try {
+    const hub = repository(dir);
+    put(dir, { 'bin/gh': GH, 'bin/package.json': '{"type":"module"}', 'gh-calls': '' });
+    chmodSync(join(dir, 'bin/gh'), 0o755);
+    Object.assign(process.env, { DIR: dir, PATH: `${join(dir, 'bin')}${delimiter}${PATH}` });
+    git(dir, 'clone', '-q', hub, 'target');
+    const target = join(dir, 'target');
+    const paths = { target, state: join(dir, 'state.json') } as Paths;
+    const config = { id: 'film-search', workflow: 'goal', goal: 'g', baseBranch: 'main', target: { repo: 'o/films', branch: WORK } } as GoalConfig;
+    const file = join(dir, 'prs.json');
+    const prs = (): StoredPr[] => (existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as StoredPr[]) : []);
+    const look = (c = config) => {
+      syncBranch(target, c.target.branch);
+      return handOver(c, paths);
+    };
+    const push = (files: Record<string, string>, branch: string): void => {
+      git(target, 'switch', '-q', '-C', 'owner', `origin/${branch}`);
+      put(target, files);
+      git(target, 'add', '-A');
+      git(target, 'commit', '-qm', 'change');
+      git(target, 'push', '-q', 'origin', `owner:${branch}`);
+    };
+    const end = (state: string): void => writeFileSync(file, JSON.stringify(prs().map((p) => (p.state === 'OPEN' && !p.isCrossRepository ? { ...p, state } : p))));
+
+    // The project works on the default branch itself: GitHub isn't even asked.
+    assert.equal(look({ ...config, target: { ...config.target, branch: 'main' } }), null);
+    assert.equal(readFileSync(join(dir, 'gh-calls'), 'utf8'), '');
+
+    // Nothing was delivered, also when the base branch has moved on.
+    ensureBranch(target, WORK, 'main', 'full');
+    assert.equal(look(), null);
+    push({ 'src/other.ts': 'other' }, 'main');
+    assert.equal(look(), null);
+    assert.deepEqual(prs(), []);
+
+    // A fork's branch with the same name isn't the project's.
+    writeFileSync(file, JSON.stringify([{ number: 1, title: 'x', body: '', headRefName: WORK, baseRefName: 'main', url: 'fork', state: 'OPEN', isCrossRepository: true }]));
+    push({ 'src/search.ts': 'search' }, WORK);
+    const url = (n: number): string => `https://github.com/o/films/pull/${n}`;
+    assert.deepEqual([look(), look()], [{ number: 2, url: url(2), state: 'OPEN' }, { number: 2, url: url(2), state: 'OPEN' }]);
+
+    // Closed by the owner: not opened again until the work branch moves on.
+    end('CLOSED');
+    assert.deepEqual([look()?.state, look()?.state, prs().length], ['CLOSED', 'CLOSED', 2]);
+    push({ 'src/sort.ts': 'sort' }, WORK);
+    assert.deepEqual([look()?.number, prs().length], [3, 3]);
+
+    // Squashed into the base branch, which has more by then: the work branch still has its own commits, but there is nothing to merge.
+    end('MERGED');
+    push({ 'src/search.ts': 'search', 'src/sort.ts': 'sort' }, 'main');
+    assert.deepEqual([look(), prs().length], [{ number: 3, url: url(3), state: 'MERGED' }, 3]);
+    git(target, 'switch', '-q', '-C', 'owner', `origin/${WORK}`);
+    git(target, 'commit', '-q', '--allow-empty', '-m', 'nothing new');
+    git(target, 'push', '-q', 'origin', `owner:${WORK}`);
+    assert.deepEqual([look()?.state, prs().length], ['MERGED', 3]);
+    push({ 'README.md': 'main' }, 'main');
+    push({ 'README.md': 'work' }, WORK);
+    assert.deepEqual([look()?.number, prs().length], [4, 4], 'conflicting changes are changes');
+    end('MERGED');
+    // Then GitHub deletes the work branch, and it starts again from the base branch.
+    git(hub, 'branch', '-D', WORK);
+    ensureBranch(target, WORK, 'main', 'full');
+    assert.deepEqual([look()?.state, prs().length], ['MERGED', 4]);
+  } finally {
+    process.env.PATH = PATH;
     rmSync(dir, { recursive: true, force: true });
   }
 });

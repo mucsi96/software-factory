@@ -10,6 +10,7 @@ import { loadFactory } from './config.ts';
 import { hasOldLayout, importInstallation } from './import.ts';
 import { loadProject, projectIds, projectPaths, selectProjects } from './projects.ts';
 import { waitForDisk } from './disk.ts';
+import { handOver } from './final.ts';
 import { installPermissions } from './permissions.ts';
 import { checkoutPr, ensureBranch, exposeLegacy, hasClones, prepareWorkspace, syncBranch } from './git.ts';
 import type { Pr } from './github.ts';
@@ -19,6 +20,7 @@ import { describeEvent, runAgent } from './opencode.ts';
 import { allEntries, costReport, itemCost, quotaNow, readLedger, sumQuota, usd } from './costs.ts';
 import type { CostMeta } from './costs.ts';
 import { percent, windowLabel } from './quota.ts';
+import { isComplete } from './overview.ts';
 import { itemOf } from './pr.ts';
 import { sessionSlots } from './slots.ts';
 import type { State } from './state.ts';
@@ -157,7 +159,7 @@ const installFactoryFiles = (ctx: Ctx): void => {
 };
 
 const cycle = async (ctx: Ctx): Promise<Outcome> => {
-  const { config, paths } = ctx;
+  const { config, paths, state } = ctx;
   const repo = config.target.repo;
   const workflow = workflowOf(config);
   const repos = config.workflow === 'rewrite' ? { target: repo, legacy: config.legacy, template: config.template } : { target: repo };
@@ -202,7 +204,10 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   if (checkpoint) return hold(ctx, checkpoint);
 
   const next = nextStage(workflow, paths.target);
-  if (!next) return 'done';
+  if (!next) {
+    if (config.workflow === 'goal') state.final = handOver(config, paths);
+    return 'done';
+  }
   journal(paths.state, next.event.name, next.event.data);
   if (next.stage.id === 'implement') rmSync(join(paths.out, 'screenshots'), { recursive: true, force: true });
   await session(ctx, next.stage.agent, next.stage.role, next.title, next.meta, next.prompt, { legacy: next.stage.legacy });
@@ -243,6 +248,7 @@ const status = ({ config, paths, state }: Opened): void => {
   }
   const waiting = openPrs(config.target.repo, paths.target).filter((pr) => kindOf(workflow, pr.title) !== null && pr.baseRefName === branch);
   console.log(`Open factory PRs: ${waiting.length ? waiting.map((pr) => `#${pr.number} ${pr.title}`).join(', ') : 'none'}`);
+  if (state.final && isComplete(readJournal(paths, 50))) console.log(`Final pull request: ${state.final.url} (${state.final.state.toLowerCase()})`);
   const last = readJournal(paths, 1)[0];
   if (last) console.log(`Last event: ${JSON.stringify(last)}`);
   const ledger = readLedger(paths.costs);

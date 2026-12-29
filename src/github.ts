@@ -12,6 +12,34 @@ export const openPrs = (repo: string, cwd: string): Pr[] =>
     ),
   ) as Pr[];
 
+export type HandedOver = Pick<Pr, 'number' | 'url'> & { state: 'OPEN' | 'MERGED' | 'CLOSED'; headRefOid: string; body: string };
+
+/** Every pull request from one branch of the repository to another, also merged and closed ones, newest first. */
+export const prsBetween = (repo: string, head: string, base: string, cwd: string): HandedOver[] =>
+  (
+    JSON.parse(
+      must(
+        'gh',
+        ['pr', 'list', '--repo', repo, '--head', head, '--base', base, '--state', 'all', '--limit', '100', '--json', 'number,url,state,headRefOid,body,isCrossRepository'],
+        cwd,
+      ),
+    ) as (HandedOver & { isCrossRepository: boolean })[]
+  )
+    // `--head` also finds branches with this name in forks.
+    .filter((pr) => !pr.isCrossRepository)
+    .sort((a, b) => b.number - a.number);
+
+export const createPr = (repo: string, pr: { head: string; base: string; title: string; body: string }, cwd: string): Pick<Pr, 'number' | 'url'> => {
+  const printed = must('gh', ['pr', 'create', '--repo', repo, '--head', pr.head, '--base', pr.base, '--title', pr.title, '--body', pr.body], cwd);
+  const [url, number] = /https:\/\/\S+\/pull\/(\d+)/.exec(printed) ?? [];
+  if (!url) throw new Error(`gh pr create didn't print the address of the pull request: ${printed}`);
+  return { number: Number(number), url };
+};
+
+export const appendToPr = (repo: string, pr: Pick<HandedOver, 'number' | 'body'>, text: string, cwd: string): void => {
+  must('gh', ['pr', 'edit', String(pr.number), '--repo', repo, '--body', `${pr.body.trimEnd()}\n\n${text}`], cwd);
+};
+
 /** What GitHub has at `path`, or null when there is nothing the factory's login can see. */
 const lookUp = (path: string, cwd: string): string | null => {
   const r = run('gh', ['api', path], cwd);

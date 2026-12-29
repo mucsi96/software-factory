@@ -157,6 +157,23 @@ test('the overview counts running sessions and puts a blocked project first with
     assert.deepEqual([second.id, second.phase, second.needsOwner], ['film-search', 'working', false]);
   }));
 
+test('a completed goal links its final pull request in the overview and on its page, until it continues', () =>
+  withDashboard(two, async ({ factory, call }) => {
+    const { state, work } = projectPaths(factory, 'film-search');
+    const final = { number: 9, url: 'https://github.com/o/film-tracker/pull/9', state: 'OPEN' };
+    writeFileSync(state, JSON.stringify({ fixAttempts: {}, blocked: null, final }));
+    const shown = async () => {
+      const { projects } = (await (await call('/api/projects')).json()) as { projects: ProjectSummary[] };
+      const page = (await (await call('/api/projects/film-search/state')).json()) as { factory: { phase: string; final: unknown; base: string } };
+      return [projects[0].phase, projects[0].final, page.factory.phase, page.factory.final, page.factory.base];
+    };
+    const log = (event: object) => appendFileSync(join(work, 'journal.jsonl'), `${JSON.stringify({ at: '2026-12-29T11:00:00.000Z', ...event })}\n`);
+    log({ event: 'run-finished', outcome: 'done' });
+    assert.deepEqual(await shown(), ['done', final, 'done', final, 'main']);
+    log({ event: 'plan', item: 'F02' });
+    assert.deepEqual(await shown(), ['stopped', null, 'stopped', null, 'main']);
+  }));
+
 test('a project the factory was not started for is stopped', () =>
   withDashboard(two, async ({ factory, call }) => {
     writeFileSync(factory.lock, String(process.pid));
