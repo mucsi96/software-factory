@@ -407,6 +407,16 @@ type `/openspec` with what you want, or `/openspec-propose "<idea>"`, then `/ope
 and `/openspec-archive-change`. Specs and changes live in `openspec/`, the workflow skills in
 `.agents/skills/openspec*`. After upgrading the CLI, run `openspec update` and commit the result.
 
+The skills run prerequisite gates first, the same as film-tracker's (`lifecycle` in
+`openspec/config.yaml`). If a check fails, the agent stops and reports without changing files. You
+merge each PR yourself.
+
+| Before | Checks | Then |
+| --- | --- | --- |
+| propose | clean working tree, up-to-date `main` | branch `openspec/<change>/plan`, one PR for the plan |
+| apply | no step done in this session yet, clean working tree, no open PR for the change, up-to-date `main` | branch `openspec/<change>/step-<N.M>`, one PR for the next step |
+| archive | clean working tree, no open PR for the change, up-to-date `main`, all tasks done (asks otherwise) | branch `openspec/<change>/archive`, one PR for the archive |
+
 This is separate from the target's OpenSpec project. Factory sessions run in `work/target/`, below
 this directory, so OpenCode finds both sets of skills, and the nearer one (the target's
 `.agents/skills/`) wins. Keep the OpenSpec skills out of `.opencode/skills/`: OpenCode ranks that
