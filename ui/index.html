@@ -72,6 +72,13 @@
   .scroll { max-height: 340px; overflow: auto; }
   code { font: 12px var(--mono); }
   .nowrap { white-space: nowrap; }
+  /* Everything about one project is hidden until that project's data is there. */
+  body:not(.on-project) .project-only { display: none; }
+  body.on-project #notice { display: none; }
+  #notice { max-width: 720px; margin: 40px auto; padding: 0 20px; }
+  #notice section { overflow-wrap: anywhere; } #notice h2 { font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--text); }
+  #notice pre { white-space: pre-wrap; background: #0008; padding: 8px; border-radius: 6px; font: 12px var(--mono); }
+  header h1 a { color: inherit; }
 
   .bn-head { font-size: 15px; margin: 0 0 12px; }
   .bn { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 28px; }
@@ -182,24 +189,25 @@
 </head>
 <body>
 <header>
-  <h1>Software factory</h1>
-  <span id="phase" class="pill stopped">…</span>
-  <span id="where" class="muted"></span>
+  <h1><a href="#/">Software factory</a></h1>
+  <span id="phase" class="project-only pill stopped">…</span>
+  <span id="where" class="project-only muted"></span>
   <span class="spacer"></span>
-  <div class="kpi"><b id="kpi-cost">–</b><span>API-equivalent</span></div>
-  <div class="kpi" id="kpi-runtime-box"><b id="kpi-runtime">–</b><span>running time</span></div>
-  <div class="kpi"><b id="kpi-week">–</b><span>of a weekly quota used</span></div>
-  <div class="kpi"><b id="kpi-progress">–</b><span>backlog items done</span></div>
-  <button id="pause" title="Stop before the next agent session (the running one finishes), to adjust skills, instructions or the backlog">Pause</button>
+  <div class="project-only kpi"><b id="kpi-cost">–</b><span>API-equivalent</span></div>
+  <div class="project-only kpi" id="kpi-runtime-box"><b id="kpi-runtime">–</b><span>running time</span></div>
+  <div class="project-only kpi"><b id="kpi-week">–</b><span>of a weekly quota used</span></div>
+  <div class="project-only kpi"><b id="kpi-progress">–</b><span>backlog items done</span></div>
+  <button id="pause" class="project-only" title="Stop before the next agent session (the running one finishes), to adjust skills, instructions or the backlog">Pause</button>
   <button id="notify" title="Get a desktop notification when the factory is blocked or held">Notify me</button>
-  <div class="menu">
+  <div class="project-only menu">
     <button id="menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-items" aria-label="More actions" title="More actions">⋯</button>
     <div id="menu-items" role="menu" aria-labelledby="menu" hidden>
       <button id="start-over" role="menuitem" class="danger">Start over…<small>Close the factory's PRs, delete its branches, archive its history</small></button>
     </div>
   </div>
 </header>
-<main>
+<div id="notice" role="status"></div>
+<main class="project-only">
   <div id="banner" class="banner" hidden></div>
   <section id="floor" class="floor wide" aria-label="Factory floor">
     <div class="floor-head">
@@ -292,10 +300,41 @@ const PHASE_TEXT = { working: '● working', paused: '⏸ paused', held: '✋ he
 let lastPhase = null;
 let lastActionKey = null;
 
-async function post(path) {
-  const r = await fetch(path, { method: 'POST', headers: { 'x-factory': '1' } });
-  if (!r.ok) alert(`${path} failed: ${await r.text()}`);
-  refreshState();
+/* The address says what is shown: #/projects/<id> is a project's page, anything else the list of projects. */
+const projectInAddress = () => /^#\/projects\/([a-z0-9-]+)$/.exec(location.hash)?.[1] ?? null;
+let project = projectInAddress();
+const post = (action) => fetch(`/api/projects/${project}/${action}`, { method: 'POST', headers: { 'x-factory': '1' } });
+
+const RESTART = `<h2>Restart the factory</h2>
+  <p>This page is newer than the running factory process, which doesn't know its requests yet. In the factory's terminal (<code>tmux attach -t factory</code>), press <code>Ctrl+C</code> and start it again:</p>
+  <pre>npm run factory -- run</pre>
+  <p class="muted">It continues where it was. This page notices the restart by itself.</p>`;
+
+/** Shows a message instead of a project. */
+function notice(html) {
+  document.body.classList.remove('on-project');
+  document.title = 'Software factory';
+  const box = `<section>${html}</section>`;
+  if ($('notice').dataset.html === box) return;
+  $('notice').dataset.html = box;
+  $('notice').innerHTML = box;
+}
+
+/** The project's JSON, or null when the page has moved on to another project or there is nothing at this address. */
+async function get(path) {
+  const id = project;
+  const r = await fetch(`/api/projects/${id}/${path}`);
+  if (id !== project) return null;
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(await r.text());
+  const data = await r.json();
+  return id === project ? data : null;
+}
+
+async function act(action) {
+  const r = await post(action);
+  if (!r.ok) alert(`Could not ${action}: ${await r.text()}`);
+  refresh();
 }
 let current = { file: null, offset: 0, pinned: false };
 
@@ -458,13 +497,32 @@ function placeLoop() {
 }
 window.addEventListener('resize', placeLoop);
 
-async function refreshState() {
-  const s = await (await fetch('/api/state')).json();
+/** The list of projects, and every reason why there is no project to show. */
+async function refreshList() {
+  const id = project;
+  const r = await fetch('/api/projects');
+  if (id !== project) return;
+  if (r.status === 404) return notice(RESTART);
+  if (!r.ok) throw new Error(await r.text());
+  const { projects } = await r.json();
+  if (id !== project) return;
+  if (!id && projects.length === 1) return location.replace(`#/projects/${projects[0].id}`);
+  const list = projects.map((p) => `<p><a href="#/projects/${esc(p.id)}"><b>${esc(p.id)}</b></a> <span class="muted">${p.problem ? 'has a problem' : `${esc(p.repo)} · ${esc(p.workflow)}`}</span></p>`).join('')
+    || '<p class="muted">No project yet. The README describes how to set one up.</p>';
+  // A project in this list was only missing for a moment: its page comes with the next refresh.
+  if (id && projects.some((p) => p.id === id)) return;
+  notice(`<h2>${id ? `There is no project <code>${esc(id)}</code>` : 'Projects'}</h2>${list}`);
+}
+
+async function refreshProject() {
+  const s = await get('state');
+  if (!s) return refreshList();
+  document.body.classList.add('on-project');
   const f = s.factory;
-  $('phase').className = 'pill ' + f.phase;
+  $('phase').className = 'project-only pill ' + f.phase;
   $('phase').textContent = f.phase;
-  $('where').innerHTML = `${esc(f.repo)} · <code>${esc(f.branch)}</code> ← requirements from <code>${esc(f.legacy)}</code>${f.pid ? ` · pid ${f.pid}` : ''}`;
-  document.title = (f.phase === 'blocked' ? '⛔ BLOCKED · ' : f.phase === 'held' ? '✋ HELD · ' : f.phase === 'paused' ? '⏸ ' : '') + 'Software factory';
+  $('where').innerHTML = `<b>${esc(project)}</b> · ${esc(f.repo)} · <code>${esc(f.branch)}</code>${f.legacy ? ` ← requirements from <code>${esc(f.legacy)}</code>` : ''}${f.pid ? ` · pid ${f.pid}` : ''}`;
+  document.title = (f.phase === 'blocked' ? '⛔ BLOCKED · ' : f.phase === 'held' ? '✋ HELD · ' : f.phase === 'paused' ? '⏸ ' : '') + `${project} · Software factory`;
   if (f.phase === 'blocked' && lastPhase && lastPhase !== 'blocked' && Notification.permission === 'granted') {
     new Notification('Software factory is blocked', { body: (f.blocked?.reason ?? '').split('\n')[0] });
   }
@@ -491,7 +549,7 @@ async function refreshState() {
       <p class="muted">Adjust what you like: project skills and <code>openspec/</code> on <code>${esc(f.branch)}</code> (push or merge your own PR), the factory's agents and skills in <code>.opencode/</code>, the gates in <code>gates/</code>. Then resume here or with <code>npm run factory -- resume</code>.${f.pid ? '' : ' The factory is not running: resuming only records it, start it with <code>npm run factory -- run</code>.'}</p>
       <button id="resume">Resume</button>`;
     banner.hidden = false;
-    $('resume').onclick = () => post('/api/resume');
+    $('resume').onclick = () => act('resume');
   } else if (f.phase === 'paused') {
     banner.className = 'banner paused';
     banner.innerHTML = `<h3>⏸ Paused until ${when(f.until)}</h3><p>${esc(f.reason)}</p>`;
@@ -544,8 +602,9 @@ async function refreshState() {
 }
 
 async function refreshLogs() {
-  if (!$('log').open) return;
-  const logs = await (await fetch('/api/logs')).json();
+  if (!project || !$('log').open) return;
+  const logs = await get('logs');
+  if (!logs) return;
   const sel = $('log-select');
   const selected = current.file;
   sel.innerHTML = logs.map((l) => `<option value="${esc(l.file)}">${when(l.startedAt)} · ${esc(l.agent)}</option>`).join('');
@@ -553,8 +612,8 @@ async function refreshLogs() {
 }
 
 async function refreshFeed() {
-  if (!$('log').open) return;
-  const file = current.pinned ? current.file : (await (await fetch('/api/logs')).json())[0]?.file;
+  if (!project || !$('log').open) return;
+  const file = current.pinned ? current.file : (await get('logs'))?.[0]?.file;
   if (!file) return;
   if (file !== current.file) {
     current.file = file;
@@ -562,7 +621,8 @@ async function refreshFeed() {
     $('feed').innerHTML = '';
     $('log-select').value = file;
   }
-  const r = await (await fetch(`/api/feed?file=${encodeURIComponent(file)}&offset=${current.offset}`)).json();
+  const r = await get(`feed?file=${encodeURIComponent(file)}&offset=${current.offset}`);
+  if (!r || current.file !== file) return;
   current.offset = r.offset;
   const showText = $('show-text').checked;
   const html = r.actions.filter((a) => showText || a.kind !== 'text').map((a) =>
@@ -596,21 +656,41 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) togg
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('menu-items').hidden) { toggleMenu(false); $('menu').focus(); } });
 $('start-over').addEventListener('click', async () => {
   toggleMenu(false);
-  const plan = await (await fetch('/api/reset-plan')).json();
+  const plan = await get('reset-plan');
+  if (!plan) return;
   if (plan.blocker) return alert(plan.blocker);
   const typed = prompt(`${plan.text}\n\nThis can't be undone on GitHub. Type the branch name (${plan.branch}) to start over:`);
   if (typed === null) return;
   if (typed.trim() !== plan.branch) return alert('Not confirmed; nothing changed.');
-  const r = await fetch(`/api/reset?confirm=${encodeURIComponent(typed.trim())}`, { method: 'POST', headers: { 'x-factory': '1' } });
+  const r = await post(`reset?confirm=${encodeURIComponent(typed.trim())}`);
   alert(r.ok ? `Reset. The old history is in ${(await r.json()).archive}.` : `Start over failed: ${await r.text()}`);
-  refreshState();
+  refresh();
 });
-$('pause').addEventListener('click', () => confirm('Pause the factory before its next session? The running session finishes first.') && post('/api/pause'));
+$('pause').addEventListener('click', () => confirm('Pause the factory before its next session? The running session finishes first.') && act('pause'));
 $('notify').addEventListener('click', () => Notification.requestPermission().then((p) => { $('notify').textContent = p === 'granted' ? 'Notifications on' : 'Notifications blocked'; }));
 if (window.Notification?.permission === 'granted') $('notify').textContent = 'Notifications on';
 
 const loop = (fn, ms) => { const tick = () => fn().catch((e) => console.warn(e)).finally(() => setTimeout(tick, ms)); tick(); };
-loop(refreshState, 3000);
+/** One refresh of what the address shows. Before a project's first data, an error is all there is to show. */
+const refresh = () => (project ? refreshProject() : refreshList()).catch((e) => {
+  console.warn(e);
+  if (!document.body.classList.contains('on-project')) notice(`<h2>The dashboard can't be shown</h2><pre>${esc(e.message)}</pre>`);
+});
+window.addEventListener('hashchange', () => {
+  project = projectInAddress();
+  lastPhase = null;
+  lastActionKey = null;
+  current = { file: null, offset: 0, pinned: false };
+  // Filled only once their data is there, so they would keep showing the project before.
+  ['log-select', 'feed', 'strip', 'bootstrap', 'items'].forEach((id) => { $(id).innerHTML = ''; });
+  $('kpi-progress').textContent = '–';
+  $('follow').checked = true;
+  toggleMenu(false);
+  notice('<p class="muted">Loading…</p>');
+  refresh();
+  refreshLogs().catch(console.warn);
+});
+loop(refresh, 3000);
 loop(refreshFeed, 2000);
 loop(refreshLogs, 15000);
 </script>

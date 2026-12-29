@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import type { IncomingMessage, Server } from 'node:http';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { bottlenecksOf } from './bottlenecks.ts';
-import type { Config, Paths } from './config.ts';
+import type { Config, Factory, Paths } from './config.ts';
 import type { CostEntry } from './costs.ts';
 import { groupCosts, lastReadings, measureSession, readLedger, sumQuota } from './costs.ts';
 import type { Check } from './github.ts';
@@ -12,6 +13,7 @@ import { parseEvent } from './opencode.ts';
 import { prKind } from './pr.ts';
 import type { JournalEvent } from './progress.ts';
 import { lockedPid, readJournal, readProgress } from './progress.ts';
+import { loadProject, projectIds } from './projects.ts';
 import { loadState } from './state.ts';
 import type { Hold } from './checkpoints.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
@@ -98,7 +100,16 @@ const slimRun = (e: CostEntry) => ({
 const HOST = '0.0.0.0';
 const PORT = 4545;
 
-export const serveUi = (config: Config, paths: Paths): void => {
+type Reply = { status: number; type: string; body: string };
+
+const json = (value: unknown): Reply => ({ status: 200, type: 'application/json', body: JSON.stringify(value) });
+const text = (status: number, body: string): Reply => ({ status, type: 'text/plain', body });
+const NOT_FOUND = text(404, 'Not found');
+
+/** Answers the requests below /api/projects/<id>/. */
+type Api = (method: string | undefined, action: string, query: URLSearchParams) => Reply;
+
+const projectApi = (config: Config, paths: Paths): Api => {
   const pricing = config.pricing ?? {};
   const progress = cached(30_000, () => readProgress(paths.target, config.target.branch));
   const prs = cached(30_000, () =>
@@ -181,67 +192,107 @@ export const serveUi = (config: Config, paths: Paths): void => {
     };
   };
 
-  const feed = (file: string | null, offset: number) => {
-    const name = file && logFiles(paths).includes(file) ? file : logFiles(paths).at(-1);
-    if (!name) return { file: null, offset: 0, actions: [] };
-    const path = join(paths.logs, name);
-    const size = statSync(path).size;
-    const start = name === file && offset <= size ? offset : 0;
+  const feed = (file: string, offset: number) => {
+    const path = join(paths.logs, file);
+    const start = offset <= statSync(path).size ? offset : 0;
     const chunk = readFileSync(path).subarray(start).toString('utf8');
     const complete = chunk.slice(0, chunk.lastIndexOf('\n') + 1);
     const actions = complete.split('\n').map((l) => parseEvent(l)).filter((a) => a !== null);
     return {
-      file: name,
-      agent: agentOf(name),
+      file,
+      agent: agentOf(file),
       offset: start + Buffer.byteLength(complete),
       actions: start === 0 ? actions.slice(-300) : actions,
     };
   };
 
-  const html = join(paths.factory, 'ui/index.html');
-  createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://localhost');
-    const send = (status: number, type: string, body: string) => {
-      res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
-      res.end(body);
-    };
-    try {
-      if (url.pathname === '/') return send(200, 'text/html; charset=utf-8', readFileSync(html, 'utf8'));
-      if (url.pathname === '/api/state') return send(200, 'application/json', JSON.stringify(state()));
-      if (url.pathname === '/api/reset-plan') {
-        const plan = resetPlan(config, paths);
-        return send(200, 'application/json', JSON.stringify({ ...plan, text: describePlan(plan, paths) }));
+  return (method, action, query) => {
+    if (method === 'POST') {
+      if (action === 'pause') {
+        pause(paths, 'Paused from the dashboard.');
+        return json({ paused: true });
       }
-      if (req.method === 'POST' && url.pathname === '/api/reset') {
-        if (req.headers['x-factory'] !== '1') return send(403, 'text/plain', 'Forbidden');
+      if (action === 'resume') return json({ resumed: resume(config, paths) });
+      if (action === 'reset') {
         try {
-          const archive = reset(config, paths, url.searchParams.get('confirm') ?? '');
-          return send(200, 'application/json', JSON.stringify({ archive }));
+          return json({ archive: reset(config, paths, query.get('confirm') ?? '') });
         } catch (e) {
-          return send(409, 'text/plain', e instanceof Error ? e.message : String(e));
+          return text(409, e instanceof Error ? e.message : String(e));
         }
       }
-      if (req.method === 'POST' && (url.pathname === '/api/pause' || url.pathname === '/api/resume')) {
-        // A custom header can't be sent cross-origin without a preflight this server never answers,
-        // so other websites open in the browser can't pause or resume the factory.
-        if (req.headers['x-factory'] !== '1') return send(403, 'text/plain', 'Forbidden');
-        if (url.pathname === '/api/pause') {
-          pause(paths, 'Paused from the dashboard.');
-          return send(200, 'application/json', JSON.stringify({ paused: true }));
-        }
-        return send(200, 'application/json', JSON.stringify({ resumed: resume(config, paths) }));
-      }
-      if (url.pathname === '/api/feed') {
-        return send(200, 'application/json', JSON.stringify(feed(url.searchParams.get('file'), Number(url.searchParams.get('offset') ?? 0))));
-      }
-      if (url.pathname === '/api/logs') {
-        return send(200, 'application/json', JSON.stringify(logFiles(paths).reverse().map((f) => ({ file: f, agent: agentOf(f), startedAt: startedAt(f) }))));
-      }
-      return send(404, 'text/plain', 'Not found');
-    } catch (e) {
-      return send(500, 'text/plain', String(e));
+      return NOT_FOUND;
     }
-  })
+    if (action === 'state') return json(state());
+    if (action === 'reset-plan') {
+      const plan = resetPlan(config, paths);
+      return json({ ...plan, text: describePlan(plan, paths) });
+    }
+    if (action === 'logs') {
+      return json(logFiles(paths).reverse().map((f) => ({ file: f, agent: agentOf(f), startedAt: startedAt(f) })));
+    }
+    if (action === 'feed') {
+      const file = query.get('file') ?? '';
+      // Only names from the directory listing are read, so a request can't reach other files.
+      return logFiles(paths).includes(file) ? json(feed(file, Number(query.get('offset') ?? 0))) : text(404, 'No such log file');
+    }
+    return NOT_FOUND;
+  };
+};
+
+/** What the project list says about a project; `problem` when its project.json can't be used. */
+const summarize = (factory: Factory, id: string) => {
+  try {
+    const { config } = loadProject(factory, id);
+    return { id, workflow: config.workflow, repo: config.target.repo, branch: config.target.branch };
+  } catch (e) {
+    return { id, problem: e instanceof Error ? e.message : String(e) };
+  }
+};
+
+/** The dashboard of all projects, not listening yet. Projects are looked up per request, so new ones appear without a restart. */
+export const uiServer = (factory: Factory): Server => {
+  const apis = new Map<string, { key: string; api: Api }>();
+  /** Keeps a project's API, with its cached lookups, until its configuration changes. */
+  const apiOf = (id: string): Api => {
+    const { config, paths } = loadProject(factory, id);
+    const key = JSON.stringify(config);
+    const known = apis.get(id);
+    if (known?.key === key) return known.api;
+    const api = projectApi(config, paths);
+    apis.set(id, { key, api });
+    return api;
+  };
+
+  const answer = (req: IncomingMessage): Reply => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.pathname === '/') return { status: 200, type: 'text/html; charset=utf-8', body: readFileSync(join(factory.dir, 'ui/index.html'), 'utf8') };
+    if (url.pathname === '/api/projects') return json({ projects: projectIds(factory).map((id) => summarize(factory, id)) });
+    const [, id, action] = /^\/api\/projects\/([^/]+)\/([^/]+)$/.exec(url.pathname) ?? [];
+    if (!id) return NOT_FOUND;
+    // A custom header can't be sent cross-origin without a preflight this server never answers,
+    // so other websites open in the browser can't pause, resume or reset a project.
+    if (req.method === 'POST' && req.headers['x-factory'] !== '1') return text(403, 'Forbidden');
+    if (!projectIds(factory).includes(id)) return text(404, 'No such project');
+    return apiOf(id)(req.method, action, url.searchParams);
+  };
+
+  const answerSafely = (req: IncomingMessage): Reply => {
+    try {
+      return answer(req);
+    } catch (e) {
+      return text(500, e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return createServer((req, res) => {
+    const { status, type, body } = answerSafely(req);
+    res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
+    res.end(body);
+  });
+};
+
+export const serveUi = (factory: Factory): void => {
+  uiServer(factory)
     .on('error', (e) => console.warn(`[factory] dashboard not started on ${HOST}:${PORT}: ${e.message}`))
     .listen(PORT, HOST, () => console.log(`[factory] dashboard on http://${HOST}:${PORT}`));
 };
