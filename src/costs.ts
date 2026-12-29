@@ -255,7 +255,7 @@ export const windowLabel = (window: string): string => window.replace('five_hour
 
 export const percent = (n: number): string => `${Math.round(n * 100)}%`;
 
-export const groupCosts = (entries: CostEntry[], keyOf: (e: CostEntry) => string): Row[] =>
+export const groupCosts = <E extends CostEntry>(entries: E[], keyOf: (e: E) => string): Row[] =>
   [...Map.groupBy(entries, keyOf).entries()]
     .map(([key, es]) => ({
       key,
@@ -293,7 +293,12 @@ const table = (title: string, rows: Row[], windows: string[]): string => {
   return [header, '-'.repeat(header.length), ...lines].join('\n');
 };
 
-export const costReport = (entries: CostEntry[]): string => {
+/** The report over the ledgers of one or more projects, by project ID. */
+export const costReport = (ledgers: Record<string, CostEntry[]>): string => {
+  const several = Object.keys(ledgers).length > 1;
+  const entries = Object.entries(ledgers)
+    .flatMap(([project, ledger]) => ledger.map((e) => ({ ...e, project })))
+    .sort((a, b) => a.at.localeCompare(b.at));
   if (!entries.length) return 'No agent sessions recorded yet.';
   const total = groupCosts(entries, () => 'total')[0];
   const unpriced = entries.reduce((n, e) => n + e.unpriced, 0);
@@ -313,11 +318,12 @@ export const costReport = (entries: CostEntry[]): string => {
     ...(unpriced ? [`${unpriced} sessions used a model without a price (add it to "pricing" in factory.json); they count as $0.`] : []),
     ...(errors ? [`${errors} runs could not be measured (OpenCode API unreachable); see "error" in the ledger.`] : []),
     '',
+    ...(several ? [table('By project', groupCosts(entries, (e) => e.project), windows), ''] : []),
     table('By agent', groupCosts(entries, (e) => e.agent), windows),
     '',
     table('By stage', groupCosts(entries, (e) => e.stage.split(':')[0]), windows),
     '',
-    table('By backlog item', groupCosts(entries, (e) => e.item ?? '(none)'), windows),
+    table('By backlog item', groupCosts(entries, (e) => `${several ? `${e.project} ` : ''}${e.item ?? '(none)'}`), windows),
     '',
     table('By model', byModel(entries), windows),
     '',

@@ -647,7 +647,7 @@ async function refreshProject() {
     const b = f.blocked;
     const what = b.pr
       ? `Fix pull request <b>#${b.pr}</b> by hand and merge it, or close it. The factory checks every ${f.blockedPollMinutes} minutes and continues by itself.`
-      : `The orchestrator itself kept failing. It retries by itself ${f.errorRetryMinutes} minutes after ${when(b.since)}, or run <code>npm run factory -- unblock</code> after fixing the cause.`;
+      : `The orchestrator itself kept failing. It retries by itself ${f.errorRetryMinutes} minutes after ${when(b.since)}, or run <code>npm run factory -- unblock --project ${esc(project)}</code> after fixing the cause.`;
     banner.className = 'banner blocked';
     banner.innerHTML = `<h3>⛔ Blocked since ${when(b.since)}</h3><p>${what} <a href="${esc(b.url)}" target="_blank">Open the issue</a></p><pre>${esc(b.reason)}</pre>`;
     banner.hidden = false;
@@ -656,7 +656,7 @@ async function refreshProject() {
     banner.className = 'banner held';
     banner.innerHTML = `<h3>✋ ${pending ? 'Pausing after the running session' : f.hold.id === 'pause' ? `Paused${f.hold.since ? ` since ${when(f.hold.since)}` : ''}` : 'Waiting at a checkpoint'}</h3>
       <p>${esc(f.hold.reason)}</p>
-      <p class="muted">Adjust what you like: project skills and <code>openspec/</code> on <code>${esc(f.branch)}</code> (push or merge your own PR), the factory's agents and skills in <code>.opencode/</code>, the gates in <code>gates/</code>. Then resume here or with <code>npm run factory -- resume</code>.${f.pid ? '' : ' The factory is not running: resuming only records it, start it with <code>npm run factory -- run</code>.'}</p>
+      <p class="muted">Adjust what you like: project skills and <code>openspec/</code> on <code>${esc(f.branch)}</code> (push or merge your own PR), the factory's agents and skills in <code>.opencode/</code>, the gates in <code>gates/</code>. Then resume here or with <code>npm run factory -- resume --project ${esc(project)}</code>.${f.pid ? '' : ' The factory is not running: resuming only records it, start it with <code>npm run factory -- run</code>.'}</p>
       <button id="resume">Resume</button>`;
     banner.hidden = false;
     $('resume').onclick = () => act('resume');

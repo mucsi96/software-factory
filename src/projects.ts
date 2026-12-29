@@ -104,6 +104,22 @@ const projectFile = (factory: Factory, id: string): string => join(factory.proje
 export const projectIds = (factory: Factory): string[] =>
   existsSync(factory.projects) ? readdirSync(factory.projects).filter((id) => existsSync(projectFile(factory, id))).sort() : [];
 
+/**
+ * The projects a command is about: the wanted one, or the only one. With several and none named,
+ * `reads` decides: a command that only reads covers all, one that changes something is refused.
+ */
+export const selectProjects = (factory: Factory, wanted: string | undefined, reads: boolean): string[] => {
+  const ids = projectIds(factory);
+  const list = ids.map((id) => `- ${id}`).join('\n');
+  if (!ids.length) throw new Error(`No project yet: describe it in ${join(factory.projects, '<id>', 'project.json')} (see README.md, Setup).`);
+  if (wanted !== undefined) {
+    if (!ids.includes(wanted)) throw new Error(`There is no project \`${wanted}\`. The projects are:\n${list}`);
+    return [wanted];
+  }
+  if (ids.length > 1 && !reads) throw new Error(`Several projects exist: name one with \`--project <id>\`. Nothing was changed. The projects are:\n${list}`);
+  return ids;
+};
+
 export const loadProject = (factory: Factory, id: string): { config: Config; paths: Paths } => {
   const file = projectFile(factory, id);
   const project = JSON.parse(readFileSync(file, 'utf8')) as Project;

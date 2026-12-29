@@ -1,14 +1,15 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isActive, isPlanned, nextItem, readTasks } from './backlog.ts';
 import { BOOTSTRAP, lockedPid, readJournal, readProgress } from './progress.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
 import { createInterface } from 'node:readline/promises';
+import { parseArgs } from 'node:util';
 import type { Config, Factory, Paths, PrKind, RewriteConfig } from './config.ts';
 import { loadFactory } from './config.ts';
 import { hasOldLayout, importInstallation } from './import.ts';
-import { loadProject, projectIds } from './projects.ts';
+import { loadProject, projectIds, projectPaths, selectProjects } from './projects.ts';
 import { installPermissions } from './permissions.ts';
 import { checkoutPr, ensureBranch, exposeLegacy, hasClones, prepareWorkspace, syncBranch } from './git.ts';
 import type { Pr } from './github.ts';
@@ -64,7 +65,7 @@ const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: s
 const stop = (ctx: Ctx, pr: Pr | null, reason: string): Outcome => {
   const url = pr
     ? block(ctx.config.target.repo, pr, reason, ctx.paths.target)
-    : must('gh', ['issue', 'create', '--repo', ctx.config.target.repo, '--title', 'Factory stopped', '--body', `${reason}\n\nRun \`npm run factory -- unblock\` after fixing it.`], ctx.paths.work);
+    : must('gh', ['issue', 'create', '--repo', ctx.config.target.repo, '--title', 'Factory stopped', '--body', `${reason}\n\nRun \`npm run factory -- unblock --project ${ctx.config.id}\` after fixing it.`], ctx.paths.work);
   ctx.state.blocked = { pr: pr?.number ?? 0, url, reason, since: new Date().toISOString() };
   journal(ctx.paths.state, 'blocked', { pr: pr?.number, reason });
   return 'blocked';
@@ -349,14 +350,19 @@ const runForever = async (ctx: Ctx): Promise<Outcome> => {
   }
 };
 
+/** Time counts up to now only for the project the running process works on: its last span is refreshed every 30 seconds. */
+const runningTime = (paths: Paths): number => {
+  const runs = readRuntime(paths);
+  return totalRuntime(runs, lockedPid(paths) !== null && Date.now() - (runs.at(-1)?.last ?? 0) < 120_000);
+};
+
 /**
- * Read-only progress report. It never touches the working tree (a running factory may be using it):
+ * Read-only progress report of one project. It never touches the working tree (a running factory may be using it):
  * it reads openspec/ from origin/<branch> into a temporary directory.
  */
-const status = (ctx: Ctx): void => {
-  const { paths, config, state } = ctx;
+const status = ({ config, paths, state }: Opened): void => {
   const branch = config.target.branch;
-  console.log(`Target: ${config.target.repo}, branch ${branch} (requirements from ${config.legacy.repo}@${config.legacy.ref})`);
+  console.log(`Target: ${config.target.repo}, branch ${branch}${config.workflow === 'rewrite' ? ` (requirements from ${config.legacy.repo}@${config.legacy.ref})` : ''}`);
   if (!existsSync(join(paths.target, '.git'))) {
     console.log('Not started yet: run `npm run factory -- run`.');
     return;
@@ -371,59 +377,73 @@ const status = (ctx: Ctx): void => {
   }
   const waiting = openPrs(config.target.repo, paths.target).filter((pr) => prKind(pr.title) !== null && pr.baseRefName === branch);
   console.log(`Open factory PRs: ${waiting.length ? waiting.map((pr) => `#${pr.number} ${pr.title}`).join(', ') : 'none'}`);
-  const pid = lockedPid(paths);
-  console.log(`Factory process: ${pid ? `running (pid ${pid})` : 'not running'}`);
   const last = readJournal(paths, 1)[0];
   if (last) console.log(`Last event: ${JSON.stringify(last)}`);
   const ledger = readLedger(paths.costs);
   console.log(`Cost: ${usd(ledger.reduce((n, e) => n + e.apiCost, 0))} API-equivalent over ${ledger.length} agent runs (npm run factory -- costs)`);
-  console.log(`Running time: ${duration(totalRuntime(readRuntime(paths), pid !== null))}`);
-  console.log(`Subscription quota now: ${quotaNow(ledger)}`);
+  console.log(`Running time: ${duration(runningTime(paths))}`);
   console.log(`Blocked: ${state.blocked ? `${state.blocked.url} - ${state.blocked.reason.split('\n')[0]}` : 'no'}`);
-  console.log(`Held: ${held ? `${held.id} - ${held.reason} Resume with \`npm run factory -- resume\`.` : 'no'}`);
+  console.log(`Held: ${held ? `${held.id} - ${held.reason} Resume with \`npm run factory -- resume --project ${config.id}\`.` : 'no'}`);
 };
 
-/** Follows the newest agent session's log, switching to the next session when one starts. */
-const watch = (paths: Paths): void => {
-  const newest = (): string | null => {
-    const logs = existsSync(paths.logs) ? readdirSync(paths.logs).filter((f) => f.endsWith('.jsonl')) : [];
-    return logs.length ? join(paths.logs, logs.sort().at(-1) as string) : null;
-  };
-  const state = { file: null as string | null, offset: 0 };
-  const print = (): void => {
-    const file = newest();
-    if (!file) return;
-    if (file !== state.file) {
-      console.log(`\n=== ${file.split('/').at(-1)}`);
-      state.file = file;
-      const lines = readFileSync(file, 'utf8').split('\n');
-      lines.slice(0, -1).map(describeEvent).filter(Boolean).slice(-15).forEach((l) => console.log(`  ${l}`));
-      state.offset = statSync(file).size;
-      return;
+/** The status of every given project, then what they share. One that can't be read doesn't hide the others. */
+const statusOf = (factory: Factory, ids: string[]): void => {
+  ids.forEach((id) => {
+    console.log(`Project: ${id}`);
+    try {
+      status(openProject(factory, id));
+    } catch (e) {
+      console.log(`Can't show its status: ${e instanceof Error ? e.message : String(e)}`);
+      process.exitCode = 1;
     }
-    const content = readFileSync(file);
-    const fresh = content.subarray(state.offset).toString('utf8');
-    const complete = fresh.slice(0, fresh.lastIndexOf('\n') + 1);
-    state.offset += Buffer.byteLength(complete);
-    complete.split('\n').map(describeEvent).filter(Boolean).forEach((l) => console.log(`  ${l}`));
-  };
-  print();
-  setInterval(print, 2000);
+    console.log('');
+  });
+  const pid = lockedPid(factory);
+  console.log(`Factory process: ${pid ? `running (pid ${pid})` : 'not running'}`);
+  // The subscription is shared, so the newest reading of any project counts.
+  console.log(`Subscription quota now: ${quotaNow(projectIds(factory).flatMap((id) => readLedger(projectPaths(factory, id).costs)))}`);
 };
 
-/** The one project this version runs. */
-const openProject = (factory: Factory): Ctx => {
-  const ids = projectIds(factory);
-  if (ids.length !== 1) {
-    throw new Error(
-      ids.length
-        ? `This version runs one project, but ${factory.projects} has ${ids.length}: ${ids.join(', ')}.`
-        : `No project yet: describe it in ${join(factory.projects, '<id>', 'project.json')} (see README.md, Setup).`,
-    );
-  }
-  const { config, paths } = loadProject(factory, ids[0]);
+/**
+ * Follows the newest agent session's log of every selected project, switching to the next session
+ * when one starts. With several projects, every line names its project.
+ */
+const watch = (factory: Factory, select: () => string[]): void => {
+  const seen = new Map<string, { file: string; offset: number }>();
+  const newest = ({ logs }: Paths): string | undefined =>
+    existsSync(logs) ? readdirSync(logs).filter((f) => f.endsWith('.jsonl')).sort().at(-1) : undefined;
+  const print = (id: string, label: string): void => {
+    const paths = projectPaths(factory, id);
+    const file = newest(paths);
+    if (!file) return;
+    const content = readFileSync(join(paths.logs, file));
+    const before = seen.get(id);
+    const known = before?.file === file ? before.offset : null;
+    const fresh = content.subarray(known ?? 0).toString('utf8');
+    const complete = fresh.slice(0, fresh.lastIndexOf('\n') + 1);
+    seen.set(id, { file, offset: (known ?? 0) + Buffer.byteLength(complete) });
+    if (known === null) console.log(`\n=== ${label}${file}`);
+    const lines = complete.split('\n').map(describeEvent).filter(Boolean);
+    (known === null ? lines.slice(-15) : lines).forEach((l) => console.log(`  ${label}${l}`));
+  };
+  const printAll = (): void => {
+    const ids = select();
+    ids.forEach((id) => print(id, ids.length > 1 ? `[${id}] ` : ''));
+  };
+  printAll();
+  setInterval(printAll, 2000);
+};
+
+type Opened = { config: Config; paths: Paths; state: State };
+
+const openProject = (factory: Factory, id: string): Opened => {
+  const { config, paths } = loadProject(factory, id);
+  return { config, paths, state: loadState(paths.state) };
+};
+
+const asRewrite = (config: Config): RewriteConfig => {
   if (config.workflow !== 'rewrite') throw new Error(`Project \`${config.id}\` has the workflow \`${config.workflow}\`, which this version can't run yet.`);
-  return { config, paths, state: loadState(paths.state), prepared: false };
+  return config;
 };
 
 /** Only `run` and `once` import an old installation, because only they hold the lock. */
@@ -438,9 +458,12 @@ const assertImported = (factory: Factory): void => {
 };
 
 const main = async (): Promise<void> => {
-  const [command = 'run', ...rest] = process.argv.slice(2);
-  const configIndex = rest.indexOf('--config');
-  const configFile = resolve(configIndex >= 0 ? rest[configIndex + 1] : join(import.meta.dirname, '..', 'factory.json'));
+  const { values: options, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { config: { type: 'string' }, project: { type: 'string' }, confirm: { type: 'string' } },
+  });
+  const [command = 'run', ...words] = positionals;
+  const configFile = resolve(options.config ?? join(import.meta.dirname, '..', 'factory.json'));
   const commands = ['run', 'once', 'status', 'costs', 'watch', 'ui', 'unblock', 'pause', 'resume', 'reset'];
   if (!commands.includes(command)) {
     throw new Error(`Unknown command ${command}. Use ${commands.join(', ')}.`);
@@ -450,8 +473,9 @@ const main = async (): Promise<void> => {
   if (command === 'run' || command === 'once') {
     await withLock(factory, async () => {
       importInstallation(factory);
-      const ctx = openProject(factory);
-      const { paths } = ctx;
+      const [id] = selectProjects(factory, options.project, false);
+      const { config, paths, state } = openProject(factory, id);
+      const ctx: Ctx = { config: asRewrite(config), paths, state, prepared: false };
       if (command === 'run') {
         trackRuntime(paths);
         serveUi(factory);
@@ -465,34 +489,53 @@ const main = async (): Promise<void> => {
   }
 
   assertImported(factory);
+  // The dashboard shows every project, also when there is none yet.
   if (command === 'ui') return serveUi(factory);
-  const ctx = openProject(factory);
-  const { config, paths } = ctx;
+
+  const reads = ['status', 'costs', 'watch'].includes(command);
+  const select = (): string[] => selectProjects(factory, options.project, reads);
+  const ids = select();
+
+  if (command === 'status') return statusOf(factory, ids);
+
+  if (command === 'watch') return watch(factory, select);
+
+  if (command === 'costs') {
+    const all = ids.map((id) => ({ id, paths: projectPaths(factory, id) }));
+    all.forEach(({ id, paths }) =>
+      console.log(`Factory running time${ids.length > 1 ? ` of ${id}` : ''}: ${duration(runningTime(paths))} over ${readRuntime(paths).length} runs`),
+    );
+    console.log(costReport(Object.fromEntries(all.map(({ id, paths }) => [id, readLedger(paths.costs)]))));
+    return;
+  }
+
+  const [id] = ids;
+  const { config, paths, state } = openProject(factory, id);
 
   if (command === 'pause') {
-    pause(paths, rest.filter((a) => !a.startsWith('--')).join(' ') || undefined);
-    console.log(`Paused: the factory stops before its next session${lockedPid(paths) ? ' (the running session finishes first)' : ''}. Resume with \`npm run factory -- resume\`.`);
+    pause(paths, words.join(' ') || undefined);
+    console.log(`Paused ${id}: the factory stops before its next session${lockedPid(paths) ? ' (the running session finishes first)' : ''}. Resume with \`npm run factory -- resume --project ${id}\`.`);
     return;
   }
 
   if (command === 'reset') {
+    asRewrite(config);
     const plan = resetPlan(config, paths);
+    console.log(`Project: ${id}`);
     console.log(describePlan(plan, paths));
     if (plan.blocker) {
       console.error(`\n${plan.blocker}`);
       process.exitCode = 1;
       return;
     }
-    const flag = rest.indexOf('--confirm');
     const confirm =
-      flag >= 0
-        ? (rest[flag + 1] ?? '')
-        : await (async () => {
-            const rl = createInterface({ input: process.stdin, output: process.stdout });
-            const answer = await rl.question(`\nThis can't be undone on GitHub. Type the branch name (${plan.branch}) to start over: `);
-            rl.close();
-            return answer.trim();
-          })();
+      options.confirm ??
+      (await (async () => {
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        const answer = await rl.question(`\nThis can't be undone on GitHub. Type the branch name (${plan.branch}) to start over: `);
+        rl.close();
+        return answer.trim();
+      })());
     if (confirm !== plan.branch) {
       console.log('Not confirmed; nothing changed.');
       process.exitCode = 1;
@@ -503,29 +546,14 @@ const main = async (): Promise<void> => {
   }
 
   if (command === 'resume') {
-    const id = resume(config, paths);
-    console.log(id ? `Resumed ${id}.${lockedPid(paths) ? ' The factory continues within seconds.' : ' Start the factory with `npm run factory -- run`.'}` : 'Nothing to resume: the factory is not held.');
+    const resumed = resume(config, paths);
+    console.log(resumed ? `Resumed ${id} (${resumed}).${lockedPid(paths) ? ' The factory continues within seconds.' : ' Start the factory with `npm run factory -- run`.'}` : `Nothing to resume: ${id} is not held.`);
     return;
   }
 
-  if (command === 'watch') {
-    return watch(paths);
-  }
-
-  if (command === 'costs') {
-    const runs = readRuntime(paths);
-    console.log(`Factory running time: ${duration(totalRuntime(runs, lockedPid(paths) !== null))} over ${runs.length} runs`);
-    console.log(costReport(readLedger(paths.costs)));
-    return;
-  }
-
-  if (command === 'unblock') {
-    saveState(paths.state, { ...ctx.state, blocked: null, fixAttempts: {} });
-    console.log('Unblocked.');
-    return;
-  }
-
-  status(ctx);
+  // unblock
+  saveState(paths.state, { ...state, blocked: null, fixAttempts: {} });
+  console.log(`Unblocked ${id}.`);
 };
 
 await main();

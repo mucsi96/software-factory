@@ -231,7 +231,7 @@ The very first `run` creates it from the same fields in `factory.json`, with `pr
 From then on `project.json` counts, and those fields in `factory.json` are ignored. All other settings
 in `factory.json` are defaults: to change one for the project only, add it to `project.json` (for
 example `"budget": { "maxFixAttempts": 5 }`; objects are merged by key, lists are replaced). This
-version runs exactly one project.
+version works on one project at a time: with several, `run` needs `--project <id>`.
 
 ### Upgrading from a version without projects
 
@@ -415,14 +415,18 @@ buttons can pause, resume and reset the factory, so don't expose it publicly.
 
 ### Commands
 
+Every command but `ui` works on projects and takes `--project <id>`. With one project you can leave it
+out. With several, `status`, `costs` and `watch` then cover all of them, and every other command
+refuses, changes nothing and lists the project IDs.
+
 | Command | What it does |
 | --- | --- |
-| `npm run factory -- run` | The factory, with the dashboard. |
-| `npm run factory -- status` | Bootstrap stages, backlog progress, current change and tasks, open factory PRs, whether the factory is running, last event, cost, quota, blocked and held state. Read-only, safe while it runs. |
-| `npm run factory -- ui` | Only the dashboard, for when the factory isn't running. |
-| `npm run factory -- watch` | Follows the current agent session live in the terminal. |
-| `npm run factory -- costs` | The cost report (see [Cost tracking](#cost-tracking)). |
-| `npm run factory -- pause [reason]` | Stops the factory before its next session (see [Checkpoints](#checkpoints-pausing-and-intervening)). |
+| `npm run factory -- run` | The factory, with the dashboard. Works on one project; the dashboard shows all. |
+| `npm run factory -- status` | Per project: bootstrap stages, backlog progress, current change and tasks, open factory PRs, last event, cost, running time, blocked and held state. Then whether the factory is running, and the shared quota. Read-only, safe while it runs. |
+| `npm run factory -- ui` | Only the dashboard, with all projects, for when the factory isn't running. |
+| `npm run factory -- watch` | Follows the current agent session live in the terminal. With several projects, every line names its project. |
+| `npm run factory -- costs` | The cost report (see [Cost tracking](#cost-tracking)), over all projects with a table per project, or for one. |
+| `npm run factory -- pause [reason]` | Stops the project before its next session (see [Checkpoints](#checkpoints-pausing-and-intervening)). |
 | `npm run factory -- resume` | Lifts a pause or the pending checkpoint. |
 | `npm run factory -- reset` | Starts over (see [Starting over](#starting-over)): shows what it will undo and asks you to type the branch name. `--confirm <branch>` skips the prompt. |
 | `npm run factory -- unblock` | Clears a block without a PR right away, instead of waiting for `errorRetryMinutes`. |
