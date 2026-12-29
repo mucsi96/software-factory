@@ -239,9 +239,9 @@ Earlier versions kept the files of the one rewrite directly in `work/`. Stop the
 and start it again with `npm run factory -- run`. It stops the clone's test pod, writes `project.json`,
 moves everything to `work/projects/learn-language/` (the clone `work/target/` becomes
 `factory-learn-language/`) and continues where it was, with the same history, cost and running time.
-If the import is interrupted, the next `run` completes it. Until the restart, the running process and
-its dashboard keep working, but the other commands ask you to restart. The first build in the moved
-clone can take longer, because build caches may depend on its path.
+If the import is interrupted, the next `run` completes it. Until the restart, the running process
+keeps working, but the dashboard and the other commands ask you to restart. The first build in the
+moved clone can take longer, because build caches may depend on its path.
 
 To go back, stop the factory and move the files back before you start the earlier version:
 
@@ -351,7 +351,13 @@ recreates `rewrite` from `main` with an empty tree. If branch protection prevent
 ### Dashboard
 
 Open **http://localhost:4545** while `run` is running, or start it alone with `npm run factory --
-ui` to look at the factory while it's stopped. It refreshes by itself.
+ui` to look at the factory while it's stopped. It refreshes by itself. Every project has its own page
+with its own address, `http://localhost:4545/#/projects/<id>`; with one project, the dashboard opens
+it directly.
+
+After an update of this checkout, the page can be newer than the running process, which reads its code
+only at its start. The page then asks you to restart the factory (`Ctrl+C`, then `npm run factory --
+run`) and continues by itself once you have.
 
 ![The dashboard while the acceptance gate checks step 2.1 of backlog item F42: the factory floor on top, then the bottlenecks, the backlog, agent runs, quota, open pull requests, cost per agent and per item, events](docs/images/dashboard-full.png)
 

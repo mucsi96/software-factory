@@ -1,0 +1,186 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readCheckpoints } from './checkpoints.ts';
+import type { Project } from './config.ts';
+import { loadFactory } from './config.ts';
+import type { CostEntry } from './costs.ts';
+import { readJournal } from './progress.ts';
+import { projectPaths, saveProject } from './projects.ts';
+import { uiServer } from './ui.ts';
+
+const defaults = {
+  models: { author: null, implement: null, gate: null },
+  opencode: { archiveSessions: true },
+  budget: { sessionTimeoutMinutes: 90, maxFixAttempts: 3, maxAgentRetries: 2, blockedPollMinutes: 5, errorRetryMinutes: 60 },
+  schedule: null,
+  ci: { timeoutMinutes: 75, pollSeconds: 30, noChecksGraceMinutes: 5 },
+  gates: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci'], step: ['ci', 'review'], archive: ['ci'] },
+};
+
+const rewrite: Project = {
+  workflow: 'rewrite',
+  target: { repo: 'o/learn-language', branch: 'rewrite' },
+  product: { name: 'learn-language', title: 'Learn Language', summary: 'an app' },
+  legacy: { repo: 'o/learn-language', ref: 'main' },
+  template: { repo: 'o/film-tracker', ref: 'main' },
+};
+const goal: Project = { workflow: 'goal', target: { repo: 'o/film-tracker', branch: 'factory/film-search' }, goal: 'Search films.', baseBranch: 'main' };
+
+const logOf = (id: string): string => `2026-12-29T10-00-00.000Z-${id}-factory-implement.jsonl`;
+const says = (text: string): string => `${JSON.stringify({ type: 'text', timestamp: 1, sessionID: 's', part: { text } })}\n`;
+
+const cost = (sessionID: string, apiCost: number): CostEntry => ({
+  at: '2026-12-29T10:00:00.000Z', agent: 'factory-implement', title: 't', stage: 'implement:1.1', item: 'F01', pr: null, sessionID, sessions: [],
+  tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, reportedCost: 0, apiCost, unpriced: 0, quota: null,
+});
+
+/** Runs `fn` against the dashboard of the given projects, in a temporary directory and on a free port. */
+const withDashboard = async (
+  projects: Record<string, Project>,
+  fn: (d: { factory: ReturnType<typeof loadFactory>; call: (path: string, init?: RequestInit) => Promise<Response>; raw: (path: string) => Promise<number> }) => Promise<void>,
+): Promise<void> => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-ui-'));
+  writeFileSync(join(dir, 'factory.json'), JSON.stringify({ workDir: 'work', ...defaults }));
+  cpSync(join(import.meta.dirname, '../ui'), join(dir, 'ui'), { recursive: true });
+  const factory = loadFactory(join(dir, 'factory.json'));
+  Object.entries(projects).forEach(([id, project], i) => {
+    saveProject(factory, id, project);
+    const paths = projectPaths(factory, id);
+    mkdirSync(paths.logs);
+    writeFileSync(join(paths.logs, logOf(id)), says(`working on ${id}`));
+    writeFileSync(join(paths.work, 'journal.jsonl'), `${JSON.stringify({ at: '2026-12-29T10:00:00.000Z', event: 'implement', item: `${id}-item` })}\n`);
+    writeFileSync(paths.costs, `${JSON.stringify(cost(id, i + 1))}\n`);
+  });
+  const server = uiServer(factory);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    await fn({
+      factory,
+      call: (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init),
+      // Sends the path as it is; `fetch` would resolve `..` before sending.
+      raw: (path) => new Promise((resolve, reject) => request({ port, host: '127.0.0.1', path }, (res) => resolve(res.resume().statusCode ?? 0)).on('error', reject).end()),
+    });
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true });
+  }
+};
+
+const two = { 'film-search': goal, 'learn-language': rewrite };
+const change = { method: 'POST', headers: { 'x-factory': '1' } };
+
+test('the project list names every project, also one added later or with an unusable file', () =>
+  withDashboard(two, async ({ factory, call }) => {
+    const list = async () => ((await (await call('/api/projects')).json()) as { projects: { id: string; problem?: string }[] }).projects;
+    const [film, language] = [
+      { id: 'film-search', workflow: 'goal', repo: 'o/film-tracker', branch: 'factory/film-search' },
+      { id: 'learn-language', workflow: 'rewrite', repo: 'o/learn-language', branch: 'rewrite' },
+    ];
+    assert.deepEqual(await list(), [film, language]);
+
+    saveProject(factory, 'another', { ...goal, target: { ...goal.target, repo: 'o/another' } });
+    writeFileSync(join(factory.projects, 'film-search/project.json'), '{"workflow":"goal"}');
+    const [another, broken, untouched] = await list();
+    assert.equal(another.id, 'another');
+    assert.equal(broken.id, 'film-search');
+    assert.match(String(broken.problem), /target\.repo is missing/);
+    assert.deepEqual(untouched, language);
+    // Its own page says why; the other project's page isn't affected.
+    const state = await call('/api/projects/film-search/state');
+    assert.equal(state.status, 500);
+    assert.match(await state.text(), /target\.repo is missing/);
+    assert.equal((await call('/api/projects/learn-language/state')).status, 200);
+  }));
+
+test('without projects, the list is empty', () =>
+  withDashboard({}, async ({ call }) => assert.deepEqual(await (await call('/api/projects')).json(), { projects: [] })));
+
+test('every project has its own state, logs and feed', () =>
+  withDashboard(two, async ({ call }) => {
+    const get = async (path: string) => (await call(path)).json() as Promise<any>;
+    for (const [i, id] of Object.keys(two).entries()) {
+      const state = await get(`/api/projects/${id}/state`);
+      assert.equal(state.factory.repo, two[id as keyof typeof two].target.repo);
+      assert.equal(state.factory.legacy, id === 'learn-language' ? 'main' : null);
+      assert.equal(state.costs.total, i + 1);
+      assert.deepEqual(state.journal.map((e: { item: string }) => e.item), [`${id}-item`]);
+      const logs = await get(`/api/projects/${id}/logs`);
+      assert.deepEqual(logs.map((l: { file: string }) => l.file), [logOf(id)]);
+      const feed = await get(`/api/projects/${id}/feed?file=${logOf(id)}`);
+      assert.deepEqual(feed.actions.map((a: { text: string }) => a.text), [`working on ${id}`]);
+      // Read on from there: nothing new.
+      assert.deepEqual((await get(`/api/projects/${id}/feed?file=${logOf(id)}&offset=${feed.offset}`)).actions, []);
+    }
+  }));
+
+test("an unknown log file is not found, also when it exists elsewhere or is another project's", () =>
+  withDashboard(two, async ({ call }) => {
+    const files = ['nothing.jsonl', logOf('learn-language'), '../project.json', '../state.json', `../../learn-language/logs/${logOf('learn-language')}`, '/etc/passwd', ''];
+    for (const file of files) {
+      const r = await call(`/api/projects/film-search/feed?file=${encodeURIComponent(file)}`);
+      assert.equal(r.status, 404, file);
+      assert.equal(await r.text(), 'No such log file', file);
+    }
+    assert.equal((await call('/api/projects/film-search/feed')).status, 404);
+  }));
+
+test('an unknown project or request is not found, and changes nothing', () =>
+  withDashboard(two, async ({ factory, call, raw }) => {
+    const gets = ['/api/projects/nope/state', '/api/projects/film-search/nope', '/api/projects/film-search', '/api/projects/film-search/pause', '/api/projects/__proto__/state', '/api/state', '/api/logs', '/api/feed'];
+    for (const path of gets) assert.equal((await call(path)).status, 404, path);
+    for (const path of ['/api/projects/../state', '/api/projects/..%2f..%2fwork/state', '/api/projects/%2e%2e/state', '/api/projects/%/state']) assert.equal(await raw(path), 404, path);
+    for (const path of ['/api/projects/nope/pause', '/api/projects/film-search/state', '/api/pause', '/api/reset?confirm=rewrite']) assert.equal((await call(path, change)).status, 404, path);
+    assert.equal(existsSync(join(factory.projects, 'nope')), false);
+    Object.keys(two).forEach((id) => assert.equal(readJournal(projectPaths(factory, id), 10).length, 1, id));
+    // Not even a request that isn't a URL ends the factory's process.
+    assert.equal(await raw('//'), 500);
+    assert.equal((await call('/')).status, 200);
+  }));
+
+test('pause and resume act on one project, and only with the header', () =>
+  withDashboard(two, async ({ factory, call }) => {
+    const paused = (id: string): boolean => Boolean(readCheckpoints(projectPaths(factory, id)).pause);
+    for (const action of ['pause', 'resume', 'reset?confirm=rewrite']) {
+      assert.equal((await call(`/api/projects/learn-language/${action}`, { method: 'POST' })).status, 403, action);
+    }
+    assert.equal(paused('learn-language'), false);
+
+    assert.equal((await call('/api/projects/learn-language/pause', change)).status, 200);
+    assert.deepEqual([paused('learn-language'), paused('film-search')], [true, false]);
+    assert.deepEqual(await (await call('/api/projects/film-search/resume', change)).json(), { resumed: null });
+    assert.equal(paused('learn-language'), true);
+    assert.deepEqual(await (await call('/api/projects/learn-language/resume', change)).json(), { resumed: 'pause' });
+    assert.equal(paused('learn-language'), false);
+  }));
+
+test('starting over needs the branch name and archives one project only', () =>
+  withDashboard(two, async ({ factory, call }) => {
+    const plan = (await (await call('/api/projects/learn-language/reset-plan')).json()) as { branch: string; text: string };
+    assert.equal(plan.branch, 'rewrite');
+    const refused = await call('/api/projects/learn-language/reset?confirm=main', change);
+    assert.equal(refused.status, 409);
+    assert.match(await refused.text(), /type the branch name `rewrite`/);
+    assert.equal(existsSync(projectPaths(factory, 'learn-language').costs), true);
+
+    const done = await call('/api/projects/learn-language/reset?confirm=rewrite', change);
+    assert.equal(done.status, 200);
+    const { archive } = (await done.json()) as { archive: string };
+    assert.match(readFileSync(join(archive, 'costs.jsonl'), 'utf8'), /learn-language/);
+    assert.equal(existsSync(projectPaths(factory, 'learn-language').costs), false);
+    assert.equal(existsSync(projectPaths(factory, 'film-search').costs), true);
+  }));
+
+test('an edited project.json shows without a restart', () =>
+  withDashboard(two, async ({ factory, call }) => {
+    const branch = async () => ((await (await call('/api/projects/film-search/state')).json()) as { factory: { branch: string } }).factory.branch;
+    assert.equal(await branch(), 'factory/film-search');
+    saveProject(factory, 'film-search', { ...goal, target: { ...goal.target, branch: 'other' } });
+    assert.equal(await branch(), 'other');
+  }));

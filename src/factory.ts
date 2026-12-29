@@ -432,7 +432,7 @@ const assertImported = (factory: Factory): void => {
   const pid = lockedPid(factory);
   throw new Error(
     pid
-      ? `The running factory (pid ${pid}) is an earlier version; its dashboard keeps working. To use this command, restart it: Ctrl+C in its terminal, then \`npm run factory -- run\`.`
+      ? `The running factory (pid ${pid}) is an earlier version. To use this command and the dashboard, restart it: Ctrl+C in its terminal, then \`npm run factory -- run\`.`
       : 'The project is not set up in its own directory yet. Start the factory once with `npm run factory -- run`; that does it.',
   );
 };
@@ -451,10 +451,10 @@ const main = async (): Promise<void> => {
     await withLock(factory, async () => {
       importInstallation(factory);
       const ctx = openProject(factory);
-      const { config, paths } = ctx;
+      const { paths } = ctx;
       if (command === 'run') {
         trackRuntime(paths);
-        serveUi(config, paths);
+        serveUi(factory);
       }
       const outcome = command === 'once'
         ? await cycleSafely(ctx).then((o) => { saveState(paths.state, ctx.state); return o; })
@@ -465,6 +465,7 @@ const main = async (): Promise<void> => {
   }
 
   assertImported(factory);
+  if (command === 'ui') return serveUi(factory);
   const ctx = openProject(factory);
   const { config, paths } = ctx;
 
@@ -505,10 +506,6 @@ const main = async (): Promise<void> => {
     const id = resume(config, paths);
     console.log(id ? `Resumed ${id}.${lockedPid(paths) ? ' The factory continues within seconds.' : ' Start the factory with `npm run factory -- run`.'}` : 'Nothing to resume: the factory is not held.');
     return;
-  }
-
-  if (command === 'ui') {
-    return serveUi(config, paths);
   }
 
   if (command === 'watch') {
