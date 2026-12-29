@@ -234,6 +234,31 @@ test('without the rewrite fields, old files stop the start with instructions and
   assert.deepEqual(files(factory.root), before);
 });
 
+test('the factory.json of this repository describes no project: imported ones load, old files stop the start', () => {
+  const shipped = (): Factory => {
+    const file = join(mkdtempSync(join(tmpdir(), 'factory-projects-')), 'factory.json');
+    cpSync(join(import.meta.dirname, '../factory.json'), file);
+    return loadFactory(file);
+  };
+  const factory = shipped();
+  assert.deepEqual(Object.values(factory.former).filter((field) => field !== undefined), []);
+  importInstallation(factory);
+  assert.deepEqual(projectIds(factory), []);
+  saveProject(factory, 'learn-language', rewrite);
+  importInstallation(factory);
+  const { config } = loadProject(factory, 'learn-language');
+  assert.deepEqual([config.workflow, config.target, config.pauseAfter], ['rewrite', former.target, ['scaffold']]);
+
+  const unimported = shipped();
+  install(unimported);
+  const before = files(unimported.root);
+  const r = spawnSync('node', [join(import.meta.dirname, 'factory.ts'), 'run', '--config', join(unimported.dir, 'factory.json')], { encoding: 'utf8', timeout: 60_000 });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /Put `product`, `legacy`, `template` and `target` back into factory\.json/);
+  const { '.lock': _lock, ...after } = files(unimported.root);
+  assert.deepEqual(after, before);
+});
+
 test('the very first start creates the project of factory.json; a removed project does not come back', () => {
   const { factory } = factoryIn();
   importInstallation(factory);

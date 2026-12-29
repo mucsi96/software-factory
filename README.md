@@ -209,13 +209,14 @@ in), `podman`, `git`, plus the target stack's toolchains (Rust, Node) for the ag
 git clone https://github.com/mucsi96/software-factory && cd software-factory
 npm install            # only TypeScript, for `npm run typecheck`
 
-# 1. Review factory.json: repo and branch, product (name, title, summary: all the blind scaffold
-#    knows about the product), models per role, budget, schedule window, checkpoints, gates.
-#    The first run turns the repos, branch and product into a project (see "The project" below).
+# 1. Review factory.json, the defaults for all projects: models per role, budget, schedule window,
+#    checkpoints, gates.
 
-# Then: npm run factory -- run   (see "Run" below)
+# 2. npm run factory -- run   (see "Run" below), then add a project on the dashboard
+#    (see "Several projects" below). For a rewrite, the product's name, title and summary are all the
+#    blind scaffold knows about the product.
 
-# 2. Protect the rewrite branch: PRs only, the new Pipeline check required (it exists after the
+# 3. For a rewrite, protect its work branch: PRs only, the new Pipeline check required (it exists after the
 #    scaffold PR), no force pushes. No required approvals: the factory merges with your gh identity.
 ```
 
@@ -234,10 +235,8 @@ What the factory builds is a **project** with its own directory, `work/projects/
 }
 ```
 
-The very first `run` creates it from the same fields in `factory.json`, with `product.name` as the ID.
-From then on `project.json` counts, and those fields in `factory.json` are ignored. All other settings
-in `factory.json` but `maxParallelSessions` and `minFreeDiskGb`, which all projects share, are
-defaults: to change one for the project only, add it to `project.json` (for example
+The dashboard writes this file when you add or edit a project (see below). All settings in
+`factory.json` but `maxParallelSessions` and `minFreeDiskGb`, which all projects share, are defaults: to change one for the project only, add it to `project.json` (for example
 `"budget": { "maxFixAttempts": 5 }`; objects are merged by key, lists are replaced).
 
 ### Several projects
@@ -333,25 +332,14 @@ a project has no final pull request if that is its base branch too, and it can't
 
 ### Upgrading from a version without projects
 
-Earlier versions kept the files of the one rewrite directly in `work/`. Stop the factory with `Ctrl+C`
-and start it again with `npm run factory -- run`. It stops the clone's test pod, writes `project.json`,
-moves everything to `work/projects/learn-language/` (the clone `work/target/` becomes
-`factory-learn-language/`) and continues where it was, with the same history, cost and running time.
-If the import is interrupted, the next `run` completes it. Until the restart, the running process
-keeps working, but the dashboard and the other commands ask you to restart. The first build in the
-moved clone can take longer, because build caches may depend on its path.
-
-To go back, stop the factory and move the files back before you start the earlier version:
-
-```bash
-cd ~/software-factory/work
-bash projects/learn-language/factory-learn-language/scripts/pod_down.sh   # the clone's test pod
-rm -f projects/learn-language/{project.json,opencode.jsonc}
-mv projects/learn-language/factory-learn-language target
-mv projects/learn-language/{.[!.]*,*} .     # state, history, logs, archive, sealed checkout
-rmdir projects/learn-language projects
-cd .. && git checkout <the previous commit>
-```
+Earlier versions kept the files of the one rewrite directly in `work/` and described it in `factory.json`.
+`factory.json` no longer has those fields, so `run` refuses to start on such a `work/` and moves nothing. To
+import it, put `product`, `legacy`, `template` and `target` back into `factory.json` (they are in its git
+history), stop the old version with `Ctrl+C` and start with `npm run factory -- run`. It stops the clone's
+test pod, writes `project.json`, moves everything to `work/projects/<product name>/` (the clone `work/target/`
+becomes `factory-<product name>/`) and continues where it was, with the same history, cost and running time.
+If the import is interrupted, the next `run` completes it. Afterwards, remove the fields again. The first
+build in the moved clone can take longer, because build caches may depend on its path.
 
 ## Run
 
@@ -581,8 +569,7 @@ session list).
 ## Layout
 
 ```
-factory.json                  the limit on parallel sessions; defaults for projects: models, prices, budget, schedule, checkpoints, gates per PR kind;
-                              and the rewrite (repos, product) that the first run turns into a project
+factory.json                  the limit on parallel sessions; defaults for projects: models, prices, budget, schedule, checkpoints, gates per PR kind
 src/factory.ts                the commands, and a project's cycle: stages, gating, merge or fix
 src/workflows.ts              the stages, agents and gate agents of each workflow as data, what comes next on the work branch, and what every session is told
 src/supervisor.ts             one loop per project, what each waits for, and how errors stay within one
@@ -650,9 +637,9 @@ folder above every `.agents/skills/`, so they would replace the target's version
 
 ## Reusing it for another migration
 
-In a fresh checkout, point `factory.json` at another repository (and migration branch) and template
-repository before the first `run`. Then adapt `product` in `factory.json`, `gates/leak-terms.txt` (the old stack's names) and the parts that
-name learn-language: the examples in the skills.
+Add a rewrite project for the other repository, with its product, work branch and template repository, on the
+dashboard. Before you start it, adapt `gates/leak-terms.txt` (the old stack's names) and the parts that name
+learn-language: the examples in the skills.
 
 ## License
 
