@@ -23,6 +23,8 @@ export const isComplete = (journal: JournalEvent[]): boolean => {
 export const phaseOf = (pid: number | null, blocked: boolean, hold: Hold | null, journal: JournalEvent[]): PhaseInfo => {
   if (blocked) return { phase: 'blocked' };
   if (isComplete(journal)) return { phase: 'done' };
+  // Also before the factory has looked at it, and while none runs.
+  if (hold?.unstarted) return { phase: 'held' };
   if (!pid) return { phase: 'stopped' };
   // A requested pause takes effect after the running session; until then the factory is still working.
   const holding = [...journal].reverse().find((e) => e.event === 'held' || e.event === 'resumed' || WORK_EVENTS.has(e.event));

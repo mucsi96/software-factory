@@ -12,6 +12,24 @@ export const openPrs = (repo: string, cwd: string): Pr[] =>
     ),
   ) as Pr[];
 
+/** What GitHub has at `path`, or null when there is nothing the factory's login can see. */
+const lookUp = (path: string, cwd: string): string | null => {
+  const r = run('gh', ['api', path], cwd);
+  if (r.code === 0) return r.stdout;
+  // 409: the repository has no commit yet, so it has no branch either.
+  if (/HTTP (404|409)/.test(r.stderr)) return null;
+  throw new Error(`GitHub can't be asked about ${path}: ${(r.stderr || r.stdout).trim()}`);
+};
+
+export type RepoInfo = { full_name: string; default_branch: string; archived: boolean; permissions?: { push: boolean } };
+
+export const repoInfo = (repo: string, cwd: string): RepoInfo | null => {
+  const found = lookUp(`repos/${repo}`, cwd);
+  return found === null ? null : (JSON.parse(found) as RepoInfo);
+};
+
+export const hasBranch = (repo: string, branch: string, cwd: string): boolean => lookUp(`repos/${repo}/git/ref/heads/${branch}`, cwd) !== null;
+
 export type Check = { name: string; bucket: 'pass' | 'fail' | 'pending' | 'skipping' | 'cancel'; link?: string };
 
 /** The CI checks of a pull request as GitHub reports them now (`gh pr checks` exits non-zero while some are pending). */

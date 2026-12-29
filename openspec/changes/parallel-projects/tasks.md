@@ -27,7 +27,7 @@ checkout: never touch `work/` or start `run` there; tests use temporary director
 ## 4. Configure projects on the dashboard
 
 - [x] 4.1 Add the access token: generate, print, check on configuration and reset requests, and ask for it once in the page. Verify with HTTP tests that requests without it or with a wrong one change nothing, and that it never appears in a response or the journal.
-- [ ] 4.2 Add creating and editing projects: API with GitHub checks (exists, push access, branches), one project per repository, fixed fields after the start, and the form for the rewrite workflow (goal projects are refused until 5.7). New projects start paused. Verify with HTTP tests using a fake `gh`, and with screenshots of the form with errors at both sizes.
+- [x] 4.2 Add creating and editing projects: API with GitHub checks (exists, push access, branches), one project per repository, fixed fields after the start, and the form for the rewrite workflow (goal projects are refused until 5.7). New projects start paused. Verify with HTTP tests using a fake `gh`, and with screenshots of the form with errors at both sizes.
 - [ ] 4.3 Add removing a project: typed ID, refusal while a session runs, history archived, clones deleted, GitHub untouched. Verify with tests on a temporary `work/`. Document adding, editing and removing projects in the README.
 
 ## 5. Goal workflow

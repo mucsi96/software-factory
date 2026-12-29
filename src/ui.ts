@@ -14,9 +14,12 @@ import { prKind } from './pr.ts';
 import type { Summary } from './overview.ts';
 import { WORK_EVENTS, overviewOf, phaseOf, summaryOf } from './overview.ts';
 import { lockedPid, readJournal, readProgress } from './progress.ts';
+import type { Problem } from './projects.ts';
 import { loadProject, projectIds } from './projects.ts';
 import { loadState } from './state.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
+import type { Values } from './editor.ts';
+import { addProject, editProject, editorOf, newValues } from './editor.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
 import { factoryRuntime, readRuntime, runningTime } from './runtime.ts';
 import { accessToken, isToken } from './token.ts';
@@ -90,7 +93,34 @@ const text = (status: number, body: string): Reply => ({ status, type: 'text/pla
 const NOT_FOUND = text(404, 'Not found');
 
 /** The changes that need the access token. Pausing and resuming don't: they only decide when agents work, not on what. */
-const NEEDS_TOKEN = new Set(['reset']);
+const NEEDS_TOKEN = new Set(['reset', 'config']);
+
+const MAX_BODY = 64 * 1024;
+
+/** The form's values in a request, or the reply to a request that has none. */
+const readValues = async (req: IncomingMessage): Promise<Values | Reply> => {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    // The rest is still read, because the browser takes the answer only after it has sent everything.
+    if (size <= MAX_BODY) chunks.push(chunk);
+  }
+  if (size > MAX_BODY) return text(413, 'Too long');
+  const invalid = text(400, 'The request must be a JSON object of texts.');
+  try {
+    const values: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const usable = typeof values === 'object' && values !== null && !Array.isArray(values) && Object.values(values).every((v) => typeof v === 'string');
+    return usable ? (values as Values) : invalid;
+  } catch {
+    return invalid;
+  }
+};
+
+const isReply = (v: Values | Reply): v is Reply => typeof v.status === 'number';
+
+/** Problems with single fields, which the form shows next to them. */
+const verdict = (id: string, problems: Problem[]): Reply => (problems.length ? { ...json({ problems }), status: 422 } : json({ id }));
 
 /** Answers the requests below /api/projects/<id>/. */
 type Answer = (method: string | undefined, action: string, query: URLSearchParams) => Reply;
@@ -101,7 +131,8 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
   const pricing = config.pricing ?? {};
   const progress = cached(30_000, () => readProgress(paths.target, config.target.branch));
   const prs = cached(30_000, () =>
-    openPrs(config.target.repo, paths.target)
+    // Before the first clone there is nothing to ask about.
+    (existsSync(paths.target) ? openPrs(config.target.repo, paths.target) : [])
       .filter((pr) => prKind(pr.title) !== null)
       .map((pr) => ({ number: pr.number, title: pr.title, url: pr.url, kind: prKind(pr.title), base: pr.baseRefName })),
   );
@@ -145,6 +176,7 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
     return {
       now: Date.now(),
       factory: {
+        workflow: config.workflow,
         repo: config.target.repo,
         branch: config.target.branch,
         legacy: config.workflow === 'rewrite' ? config.legacy.ref : null,
@@ -270,32 +302,55 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
     }
   };
 
-  const answer = (req: IncomingMessage): Reply => {
+  /** Why a request may not change anything, if it may not. */
+  const refusal = (req: IncomingMessage, needsToken: boolean): Reply | null => {
+    // A custom header can't be sent cross-origin without a preflight this server never answers,
+    // so other websites open in the browser can't change anything.
+    if (req.headers['x-factory'] !== '1') return text(403, 'Forbidden');
+    return needsToken && !isToken(req.headers['x-factory-token'], token)
+      ? text(401, 'This change needs the access token that the factory prints in its terminal when it starts.')
+      : null;
+  };
+
+  /** Saves the form's values with `save`, which returns what is wrong with them. */
+  const configure = async (req: IncomingMessage, save: (values: Values) => { id: string; problems: Problem[] }): Promise<Reply> => {
+    const values = await readValues(req);
+    if (isReply(values)) return values;
+    const { id, problems } = save(values);
+    if (!problems.length) console.log(`[${id}] configuration saved from the dashboard`);
+    return verdict(id, problems);
+  };
+
+  const answer = (req: IncomingMessage): Reply | Promise<Reply> => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/') return { status: 200, type: 'text/html; charset=utf-8', body: readFileSync(join(factory.dir, 'ui/index.html'), 'utf8') };
+    if (url.pathname === '/api/defaults') return json({ values: newValues(factory) });
+    if (url.pathname === '/api/projects' && req.method === 'POST') {
+      return refusal(req, true) ?? configure(req, (values) => ({ id: (values.id ?? '').trim(), problems: addProject(factory, values) }));
+    }
     if (url.pathname === '/api/projects') return json(overviewOf(projectIds(factory).map(overviewEntry), runningTime(factoryRuntime(factory), lockedPid(factory))));
     const [, id, action] = /^\/api\/projects\/([^/]+)\/([^/]+)$/.exec(url.pathname) ?? [];
     if (!id) return NOT_FOUND;
-    // A custom header can't be sent cross-origin without a preflight this server never answers,
-    // so other websites open in the browser can't pause, resume or reset a project.
-    if (req.method === 'POST' && req.headers['x-factory'] !== '1') return text(403, 'Forbidden');
+    const refused = req.method === 'POST' ? refusal(req, NEEDS_TOKEN.has(action)) : null;
+    if (refused?.status === 403) return refused;
     if (!projectIds(factory).includes(id)) return text(404, 'No such project');
-    if (req.method === 'POST' && NEEDS_TOKEN.has(action) && !isToken(req.headers['x-factory-token'], token)) {
-      return text(401, 'This change needs the access token that the factory prints in its terminal when it starts.');
+    if (refused) return refused;
+    if (action === 'config') {
+      return req.method === 'POST' ? configure(req, (values) => ({ id, problems: editProject(factory, id, values) })) : json(editorOf(factory, id));
     }
     return apiOf(id).answer(req.method, action, url.searchParams);
   };
 
-  const answerSafely = (req: IncomingMessage): Reply => {
+  const answerSafely = async (req: IncomingMessage): Promise<Reply> => {
     try {
-      return answer(req);
+      return await answer(req);
     } catch (e) {
       return text(500, e instanceof Error ? e.message : String(e));
     }
   };
 
-  return createServer((req, res) => {
-    const { status, type, body } = answerSafely(req);
+  return createServer(async (req, res) => {
+    const { status, type, body } = await answerSafely(req);
     res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
     res.end(body);
   });

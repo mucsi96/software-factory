@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -306,4 +306,219 @@ test('an edited project.json shows without a restart', () =>
     assert.equal(await branch(), 'factory/film-search');
     saveProject(factory, 'film-search', { ...goal, target: { ...goal.target, branch: 'other' } });
     assert.equal(await branch(), 'other');
+  }));
+
+/** What the fake `gh` knows: repositories as GitHub describes them, with their branches. */
+const GITHUB: Record<string, { full_name?: string; default_branch?: string; archived?: boolean; push?: boolean; branches?: string[] }> = {
+  'o/old-app': { branches: ['main', 'develop', 'rewrite'] },
+  'o/film-tracker': {},
+  'o/learn-language': {},
+  'o/template': {},
+  'o/stack': { default_branch: 'trunk', branches: ['trunk'], push: false },
+  'o/read-only': { push: false },
+  'o/archived': { archived: true },
+  'o/empty': { branches: [] },
+  'o/renamed': { full_name: 'o/learn-language' },
+};
+
+/** The dashboard with a `gh` that answers from GITHUB and records what it was asked. `status: 500` stands for an outage. */
+const withGitHub = (projects: Record<string, Project>, fn: (d: Parameters<Parameters<typeof withDashboard>[1]>[0] & { save: (path: string, values: unknown) => Promise<Response>; asked: () => string[]; outage: () => void }) => Promise<void>) =>
+  withDashboard(projects, async (d) => {
+    const { dir } = d.factory;
+    const answers = join(dir, 'github');
+    const put = (path: string, content: unknown) => {
+      mkdirSync(join(answers, path, '..'), { recursive: true });
+      writeFileSync(join(answers, `${path}.json`), JSON.stringify(content));
+    };
+    Object.entries(GITHUB).forEach(([repo, { full_name = repo, default_branch = 'main', archived = false, push = true, branches = ['main'] }]) => {
+      put(`repos/${repo}`, { full_name, default_branch, archived, permissions: { push } });
+      branches.forEach((b) => put(`repos/${full_name}/git/ref/heads/${b}`, { ref: `refs/heads/${b}` }));
+    });
+    mkdirSync(join(dir, 'bin'));
+    writeFileSync(
+      join(dir, 'bin/gh'),
+      `#!/bin/bash
+echo "$*" >> '${dir}/asked'
+[ ! -e '${dir}/outage' ] || { echo 'gh: Server Error (HTTP 500)' >&2; exit 1; }
+[ "$1" = api ] && [ $# = 2 ] && [ -f "${answers}/$2.json" ] && exec cat "${answers}/$2.json"
+echo 'gh: Not Found (HTTP 404)' >&2; exit 1
+`,
+    );
+    chmodSync(join(dir, 'bin/gh'), 0o755);
+    const before = process.env.PATH;
+    process.env.PATH = `${join(dir, 'bin')}:${before}`;
+    try {
+      await fn({
+        ...d,
+        save: (path, values) => d.call(path, { ...changeWith(d.token), body: JSON.stringify(values) }),
+        asked: () => (existsSync(join(dir, 'asked')) ? readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n') : []),
+        outage: () => writeFileSync(join(dir, 'outage'), ''),
+      });
+    } finally {
+      process.env.PATH = before;
+    }
+  });
+
+const entered = { id: 'old-app', 'target.repo': 'o/old-app', 'product.name': 'old-app', 'product.title': 'Old App', 'product.summary': 'an app', 'template.repo': 'o/stack' };
+const problemsOf = async (r: Response): Promise<Record<string, string>> => {
+  assert.equal(r.status, 422);
+  const { problems } = (await r.json()) as { problems: { field: string; reason: string }[] };
+  return Object.fromEntries(problems.map((p) => [p.field, p.reason]));
+};
+const projectJson = (factory: ReturnType<typeof loadFactory>, id: string) => JSON.parse(readFileSync(join(factory.projects, id, 'project.json'), 'utf8')) as Record<string, any>;
+
+test('a new project is saved with the branches filled in, and waits to be started', () =>
+  withGitHub(two, async ({ factory, call, save }) => {
+    writeFileSync(factory.lock, String(process.pid));
+    const r = await save('/api/projects', { ...entered, 'product.summary': ' an app\n for  films ' });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(await r.json(), { id: 'old-app' });
+    // Shared defaults aren't copied into it.
+    assert.deepEqual(projectJson(factory, 'old-app'), {
+      workflow: 'rewrite',
+      target: { repo: 'o/old-app', branch: 'rewrite' },
+      product: { name: 'old-app', title: 'Old App', summary: 'an app for films' },
+      legacy: { repo: 'o/old-app', ref: 'main' },
+      template: { repo: 'o/stack', ref: 'trunk' },
+    });
+
+    const card = async () => ((await (await call('/api/projects')).json()) as { projects: ProjectSummary[] }).projects.find((p) => p.id === 'old-app');
+    const added = await card();
+    assert.deepEqual([added?.phase, added?.needsOwner, added?.agent, added?.current], ['held', false, null, null]);
+    assert.match(String(added?.reason), /until you start it/);
+    const paths = projectPaths(factory, 'old-app');
+    assert.equal(existsSync(paths.target), false);
+    const plan = (await (await call('/api/projects/old-app/reset-plan')).json()) as { blocker: string };
+    assert.match(plan.blocker, /not been started/);
+
+    // Pausing it again doesn't count as a start; resuming does.
+    await call('/api/projects/old-app/pause', change);
+    assert.equal(readCheckpoints(paths).pause?.unstarted, true);
+    await call('/api/projects/old-app/resume', change);
+    assert.equal((await card())?.phase, 'working');
+    await call('/api/projects/old-app/pause', change);
+    assert.equal(readCheckpoints(paths).pause?.unstarted, undefined);
+  }));
+
+test('every problem of a new project names its field, and nothing is saved', () =>
+  withGitHub(two, async ({ factory, save, asked }) => {
+    const rejected: [Record<string, string>, Record<string, RegExp>][] = [
+      [{ 'template.repo': '' }, { 'template.repo': /^is missing$/ }],
+      [{ id: 'Old App' }, { id: /kebab-case/ }],
+      [{ id: '' }, { id: /kebab-case/ }],
+      [{ id: 'film-search' }, { id: /already used/ }],
+      [{ 'target.repo': '/home/me/film-tracker' }, { 'target.repo': /`owner\/name`/ }],
+      [{ 'target.repo': '' }, { 'target.repo': /^is missing$/ }],
+      [{ 'target.repo': 'o/nope' }, { 'target.repo': /doesn't exist/ }],
+      [{ 'target.repo': 'o/read-only' }, { 'target.repo': /no push access/ }],
+      [{ 'target.repo': 'o/archived' }, { 'target.repo': /archived/ }],
+      [{ 'target.repo': 'O/Learn-Language' }, { 'target.repo': /doesn't exist/ }],
+      [{ 'target.repo': 'o/learn-language' }, { 'target.repo': /already belongs to the project `learn-language`/ }],
+      [{ 'target.repo': 'o/renamed' }, { 'target.repo': /already belongs to the project `learn-language`/ }],
+      [{ 'target.branch': 'main' }, { 'target.branch': /default branch/ }],
+      [{ 'target.branch': 'develop', 'legacy.ref': 'develop' }, { 'target.branch': /legacy application's branch/ }],
+      [{ 'target.branch': '--force' }, { 'target.branch': /branch name/ }],
+      [{ 'legacy.ref': 'nope' }, { 'legacy.ref': /`o\/old-app` has no `nope`/ }],
+      [{ 'legacy.repo': 'o/nope' }, { 'legacy.repo': /doesn't exist/ }],
+      [{ 'template.repo': 'o/empty' }, { 'template.ref': /has no `main`/ }],
+      [{ 'template.ref': 'main' }, { 'template.ref': /`o\/stack` has no `main`/ }],
+      [{ 'models.gate': 'opus' }, { 'models.gate': /provider\/model/ }],
+      [{ 'schedule.windowStart': '22:00' }, { 'schedule.windowEnd': /^is missing$/ }],
+      [{ 'schedule.windowStart': '25:00', 'schedule.windowEnd': '07:00' }, { 'schedule.windowStart': /time/ }],
+      [{ 'schedule.windowStart': '07:00', 'schedule.windowEnd': '07:00' }, { 'schedule.windowEnd': /differ/ }],
+      [{ pauseAfter: 'scaffold, later' }, { pauseAfter: /not `later`/ }],
+      [{ workflow: 'goal' }, { workflow: /only be `rewrite`/ }],
+      [{ gates: 'none' }, { gates: /can't be set here/ }],
+      // All at once.
+      [{ id: 'A', 'product.title': ' ', 'target.repo': 'o/read-only', 'template.repo': 'o/nope' }, { id: /kebab/, 'product.title': /missing/, 'target.repo': /push/, 'template.repo': /exist/ }],
+    ];
+    for (const [wrong, expected] of rejected) {
+      const problems = await problemsOf(await save('/api/projects', { ...entered, ...wrong }));
+      assert.deepEqual(Object.keys(problems).sort(), Object.keys(expected).sort(), JSON.stringify(wrong));
+      Object.entries(expected).forEach(([field, reason]) => assert.match(problems[field], reason, JSON.stringify(wrong)));
+    }
+    assert.deepEqual(readdirSync(factory.projects).sort(), Object.keys(two));
+    // Only questions, and none about a name that isn't one.
+    assert.deepEqual(asked().filter((a) => !/^api repos\/[\w-]+\/[\w-]+(\/git\/ref\/heads\/\w+)?$/.test(a)), []);
+  }));
+
+test("a project isn't saved without the token, with an unusable request, or while GitHub can't be asked", () =>
+  withGitHub({ 'learn-language': rewrite }, async ({ factory, token, call, save, outage, asked }) => {
+    const file = join(factory.projects, 'learn-language/project.json');
+    const before = readFileSync(file, 'utf8');
+    for (const [path, values] of [['/api/projects', entered], ['/api/projects/learn-language/config', { 'product.title': 'Changed' }]] as const) {
+      const body = JSON.stringify(values);
+      assert.equal((await call(path, { ...change, body })).status, 401);
+      assert.equal((await call(path, { ...changeWith('wrong'), body })).status, 401);
+      assert.equal((await call(path, { method: 'POST', headers: { 'x-factory-token': token }, body })).status, 403);
+      for (const unusable of ['', '{', '[]', 'null', '{"id":1}', '{"target":{"repo":"o/r"}}']) assert.equal((await call(path, { ...changeWith(token), body: unusable })).status, 400, unusable);
+      assert.equal((await save(path, { ...values, 'product.summary': 'x'.repeat(100_000) })).status, 413);
+    }
+    assert.deepEqual(asked(), []);
+    outage();
+    const r = await save('/api/projects', entered);
+    assert.equal(r.status, 500);
+    assert.match(await r.text(), /GitHub can't be asked/);
+    assert.equal(readFileSync(file, 'utf8'), before);
+    assert.deepEqual(readdirSync(factory.projects), ['learn-language']);
+  }));
+
+test('a started project keeps its repositories and branches; the rest can change, and other overrides stay', () =>
+  withGitHub({ 'learn-language': { ...rewrite, budget: { maxFixAttempts: 5 }, models: { gate: 'x/gate' } } as Project }, async ({ factory, call, save, asked }) => {
+    const path = '/api/projects/learn-language/config';
+    const editor = (await (await call(path)).json()) as { values: Record<string, string>; started: boolean; fixed: string[] };
+    assert.equal(editor.started, true);
+    assert.deepEqual([editor.values['target.repo'], editor.values['models.gate'], editor.values['models.author'], editor.values.pauseAfter], ['o/learn-language', 'x/gate', '', '']);
+
+    const before = projectJson(factory, 'learn-language');
+    assert.deepEqual(editor.fixed, ['workflow', 'target.repo', 'target.branch', 'legacy.repo', 'legacy.ref', 'template.repo', 'template.ref']);
+    for (const field of editor.fixed.filter((f) => f !== 'workflow')) {
+      const problems = await problemsOf(await save(path, { ...editor.values, 'product.title': 'Changed', [field]: field.endsWith('repo') ? 'o/old-app' : 'develop' }));
+      assert.deepEqual(problems, { [field]: "can't be changed after the project has been started" });
+    }
+    assert.deepEqual(await problemsOf(await save(path, { id: 'other' })), { id: "can't be changed" });
+    assert.deepEqual(Object.keys(await problemsOf(await save(path, { 'product.title': '', 'models.author': 'opus' }))), ['product.title', 'models.author']);
+    assert.deepEqual(projectJson(factory, 'learn-language'), before);
+
+    const r = await save(path, { ...editor.values, 'product.title': 'Sprachen', 'models.implement': 'x/new', 'models.gate': '', 'schedule.windowStart': '22:00', 'schedule.windowEnd': '07:00', pauseAfter: 'F01 F02' });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(projectJson(factory, 'learn-language'), {
+      ...before,
+      product: { name: 'learn-language', title: 'Sprachen', summary: 'an app' },
+      models: { implement: 'x/new' },
+      schedule: { windowStart: '22:00', windowEnd: '07:00' },
+      pauseAfter: ['F01', 'F02'],
+    });
+    // Only what is given changes.
+    assert.equal((await save(path, { 'schedule.windowStart': '', 'schedule.windowEnd': '' })).status, 200);
+    assert.equal('schedule' in projectJson(factory, 'learn-language'), false);
+    assert.equal(projectJson(factory, 'learn-language').product.title, 'Sprachen');
+    // Nothing that GitHub knows can have changed, so an outage doesn't matter.
+    assert.deepEqual(asked(), []);
+  }));
+
+test('before the start, repository and branches can still change, with the same checks', () =>
+  withGitHub(two, async ({ factory, call, save }) => {
+    const path = '/api/projects/old-app/config';
+    assert.equal((await save('/api/projects', entered)).status, 200);
+    assert.deepEqual(((await (await call(path)).json()) as { fixed: string[] }).fixed, []);
+    assert.match((await problemsOf(await save(path, { 'target.repo': 'o/learn-language' })))['target.repo'], /already belongs/);
+    assert.equal((await save(path, { 'legacy.ref': 'develop', 'target.branch': 'rebuild' })).status, 200);
+    assert.deepEqual([projectJson(factory, 'old-app').legacy.ref, projectJson(factory, 'old-app').target.branch], ['develop', 'rebuild']);
+    assert.equal(readCheckpoints(projectPaths(factory, 'old-app')).pause?.unstarted, true);
+    // The old application is in the same repository, so it moves along.
+    assert.equal((await save(path, { 'target.repo': 'o/template', 'legacy.ref': '' })).status, 200);
+    assert.deepEqual([projectJson(factory, 'old-app').target.repo, projectJson(factory, 'old-app').legacy], ['o/template', { repo: 'o/template', ref: 'main' }]);
+    await call('/api/projects/old-app/resume', change);
+    assert.deepEqual(Object.keys(await problemsOf(await save(path, { 'legacy.ref': 'develop' }))), ['legacy.ref']);
+    // Goal projects come later.
+    const goalEditor = await call('/api/projects/film-search/config');
+    assert.equal(goalEditor.status, 500);
+    assert.match(await goalEditor.text(), /can't be edited on the dashboard yet/);
+  }));
+
+test('the form of a new project starts with the shared defaults', () =>
+  withDashboard({}, async ({ call }) => {
+    const { values } = (await (await call('/api/defaults')).json()) as { values: Record<string, string> };
+    assert.deepEqual([values.workflow, values['target.repo'], values['models.author'], values['schedule.windowStart'], values.pauseAfter], ['rewrite', '', '', '', '']);
   }));

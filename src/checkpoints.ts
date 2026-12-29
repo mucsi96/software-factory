@@ -13,11 +13,11 @@ import { journal } from './state.ts';
  */
 type Checkpoints = {
   resumed: Record<string, string>;
-  /** A manual pause: the factory stops before its next session. */
-  pause?: { since: string; reason: string } | null;
+  /** A manual pause: the factory stops before its next session. `unstarted`: the owner has never let the project begin. */
+  pause?: { since: string; reason: string; unstarted?: true } | null;
 };
 
-export type Hold = { id: string; reason: string; since?: string };
+export type Hold = { id: string; reason: string; since?: string; unstarted?: true };
 
 export const readCheckpoints = (paths: Paths): Checkpoints => {
   const stored = existsSync(paths.checkpoints) ? (JSON.parse(readFileSync(paths.checkpoints, 'utf8')) as Partial<Checkpoints>) : {};
@@ -25,6 +25,13 @@ export const readCheckpoints = (paths: Paths): Checkpoints => {
 };
 
 const writeCheckpoints = (paths: Paths, c: Checkpoints): void => writeFileSync(paths.checkpoints, `${JSON.stringify(c, null, 2)}\n`);
+
+/** Whether the owner has ever let the project begin. From then on, its repositories and branches are fixed. */
+export const isStarted = (paths: Paths): boolean => !readCheckpoints(paths).pause?.unstarted;
+
+/** Holds a new project until the owner starts it, which is its first `resume`. */
+export const holdUntilStarted = (paths: Paths): void =>
+  writeCheckpoints(paths, { resumed: {}, pause: { since: new Date().toISOString(), reason: 'Paused until you start it for the first time.', unstarted: true } });
 
 /** Whether the checkpoint's milestone is on the migration branch. */
 const reached = (progress: Progress, id: string): boolean => {
@@ -43,14 +50,15 @@ const describeCheckpoint = (id: string): string =>
 /** What the factory waits for before its next session, if anything: a manual pause or the first reached, unresumed checkpoint. */
 export const currentHold = (config: Config, paths: Paths, progress: Progress | null): Hold | null => {
   const c = readCheckpoints(paths);
-  if (c.pause) return { id: 'pause', reason: c.pause.reason, since: c.pause.since };
+  if (c.pause) return { id: 'pause', ...c.pause };
   const id = progress ? (config.pauseAfter ?? []).find((cp) => reached(progress, cp) && !c.resumed[cp]) : undefined;
   return id ? { id, reason: describeCheckpoint(id) } : null;
 };
 
 /** Pauses the factory before its next session (the running session finishes). */
 export const pause = (paths: Paths, reason = 'Paused by the owner.'): void => {
-  writeCheckpoints(paths, { ...readCheckpoints(paths), pause: { since: new Date().toISOString(), reason } });
+  const current = readCheckpoints(paths);
+  writeCheckpoints(paths, { ...current, pause: { ...current.pause, since: new Date().toISOString(), reason } });
   journal(paths.state, 'pause-requested', { reason });
 };
 
