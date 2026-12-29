@@ -105,7 +105,7 @@ test('reports totals and per-item cost from the ledger', () => {
   writeFileSync(ledger, [entry('factory-implement', 'F01', 1.5), entry('factory-review-gate', 'F01', 0.25), entry('factory-implement', 'F02', 2)].join('\n') + '\n');
   const entries = readLedger(ledger);
   assert.equal(itemCost(entries, 'F01'), 1.75);
-  const report = costReport(entries);
+  const report = costReport({ app: entries });
   assert.match(report, /^Factory cost: \$3\.75 API-equivalent/);
   assert.match(report, /factory-implement\s+2\s+2\s+.*\$3\.50.*20%/);
   assert.match(report, /Subscription quota used: 30% of a week window/);

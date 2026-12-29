@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readCheckpoints } from './checkpoints.ts';
@@ -485,4 +485,147 @@ test('cloning does not hold up the process, and replaces what an interruption or
 
   await here(() => prepareWorkspace(paths, repos, (repo) => cloned.push(repo)));
   assert.equal(cloned.length, 3, 'complete clones are only brought up to date');
+});
+
+const agentRun = (item: string, apiCost: number, at: string, utilization: number) =>
+  `${JSON.stringify({
+    at, agent: 'factory-implement', title: 't', stage: 'implement:1.1', item, pr: null, sessionID: at, sessions: [], tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+    reportedCost: 0, apiCost, unpriced: 0, quota: { used: { seven_day: 0.1 }, chained: true, last: [{ window: 'seven_day', at: Date.parse(at), utilization, resetsAt: 4102444800 }] },
+  })}\n`;
+
+/** The commands on the given projects, none of them cloned. `cli` doesn't check the exit code. */
+const commandsOn = (projects: Record<string, Project>) => {
+  const { factory, file } = factoryIn();
+  mkdirSync(factory.projects, { recursive: true });
+  Object.entries(projects).forEach(([id, project], i) => {
+    saveProject(factory, id, project);
+    const { costs, state } = projectPaths(factory, id);
+    writeFileSync(costs, agentRun('F01', i + 1, `2026-12-29T1${i}:00:00.000Z`, 0.4 + i / 10));
+    writeFileSync(state, JSON.stringify({ fixAttempts: { 12: 2 }, blocked: null }));
+  });
+  const args = (rest: string[]): string[] => [join(import.meta.dirname, 'factory.ts'), ...rest, '--config', file];
+  return { factory, args, cli: (...rest: string[]) => spawnSync('node', args(rest), { encoding: 'utf8', timeout: 30_000 }) };
+};
+
+const both = { 'film-search': goal, 'learn-language': rewrite };
+const CHANGES = [['run'], ['once'], ['pause', 'film-search'], ['resume'], ['reset', '--confirm', 'rewrite'], ['unblock']];
+
+test('without projects, every command says how to describe one', () => {
+  const { factory, cli } = commandsOn({});
+  [...CHANGES, ['status'], ['costs'], ['watch'], ['status', '--project', 'nope']].forEach((command) => {
+    const r = cli(...command);
+    assert.equal(r.status, 1, command.join(' '));
+    assert.match(r.stderr, /No project yet: describe it in/, command.join(' '));
+  });
+  assert.deepEqual(files(factory.root), {});
+});
+
+test('with one project, commands need no --project', () => {
+  const { factory, cli } = commandsOn({ 'learn-language': rewrite });
+  const paths = projectPaths(factory, 'learn-language');
+  assert.match(cli('status').stdout, /^Project: learn-language\nTarget: o\/learn-language, branch rewrite \(requirements from o\/learn-language@main\)/);
+  const costs = cli('costs').stdout;
+  assert.match(costs, /^Factory cost: \$1\.00/m);
+  assert.doesNotMatch(costs, /By project|learn-language/);
+
+  // Option values are not part of the reason.
+  assert.match(cli('pause', 'new', 'skills').stdout, /^Paused learn-language/m);
+  assert.equal(readCheckpoints(paths).pause?.reason, 'new skills');
+  assert.match(cli('resume').stdout, /^Resumed learn-language/m);
+  assert.equal(readCheckpoints(paths).pause, null);
+  assert.match(cli('unblock').stdout, /^Unblocked learn-language/);
+  assert.deepEqual(loadState(paths.state).fixAttempts, {});
+});
+
+test('with two projects, a command that changes something refuses without --project and lists them', () => {
+  const { factory, cli } = commandsOn(both);
+  const before = files(factory.root);
+  [...CHANGES, ['pause', '--project', 'nope'], ['pause', '--project', '../film-search'], ['status', '--project', 'nope']].forEach((command) => {
+    const r = cli(...command);
+    assert.equal(r.status, 1, command.join(' '));
+    assert.match(r.stderr, /The projects are:\n- film-search\n- learn-language\n/, command.join(' '));
+    assert.deepEqual(files(factory.root), before, command.join(' '));
+  });
+  // A mistyped option doesn't count as left out.
+  assert.equal(cli('pause', '--projcet', 'film-search').status, 1);
+  assert.equal(cli('pause', '--project').status, 1);
+  assert.deepEqual(files(factory.root), before);
+});
+
+test('with two projects, --project changes that one only', () => {
+  const { factory, cli } = commandsOn(both);
+  const [film, language] = Object.keys(both).map((id) => projectPaths(factory, id));
+  const untouched = files(language.work);
+  assert.equal(cli('pause', '--project', 'film-search', 'wait').status, 0);
+  assert.equal(readCheckpoints(film).pause?.reason, 'wait');
+  assert.equal(cli('resume', '--project=film-search').status, 0);
+  assert.equal(readCheckpoints(film).pause, null);
+  assert.equal(cli('unblock', '--project', 'film-search').status, 0);
+  assert.deepEqual(loadState(film.state).fixAttempts, {});
+  assert.deepEqual(files(language.work), untouched);
+
+  // Paused, a cycle ends before it clones.
+  const filmBefore = files(film.work);
+  cli('pause', '--project', 'learn-language');
+  assert.equal(cli('once', '--project', 'learn-language').status, 0);
+  assert.deepEqual(readJournal(language, 2).map((e) => e.event), ['held', 'run-finished']);
+  assert.equal(cli('reset', '--project', 'learn-language', '--confirm', 'rewrite').status, 0);
+  assert.equal(existsSync(language.costs), false);
+  assert.deepEqual(files(film.work), filmBefore);
+
+  const goalRun = cli('once', '--project', 'film-search');
+  assert.equal(goalRun.status, 1);
+  assert.match(goalRun.stderr, /can't run yet/);
+});
+
+test('with two projects, status and costs cover both, or the named one', () => {
+  const { factory, cli } = commandsOn(both);
+  const status = cli('status');
+  assert.equal(status.status, 0, status.stderr);
+  assert.match(status.stdout, /Project: film-search\nTarget: o\/film-tracker, branch factory\/film-search\n[^]*Project: learn-language\nTarget: o\/learn-language/);
+  assert.equal(status.stdout.match(/Factory process: not running/g)?.length, 1);
+  const one = cli('status', '--project', 'film-search').stdout;
+  assert.doesNotMatch(one, /learn-language/);
+  // The quota is shared: the newest reading is the other project's.
+  [status.stdout, one].forEach((out) => assert.match(out, /Subscription quota now: week 50%/));
+
+  const costs = cli('costs').stdout;
+  assert.match(costs, /^Factory cost: \$3\.00/m);
+  assert.match(costs, /By project[^]*learn-language .*\$2\.00[^]*film-search .*\$1\.00[^]*By agent/);
+  // Both have an F01.
+  assert.match(costs, /^film-search F01 .*\$1\.00/m);
+  assert.match(costs, /^learn-language F01 .*\$2\.00/m);
+  assert.match(cli('costs', '--project', 'film-search').stdout, /^Factory cost: \$1\.00/m);
+
+  // One that can't be read doesn't hide the other.
+  writeFileSync(join(factory.projects, 'film-search/project.json'), '{"workflow":"goal"}');
+  const broken = cli('status');
+  assert.equal(broken.status, 1);
+  assert.match(broken.stdout, /Project: film-search\nCan't show its status: [^]*target\.repo is missing[^]*Project: learn-language\nTarget: o\/learn-language/);
+});
+
+test('with two projects, watch follows both and names the project on every line', { timeout: 30_000 }, async () => {
+  const { factory, args } = commandsOn(both);
+  const says = (text: string): string => `${JSON.stringify({ type: 'text', timestamp: 1, sessionID: 's', part: { text } })}\n`;
+  const log = (id: string): string => join(projectPaths(factory, id).logs, 'a.jsonl');
+  Object.keys(both).forEach((id) => {
+    mkdirSync(projectPaths(factory, id).logs);
+    writeFileSync(log(id), says(`hello from ${id}`));
+  });
+  const child = spawn('node', args(['watch']));
+  const seen = { out: '' };
+  try {
+    for await (const chunk of child.stdout) {
+      const first = !seen.out;
+      seen.out += String(chunk);
+      if (first) appendFileSync(log('film-search'), says('more'));
+      if (/more/.test(seen.out)) break;
+    }
+  } finally {
+    child.kill();
+  }
+  assert.match(seen.out, /=== \[film-search\] a\.jsonl\n {2}\[film-search\] .*hello from film-search/);
+  assert.match(seen.out, /\[learn-language\] .*hello from learn-language/);
+  assert.match(seen.out, /\[film-search\] .*more/);
+  assert.equal(seen.out.match(/hello from film-search/g)?.length, 1);
 });
