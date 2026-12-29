@@ -567,3 +567,11 @@ test('the form of a new project starts with the shared defaults', () =>
     const { values } = (await (await call('/api/defaults')).json()) as { values: Record<string, string> };
     assert.deepEqual([values.workflow, values['target.repo'], values['models.author'], values['schedule.windowStart'], values.pauseAfter], ['rewrite', '', '', '', '']);
   }));
+
+test("a project's page gets the stages of its workflow, with their agents", () =>
+  withDashboard({ 'learn-language': rewrite }, async ({ call }) => {
+    const { factory } = (await (await call('/api/projects/learn-language/state')).json()) as { factory: { stages: Record<string, { id: string; agent: string; legacy: boolean }[]> } };
+    assert.deepEqual(factory.stages.bootstrap, [{ id: 'scaffold', agent: 'factory-scaffold', legacy: false }, { id: 'inventory', agent: 'factory-inventory', legacy: true }]);
+    assert.deepEqual(factory.stages.item.map((s) => s.id), ['requirements', 'design', 'implement', 'archive']);
+    assert.deepEqual(factory.stages.item.filter((s) => s.legacy).map((s) => s.agent), ['factory-requirements']);
+  }));

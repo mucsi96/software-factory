@@ -17,8 +17,9 @@ const ITEM = /^- \[( |~|x|-)\] \*\*(F\d+) `([^`]+)` \((new|extend)\)\*\* - (.+)$
 export const changeIdFor = (id: string, capability: string): string =>
   `${id.toLowerCase()}-${capability.replaceAll('/', '-')}`;
 
-export const readBacklog = (target: string): Item[] =>
-  (existsSync(join(target, BACKLOG)) ? readFileSync(join(target, BACKLOG), 'utf8') : '')
+/** The items in `file`, a list in the format of the backlog. */
+export const readBacklog = (target: string, file = BACKLOG): Item[] =>
+  (existsSync(join(target, file)) ? readFileSync(join(target, file), 'utf8') : '')
     .split('\n')
     .map((line) => ITEM.exec(line.trim()))
     .filter((m): m is RegExpExecArray => m !== null)
@@ -57,5 +58,5 @@ export const readTasks = (target: string, changeId: string): Task[] => {
     .map(([, mark, group, n, text]) => ({ id: `${group}.${n}`, group, text, done: mark === 'x' }));
 };
 
-export const nextItem = (target: string): Item | null =>
-  readBacklog(target).find((item) => item.status !== '-' && !isArchived(target, item.changeId)) ?? null;
+export const nextItem = (target: string, file = BACKLOG): Item | null =>
+  readBacklog(target, file).find((item) => item.status !== '-' && !isArchived(target, item.changeId)) ?? null;

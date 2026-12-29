@@ -524,6 +524,7 @@ session list).
 factory.json                  the limit on parallel sessions; defaults for projects: models, prices, budget, schedule, checkpoints, gates per PR kind;
                               and the rewrite (repos, product) that the first run turns into a project
 src/factory.ts                the commands, and a project's cycle: stages, gating, merge or fix
+src/workflows.ts              the stages of a workflow as data, and what comes next on the work branch
 src/supervisor.ts             one loop per project, what each waits for, and how errors stay within one
 src/{config,projects}.ts      the project model: project.json over the defaults, validation, paths
 src/import.ts                 moves the files of earlier versions into their project

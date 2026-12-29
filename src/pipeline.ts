@@ -2,9 +2,8 @@ import { NOTES } from './bottlenecks.ts';
 import type { PrKind } from './config.ts';
 import type { JournalEvent } from './progress.ts';
 import { itemOf } from './pr.ts';
-
-/** The stations of the factory floor: the bootstrap stages, then the four stages of every backlog item. */
-export type Stage = 'scaffold' | 'inventory' | 'requirements' | 'design' | 'implement' | 'archive';
+import type { StageId, Workflow } from './workflows.ts';
+import { REWRITE, stageOfKind } from './workflows.ts';
 
 /** Where the current pull request is: its author session runs, it waits to be gated, it is gated, fixed or merged. */
 export type Step = 'idle' | 'author' | 'opened' | 'gates' | 'fix' | 'merged';
@@ -12,7 +11,8 @@ export type Step = 'idle' | 'author' | 'opened' | 'gates' | 'fix' | 'merged';
 export type GateStatus = 'pending' | 'running' | 'pass' | 'fail' | 'skipped';
 
 export type Pipeline = {
-  stage: Stage | null;
+  /** Its station on the floor: a bootstrap stage, or a stage of the current item. */
+  stage: StageId | null;
   item: string | null;
   task: string | null;
   step: Step;
@@ -23,15 +23,6 @@ export type Pipeline = {
   pr: { number: number; title: string; url: string | null; kind: PrKind | null } | null;
   gates: { id: string; type: 'ci' | 'agent' | 'check'; agent: string | null; status: GateStatus }[];
   fix: { attempt: number; failed: string[] } | null;
-};
-
-const STAGE_OF_KIND: Record<PrKind, Stage> = {
-  scaffold: 'scaffold',
-  inventory: 'inventory',
-  requirements: 'requirements',
-  plan: 'design',
-  step: 'implement',
-  archive: 'archive',
 };
 
 export const GATE_AGENTS: Record<string, string> = {
@@ -57,21 +48,17 @@ const empty: Pipeline = { stage: null, item: null, task: null, step: 'idle', sin
  * whose session runs now) fills in the running gate for journals written before gates were
  * journaled one by one.
  */
-export const pipelineOf = (journal: readonly JournalEvent[], gates: Record<PrKind, string[]>, activeAgent: string | null = null): Pipeline => {
+export const pipelineOf = (journal: readonly JournalEvent[], gates: Record<PrKind, string[]>, activeAgent: string | null = null, workflow: Workflow = REWRITE): Pipeline => {
   const p = journal.reduce<Pipeline>((before, e) => {
     // Any other event ends the wait, also when the factory was stopped during it.
     const s = { ...before, queuedSince: NOTES.has(e.event) ? before.queuedSince : null };
     const at = e.at;
     const pr = typeof e.pr === 'number' ? e.pr : null;
+    const stage = workflow.item.find((i) => i.id === e.event);
+    if (stage) return { ...empty, stage: stage.id, item: String(e.item), task: e.task === undefined ? null : String(e.task), step: 'author', since: at };
     switch (e.event) {
       case 'bootstrap':
-        return { ...empty, stage: e.stage as Stage, item: 'bootstrap', step: 'author', since: at };
-      case 'requirements':
-      case 'design':
-      case 'archive':
-        return { ...empty, stage: e.event, item: String(e.item), step: 'author', since: at };
-      case 'implement':
-        return { ...empty, stage: 'implement', item: String(e.item), task: String(e.task), step: 'author', since: at };
+        return { ...empty, stage: e.stage as StageId, item: 'bootstrap', step: 'author', since: at };
       case 'pr-opened':
         return { ...s, step: 'opened', since: at, pr: { number: pr ?? 0, title: String(e.title ?? ''), url: null, kind: null } };
       case 'no-pr':
@@ -82,7 +69,7 @@ export const pipelineOf = (journal: readonly JournalEvent[], gates: Record<PrKin
         const samePr = s.pr?.number === pr;
         return {
           ...s,
-          stage: STAGE_OF_KIND[kind] ?? s.stage,
+          stage: stageOfKind(workflow, kind)?.id ?? s.stage,
           item: itemOf(title) ?? s.item,
           step: 'gates',
           since: at,

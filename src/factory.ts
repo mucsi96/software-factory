@@ -1,7 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { isActive, isPlanned, nextItem, readTasks } from './backlog.ts';
-import { BOOTSTRAP, lockedPid, readJournal, readProgress } from './progress.ts';
+import { lockedPid, readJournal, readProgress } from './progress.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
 import { createInterface } from 'node:readline/promises';
@@ -20,13 +19,14 @@ import { describeEvent, runAgent } from './opencode.ts';
 import { allEntries, costReport, itemCost, quotaNow, readLedger, sumQuota, usd } from './costs.ts';
 import type { CostMeta } from './costs.ts';
 import { percent, windowLabel } from './quota.ts';
-import { LEGACY_AWARE, itemOf, prKind } from './pr.ts';
+import { itemOf, prKind } from './pr.ts';
 import { sessionSlots } from './slots.ts';
 import type { State } from './state.ts';
 import { journal, journalPause, loadState, saveState } from './state.ts';
 import type { Ctx, Outcome } from './supervisor.ts';
 import { cycleSafely, hold, openCtx, projectLoop, stop, supervise } from './supervisor.ts';
 import { serveUi } from './ui.ts';
+import { nextStage, stageOfKind, workflowOf } from './workflows.ts';
 import { duration, factoryRuntime, readRuntime, runningTime, runtimeTracker, startFactoryRuntime } from './runtime.ts';
 
 const branchRule = (branch: string): string =>
@@ -119,7 +119,7 @@ const fixPr = async (ctx: Ctx, pr: Pr, kind: PrKind, findings: string, failed: s
   mkdirSync(paths.out, { recursive: true });
   writeFileSync(join(paths.out, 'findings.md'), findings);
   journal(paths.state, 'fixing', { pr: pr.number, title: pr.title, attempt: attempts + 1, failed });
-  const legacy = LEGACY_AWARE.has(kind);
+  const legacy = stageOfKind(workflowOf(config), kind)?.legacy ?? false;
   await session(
     ctx,
     legacy ? 'factory-requirements-fix' : 'factory-fix',
@@ -158,6 +158,7 @@ const installFactoryFiles = (ctx: Ctx): void => {
 const cycle = async (ctx: Ctx): Promise<Outcome> => {
   const { config, paths } = ctx;
   const repo = config.target.repo;
+  const workflow = workflowOf(config);
 
   // Before anything else touches the target: without its own .git, git would act on the factory's checkout around it.
   if (!ctx.prepared || !hasClones(paths)) {
@@ -192,43 +193,15 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   }
 
   // Checkpoints are reached when a PR merges, so they are checked once no PR is open.
-  const checkpoint = currentHold(config, paths, readProgress(paths.target, branch));
+  const checkpoint = currentHold(config, paths, readProgress(paths.target, branch, workflow));
   if (checkpoint) return hold(ctx, checkpoint);
 
-  const stage = BOOTSTRAP.find((s) => !s.done(paths.target));
-  if (stage) {
-    journal(paths.state, 'bootstrap', { stage: stage.id });
-    await session(ctx, stage.agent, 'author', `factory bootstrap ${stage.id}`, { stage: `bootstrap:${stage.id}`, item: 'bootstrap', pr: null }, `Run the bootstrap stage \`${stage.id}\`. Open the pull request titled \`factory-bootstrap - ${stage.id}\`, then stop.`, { legacy: stage.legacy });
-    return expectPr(ctx, `factory-bootstrap - ${stage.id}`, stage.id);
-  }
-
-  const item = nextItem(paths.target);
-  if (!item) return 'done';
-  const header = `Backlog item **${item.id} \`${item.capability}\` (${item.kind})** - ${item.title}. Change name: \`${item.changeId}\`.`;
-
-  if (!isActive(paths.target, item.changeId)) {
-    journal(paths.state, 'requirements', { item: item.id });
-    await session(ctx, 'factory-requirements', 'author', `factory requirements ${item.id}`, { stage: 'requirements', item: item.id, pr: null }, `${header}\nWrite its requirements (proposal and specs), open the requirements pull request, then stop.`, { legacy: true });
-    return expectPr(ctx, `${item.changeId} - requirements`, `requirements:${item.id}`);
-  }
-
-  if (!isPlanned(paths.target, item.changeId)) {
-    journal(paths.state, 'design', { item: item.id });
-    await session(ctx, 'factory-design', 'author', `factory design ${item.id}`, { stage: 'design', item: item.id, pr: null }, `${header}\nIts requirements are merged in \`openspec/changes/${item.changeId}/\`. Design it and break it into tasks, open its plan pull request, then stop.`, { legacy: false });
-    return expectPr(ctx, `${item.changeId} - plan`, `design:${item.id}`);
-  }
-
-  const next = readTasks(paths.target, item.changeId).find((t) => !t.done);
-  if (next) {
-    journal(paths.state, 'implement', { item: item.id, task: next.id });
-    rmSync(join(paths.out, 'screenshots'), { recursive: true, force: true });
-    await session(ctx, 'factory-implement', 'implement', `factory ${item.id} ${next.id}`, { stage: `implement:${next.id}`, item: item.id, pr: null }, `${header}\nImplement the next step (first unchecked checkbox: ${next.id} ${next.text}), open its pull request, then stop.`, { legacy: false });
-    return expectPr(ctx, `${item.changeId} - ${next.id}`, `step:${item.id}:${next.id}`);
-  }
-
-  journal(paths.state, 'archive', { item: item.id });
-  await session(ctx, 'factory-archive', 'author', `factory archive ${item.id}`, { stage: 'archive', item: item.id, pr: null }, `${header}\nAll tasks are done. Archive the change, mark the backlog item done, open the archive pull request, then stop.`, { legacy: false });
-  return expectPr(ctx, `${item.changeId} - archive`, `archive:${item.id}`);
+  const next = nextStage(workflow, paths.target);
+  if (!next) return 'done';
+  journal(paths.state, next.event.name, next.event.data);
+  if (next.stage.id === 'implement') rmSync(join(paths.out, 'screenshots'), { recursive: true, force: true });
+  await session(ctx, next.stage.agent, next.stage.role, next.title, next.meta, next.prompt, { legacy: next.stage.legacy });
+  return expectPr(ctx, next.pr, next.key);
 };
 
 const withLock = async <T>({ root, lock }: Factory, fn: () => Promise<T>): Promise<T> => {
@@ -254,7 +227,7 @@ const status = ({ config, paths, state }: Opened): void => {
     console.log('Not started yet: run `npm run factory -- run`.');
     return;
   }
-  const progress = readProgress(paths.target, branch);
+  const progress = readProgress(paths.target, branch, workflowOf(config));
   const held = currentHold(config, paths, progress);
   console.log(`Bootstrap: ${progress.bootstrap.map((s) => `${s.id} ${s.done ? 'done' : 'todo'}`).join(', ')}`);
   console.log(`Backlog: ${progress.items.filter((i) => i.done).length}/${progress.items.length} increments done`);

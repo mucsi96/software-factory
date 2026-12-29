@@ -362,17 +362,20 @@ const when = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'n
 const dur = (ms) => { const m = Math.floor(ms / 60000), h = Math.floor(m / 60); return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : m >= 60 ? `${h}h ${m % 60}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; };
 const tokens = (t) => t ? `${((t.input + t.cacheWrite) / 1e6).toFixed(2)}M in · ${((t.output + t.reasoning) / 1e6).toFixed(2)}M out · ${(t.cacheRead / 1e6).toFixed(2)}M cached` : '';
 
-/* The stations of the floor: what each stage does and which agent works there. */
+/* How the stations of the floor look. Which ones a project has, and who works there, comes from the factory. */
 const STAGES = {
-  scaffold: { ico: '🏗️', name: 'Scaffold', sub: 'walking skeleton', agent: 'factory-scaffold' },
-  inventory: { ico: '📋', name: 'Inventory', sub: 'the backlog', agent: 'factory-inventory', legacy: true },
-  requirements: { ico: '📜', name: 'Requirements', sub: 'proposal + specs', agent: 'factory-requirements', legacy: true },
-  design: { ico: '📐', name: 'Design', sub: 'design + tasks', agent: 'factory-design' },
-  implement: { ico: '🛠️', name: 'Implement', sub: 'one step per PR', agent: 'factory-implement' },
-  archive: { ico: '📦', name: 'Archive', sub: 'close the change', agent: 'factory-archive' },
+  scaffold: { ico: '🏗️', name: 'Scaffold', sub: 'walking skeleton' },
+  inventory: { ico: '📋', name: 'Inventory', sub: 'the backlog' },
+  requirements: { ico: '📜', name: 'Requirements', sub: 'proposal + specs' },
+  design: { ico: '📐', name: 'Design', sub: 'design + tasks' },
+  implement: { ico: '🛠️', name: 'Implement', sub: 'one step per PR' },
+  archive: { ico: '📦', name: 'Archive', sub: 'close the change' },
 };
-const BOOT = ['scaffold', 'inventory'];
-const ITEM_STAGES = ['requirements', 'design', 'implement', 'archive'];
+/* The stages for a factory process that is older than this page and doesn't send them. */
+const FORMER_STAGES = {
+  bootstrap: [{ id: 'scaffold', agent: 'factory-scaffold' }, { id: 'inventory', agent: 'factory-inventory', legacy: true }],
+  item: [{ id: 'requirements', agent: 'factory-requirements', legacy: true }, { id: 'design', agent: 'factory-design' }, { id: 'implement', agent: 'factory-implement' }, { id: 'archive', agent: 'factory-archive' }],
+};
 const GATE_NAMES = { ci: 'CI', comments: 'comments', 'deploy-guard': 'deploy-guard', 'test-guard': 'test-guard', 'leak-guard': 'leak-guard', 'openspec-validate': 'openspec', requirements: 'requirements review', plan: 'plan review', review: 'code review', acceptance: 'acceptance' };
 const PHASE_TEXT = { working: '● working', paused: '⏸ paused', held: '✋ held', blocked: '⛔ blocked', stopped: '■ stopped', done: '✓ done' };
 
@@ -492,7 +495,8 @@ function renderFloor(s) {
 
   // Which item and which stage. Before the first event, fall back to the merged progress.
   const bootstrapping = p.item === 'bootstrap' || (prog && prog.bootstrap.some((b) => !b.done) && !p.stage);
-  const stages = bootstrapping ? BOOT : ITEM_STAGES;
+  const all = f.stages ?? FORMER_STAGES;
+  const stages = bootstrapping ? all.bootstrap : all.item;
   const item = !bootstrapping && prog ? (prog.items.find((i) => i.id === p.item) ?? prog.current?.item) : null;
   $('floor-what').innerHTML = bootstrapping
     ? 'Bootstrap <span class="muted">· set up the new application and its backlog</span>'
@@ -506,34 +510,33 @@ function renderFloor(s) {
   }
 
   // Lane 1: the stages of the item.
-  const curStage = stages.indexOf(p.stage);
+  const curStage = stages.findIndex((x) => x.id === p.stage);
   const tasks = prog?.current && (!item || prog.current.item.id === item.id) ? prog.current.tasks : [];
   const doneTasks = tasks.filter((t) => t.done).length;
   const stageState = (i) => {
     if (bootstrapping && prog) {
-      const b = prog.bootstrap.find((x) => x.id === stages[i]);
+      const b = prog.bootstrap.find((x) => x.id === stages[i].id);
       if (i === curStage) return p.step === 'merged' ? 'done' : 'active';
       return b?.done ? 'done' : 'todo';
     }
     if (curStage < 0) return 'todo';
-    return i < curStage ? 'done' : i === curStage ? (p.step === 'merged' && stages[i] !== 'implement' ? 'done' : 'active') : 'todo';
+    return i < curStage ? 'done' : i === curStage ? (p.step === 'merged' && stages[i].id !== 'implement' ? 'done' : 'active') : 'todo';
   };
   $('stage-label').textContent = bootstrapping ? 'Bootstrap stages' : 'Stages of this backlog item';
-  $('stages').innerHTML = stages.map((id, i) => {
+  $('stages').innerHTML = stages.map(({ id, legacy }, i) => {
     const st = STAGES[id], state = stageState(i);
     const sub = id === 'implement' && tasks.length ? `step ${esc(p.task ?? tasks.find((t) => !t.done)?.id ?? '')} · ${doneTasks}/${tasks.length} done` : st.sub;
     const meter = id === 'implement' && tasks.length ? `<div class="meter"><i style="width:${(doneTasks / tasks.length) * 100}%"></i></div>` : '';
     const prev = i === 0 ? '' : link(state === 'active' && working ? 'flow' : state !== 'todo' ? 'done' : '');
-    return `${prev}<div class="node stage ${state}">${st.legacy ? '<span class="tag" title="This stage reads the legacy application">sees legacy</span>' : ''}<span class="ico">${st.ico}</span><div class="name">${st.name}</div><div class="sub">${sub}</div>${meter}</div>`;
+    return `${prev}<div class="node stage ${state}">${legacy ? '<span class="tag" title="This stage reads the legacy application">sees legacy</span>' : ''}<span class="ico">${st.ico}</span><div class="name">${st.name}</div><div class="sub">${sub}</div>${meter}</div>`;
   }).join('') + (bootstrapping ? '' : link(p.stage === 'archive' && p.step === 'merged' ? 'flow ok' : '') + `<div class="node stage ${p.stage === 'archive' && p.step === 'merged' ? 'merged' : 'todo'}"><span class="ico">🏁</span><div class="name">Item done</div><div class="sub">next backlog item</div></div>`);
 
   // Lane 2: the current pull request, from its author session through the gates to the merge.
   const step = p.step;
-  const stageInfo = STAGES[p.stage] ?? null;
   const isFix = step === 'fix';
   const agentHere = (agents) => a && agents.includes(a.agent) ? worker(a.agent, s) : '';
   const queueHere = (here) => queued && here ? '<div class="worker waits">waiting for a free session</div>' : '';
-  const authorAgent = stageInfo?.agent ?? 'agent';
+  const authorAgent = [...all.bootstrap, ...all.item].find((x) => x.id === p.stage)?.agent ?? 'agent';
   const authorState = step === 'author' ? 'active' : ['opened', 'gates', 'fix', 'merged'].includes(step) ? 'done' : 'todo';
   const prState = step === 'opened' ? 'active' : ['gates', 'fix', 'merged'].includes(step) ? 'done' : 'todo';
   const anyFail = p.gates.some((g) => g.status === 'fail');
