@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -13,6 +13,7 @@ import type { Overview, ProjectSummary } from './overview.ts';
 import { readJournal } from './progress.ts';
 import { journalPause } from './state.ts';
 import { projectPaths, saveProject } from './projects.ts';
+import { accessToken } from './token.ts';
 import { uiServer } from './ui.ts';
 
 const defaults = {
@@ -44,7 +45,7 @@ const cost = (sessionID: string, apiCost: number): CostEntry => ({
 /** Runs `fn` against the dashboard of the given projects, in a temporary directory and on a free port. */
 const withDashboard = async (
   projects: Record<string, Project>,
-  fn: (d: { factory: ReturnType<typeof loadFactory>; call: (path: string, init?: RequestInit) => Promise<Response>; raw: (path: string) => Promise<number> }) => Promise<void>,
+  fn: (d: { factory: ReturnType<typeof loadFactory>; token: string; call: (path: string, init?: RequestInit) => Promise<Response>; raw: (path: string) => Promise<number> }) => Promise<void>,
   works?: (id: string) => boolean,
 ): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-ui-'));
@@ -59,12 +60,15 @@ const withDashboard = async (
     writeFileSync(join(paths.work, 'journal.jsonl'), `${JSON.stringify({ at: '2026-12-29T10:00:00.000Z', event: 'implement', item: `${id}-item` })}\n`);
     writeFileSync(paths.costs, `${JSON.stringify(cost(id, i + 1))}\n`);
   });
-  const server = uiServer(factory, works);
+  mkdirSync(factory.root, { recursive: true });
+  const token = accessToken(factory);
+  const server = uiServer(factory, token, works);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   try {
     await fn({
       factory,
+      token,
       call: (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init),
       // Sends the path as it is; `fetch` would resolve `..` before sending.
       raw: (path) => new Promise((resolve, reject) => request({ port, host: '127.0.0.1', path }, (res) => resolve(res.resume().statusCode ?? 0)).on('error', reject).end()),
@@ -78,6 +82,7 @@ const withDashboard = async (
 
 const two = { 'film-search': goal, 'learn-language': rewrite };
 const change = { method: 'POST', headers: { 'x-factory': '1' } };
+const changeWith = (token: string) => ({ method: 'POST', headers: { 'x-factory': '1', 'x-factory-token': token } });
 
 test('the project list names every project, also one added later or with an unusable file', () =>
   withDashboard(two, async ({ factory, call }) => {
@@ -227,16 +232,67 @@ test('pause and resume act on one project, and only with the header', () =>
     assert.equal(paused('learn-language'), false);
   }));
 
+test('starting over without the access token, or with a wrong one, changes nothing', () =>
+  withDashboard(two, async ({ factory, token, call }) => {
+    const { work, costs } = projectPaths(factory, 'learn-language');
+    const before = readFileSync(join(work, 'journal.jsonl'), 'utf8');
+    const wrong = [change, changeWith(''), changeWith('wrong'), changeWith(token.slice(0, -1)), changeWith(`${token}x`), changeWith(token.toLowerCase())];
+    for (const request of wrong) {
+      const r = await call('/api/projects/learn-language/reset?confirm=rewrite', request);
+      assert.equal(r.status, 401);
+      assert.match(await r.text(), /needs the access token/);
+    }
+    // Neither in the address, nor without the header that keeps other websites out.
+    assert.equal((await call(`/api/projects/learn-language/reset?confirm=rewrite&token=${token}`, change)).status, 401);
+    assert.equal((await call('/api/projects/learn-language/reset?confirm=rewrite', { method: 'POST', headers: { 'x-factory-token': token } })).status, 403);
+    assert.equal(readFileSync(join(work, 'journal.jsonl'), 'utf8'), before);
+    assert.equal(existsSync(costs), true);
+    assert.equal(existsSync(join(work, 'archive')), false);
+  }));
+
+test('the access token is in no response and no journal', () =>
+  withDashboard(two, async ({ factory, token, call }) => {
+    const base = '/api/projects/learn-language';
+    const requests: [string, RequestInit?][] = [
+      ['/'], ['/api/projects'], [`${base}/state`], [`${base}/logs`], [`${base}/reset-plan`], [`${base}/feed?file=${logOf('learn-language')}`], [`${base}/feed?file=../../dashboard-token`],
+      [`${base}/pause`, changeWith(token)], [`${base}/resume`, changeWith(token)], [`${base}/reset?confirm=rewrite`, change],
+      [`${base}/reset?confirm=main`, changeWith(token)], [`${base}/reset?confirm=rewrite`, changeWith(token)], [`${base}/state`],
+    ];
+    for (const [path, init] of requests) {
+      const r = await call(path, init);
+      assert.equal(`${JSON.stringify([...r.headers])}${await r.text()}`.includes(token), false, path);
+    }
+    assert.deepEqual(readJournal(projectPaths(factory, 'learn-language'), 10).map((e) => e.event), ['reset']);
+    assert.equal(JSON.stringify(readJournal(projectPaths(factory, 'learn-language'), 10)).includes(token), false);
+  }));
+
+test('the access token is random, private and kept over restarts; an unusable file gets a new one', () =>
+  withDashboard({}, async ({ factory, token }) => {
+    assert.equal(Buffer.from(token, 'base64url').length, 32);
+    const mode = () => statSync(factory.token).mode & 0o777;
+    assert.equal(mode(), 0o600);
+    chmodSync(factory.token, 0o644);
+    assert.equal(accessToken(factory), token);
+    assert.equal(mode(), 0o600);
+
+    writeFileSync(factory.token, '\n');
+    const renewed = accessToken(factory);
+    assert.match(renewed, /^[\w-]{43}$/);
+    assert.notEqual(renewed, token);
+    assert.equal(accessToken(factory), renewed);
+    assert.equal(mode(), 0o600);
+  }));
+
 test('starting over needs the branch name and archives one project only', () =>
-  withDashboard(two, async ({ factory, call }) => {
+  withDashboard(two, async ({ factory, token, call }) => {
     const plan = (await (await call('/api/projects/learn-language/reset-plan')).json()) as { branch: string; text: string };
     assert.equal(plan.branch, 'rewrite');
-    const refused = await call('/api/projects/learn-language/reset?confirm=main', change);
+    const refused = await call('/api/projects/learn-language/reset?confirm=main', changeWith(token));
     assert.equal(refused.status, 409);
     assert.match(await refused.text(), /type the branch name `rewrite`/);
     assert.equal(existsSync(projectPaths(factory, 'learn-language').costs), true);
 
-    const done = await call('/api/projects/learn-language/reset?confirm=rewrite', change);
+    const done = await call('/api/projects/learn-language/reset?confirm=rewrite', changeWith(token));
     assert.equal(done.status, 200);
     const { archive } = (await done.json()) as { archive: string };
     assert.match(readFileSync(join(archive, 'costs.jsonl'), 'utf8'), /learn-language/);

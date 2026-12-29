@@ -19,6 +19,7 @@ import { loadState } from './state.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
 import { factoryRuntime, readRuntime, runningTime } from './runtime.ts';
+import { accessToken, isToken } from './token.ts';
 
 /** Caches a slow lookup (git, GitHub, OpenCode API) for a while, keeping the last good value on errors. */
 const cached = <T>(ms: number, fn: () => T): (() => T | null) => {
@@ -78,7 +79,7 @@ const slimRun = (e: CostEntry) => ({
   durationMs: e.durationMs,
 });
 
-// All interfaces, so a browser on the LAN can open it directly. There is no login: keep the port firewalled to the LAN.
+// All interfaces, so a browser on the LAN can open it directly. Viewing, pausing and resuming need no login: keep the port firewalled to the LAN.
 const HOST = '0.0.0.0';
 const PORT = 4545;
 
@@ -87,6 +88,9 @@ type Reply = { status: number; type: string; body: string };
 const json = (value: unknown): Reply => ({ status: 200, type: 'application/json', body: JSON.stringify(value) });
 const text = (status: number, body: string): Reply => ({ status, type: 'text/plain', body });
 const NOT_FOUND = text(404, 'Not found');
+
+/** The changes that need the access token. Pausing and resuming don't: they only decide when agents work, not on what. */
+const NEEDS_TOKEN = new Set(['reset']);
 
 /** Answers the requests below /api/projects/<id>/. */
 type Answer = (method: string | undefined, action: string, query: URLSearchParams) => Reply;
@@ -242,9 +246,9 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
 
 /**
  * The dashboard of all projects, not listening yet. Projects are looked up per request, so new ones
- * appear without a restart. `works`: whether the running factory works on a project (not if it was started for another one).
+ * appear without a restart. `token`: what a request must know to change a project. `works`: whether the running factory works on a project (not if it was started for another one).
  */
-export const uiServer = (factory: Factory, works: (id: string) => boolean = () => true): Server => {
+export const uiServer = (factory: Factory, token: string, works: (id: string) => boolean = () => true): Server => {
   const apis = new Map<string, { key: string; api: Api }>();
   /** Keeps a project's API, with its cached lookups, until its configuration changes. */
   const apiOf = (id: string): Api => {
@@ -276,6 +280,9 @@ export const uiServer = (factory: Factory, works: (id: string) => boolean = () =
     // so other websites open in the browser can't pause, resume or reset a project.
     if (req.method === 'POST' && req.headers['x-factory'] !== '1') return text(403, 'Forbidden');
     if (!projectIds(factory).includes(id)) return text(404, 'No such project');
+    if (req.method === 'POST' && NEEDS_TOKEN.has(action) && !isToken(req.headers['x-factory-token'], token)) {
+      return text(401, 'This change needs the access token that the factory prints in its terminal when it starts.');
+    }
     return apiOf(id).answer(req.method, action, url.searchParams);
   };
 
@@ -295,7 +302,9 @@ export const uiServer = (factory: Factory, works: (id: string) => boolean = () =
 };
 
 export const serveUi = (factory: Factory, works?: (id: string) => boolean): void => {
-  uiServer(factory, works)
+  const token = accessToken(factory);
+  console.log(`[factory] access token for changes on the dashboard: ${token}`);
+  uiServer(factory, token, works)
     .on('error', (e) => console.warn(`[factory] dashboard not started on ${HOST}:${PORT}: ${e.message}`))
     .listen(PORT, HOST, () => console.log(`[factory] dashboard on http://${HOST}:${PORT}`));
 };

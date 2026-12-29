@@ -292,8 +292,12 @@ test('a rewrite alone gets the firewall, and nothing about other projects', () =
   assert.equal(rules['learn-language'].some((r) => r.resource.includes('projects/')), false);
 });
 
-test('a goal project alone has no denies: it can read its default branch', () => {
-  assert.deepEqual(permissionsOf({ 'film-search': goal }).rules['film-search'], []);
+test('a goal project alone is only kept from the access token: it can read its default branch', () => {
+  const { factory, rules, denied } = permissionsOf({ 'film-search': goal });
+  assert.deepEqual(rules['film-search'].filter((r) => r.resource !== '*dashboard-token*'), []);
+  assert.equal(denied('film-search', 'read', factory.token), true);
+  ['cat ../../../dashboard-token', `cat ${factory.token}`].forEach((command) => assert.equal(denied('film-search', 'shell', command), true, command));
+  assert.equal(denied('film-search', 'shell', 'git show origin/main:README.md'), false);
 });
 
 test('side by side, every project is kept out of the others, and only the rewrite is behind the firewall', () => {
@@ -341,7 +345,10 @@ test('the permissions follow the projects and the edited firewall at the next cy
   const text = readFileSync(join(paths.work, 'opencode.jsonc'), 'utf8');
   assert.deepEqual(JSON.parse(text.slice(text.indexOf('\n'))), {
     $schema: 'https://opencode.ai/config.json',
-    permissions: [{ action: 'shell', resource: 'x // y, ]', effect: 'deny' }],
+    permissions: [
+      { action: 'shell', resource: 'x // y, ]', effect: 'deny' },
+      ...['read', 'edit', 'glob', 'shell'].map((action) => ({ action, resource: '*dashboard-token*', effect: 'deny' })),
+    ],
   });
   assert.equal(existsSync(join(paths.work, 'opencode.jsonc.tmp')), false);
 });
@@ -647,6 +654,10 @@ test('run needs no project, names projects in its output, keeps running and stop
     });
     await until(() => /\[learn-language\] held/.test(seen.out) && /\[film-search\] paused .*can't run yet/.test(seen.out));
     assert.equal(child.exitCode, null);
+    // The access token is for this terminal only.
+    const token = readFileSync(factory.token, 'utf8').trim();
+    assert.ok(seen.out.includes(`access token for changes on the dashboard: ${token}\n`));
+    Object.keys(both).forEach((id) => assert.equal(JSON.stringify(files(projectPaths(factory, id).work)).includes(token), false, id));
     assert.match(cli('status').stdout, /Factory process: running[^]*Factory running time: /);
     assert.match(cli('costs').stdout, /Factory running time of film-search: [^]*Factory running time in total: /);
   } finally {

@@ -42,6 +42,14 @@
   .menu small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
   .banner h3 { margin: 0 0 6px; font-size: 15px; }
   .banner pre { white-space: pre-wrap; max-height: 220px; overflow: auto; background: #0008; padding: 8px; border-radius: 6px; font: 12px var(--mono); }
+  dialog { width: min(440px, calc(100vw - 32px)); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
+  dialog::backdrop { background: #000a; }
+  dialog h2 { margin: 0 0 8px; font-size: 16px; } dialog p { margin: 0 0 12px; }
+  dialog label { display: block; font-weight: 600; margin-bottom: 4px; }
+  dialog input { width: 100%; background: #0b0d11; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 13px var(--mono); }
+  dialog .problem { color: var(--bad); margin: 8px 0 0; }
+  dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; } dialog .buttons button { padding: 6px 14px; }
+  dialog button[type="submit"] { background: #1f6feb; border-color: #1f6feb; color: #fff; }
   .muted { color: var(--muted); }
   details.log > summary { cursor: pointer; margin: 0; list-style: none; display: flex; align-items: center; gap: 8px; }
   details.log > summary::before { content: '▸'; transition: transform .15s; }
@@ -305,6 +313,16 @@
     </section>
   </div>
 </main>
+<dialog id="token-dialog" aria-labelledby="token-title">
+  <form id="token-form">
+    <h2 id="token-title">Access token needed</h2>
+    <p>This change needs the token the factory prints in its terminal when it starts. It is also in <code>work/dashboard-token</code>. This browser then remembers it.</p>
+    <label for="token">Access token</label>
+    <input id="token" type="password" required autocomplete="off" spellcheck="false" aria-describedby="token-problem">
+    <p id="token-problem" class="problem" role="alert" hidden>That token is wrong. Copy it again from the terminal.</p>
+    <div class="buttons"><button type="button" id="token-cancel">Cancel</button><button type="submit">Continue</button></div>
+  </form>
+</dialog>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -338,6 +356,38 @@ let lastActionKey = null;
 const projectInAddress = () => /^#\/projects\/([a-z0-9-]+)$/.exec(location.hash)?.[1] ?? null;
 let project = projectInAddress();
 const post = (action) => fetch(`/api/projects/${project}/${action}`, { method: 'POST', headers: { 'x-factory': '1' } });
+
+const TOKEN_KEY = 'factory-token';
+
+/** Asks for the access token. Null when the owner cancels. */
+function askToken(wrong) {
+  const dialog = $('token-dialog');
+  $('token').value = '';
+  $('token-problem').hidden = !wrong;
+  dialog.showModal();
+  return new Promise((resolve) => {
+    let given = null;
+    $('token-form').onsubmit = (e) => { e.preventDefault(); given = $('token').value.trim(); dialog.close(); };
+    $('token-cancel').onclick = () => dialog.close();
+    dialog.onclose = () => { $('token').value = ''; resolve(given); };
+  });
+}
+
+/** Sends a change that needs the access token, asking for it until it is right. Null when the owner cancels. */
+async function change(path) {
+  let token = localStorage.getItem(TOKEN_KEY) ?? '';
+  for (let asked = false; ; asked = true) {
+    // Encoded, because a header can't hold every character that can be typed; a real token stays as it is.
+    const r = await fetch(path, { method: 'POST', headers: { 'x-factory': '1', 'x-factory-token': encodeURIComponent(token) } });
+    if (r.status !== 401) {
+      if (token) localStorage.setItem(TOKEN_KEY, token);
+      return r;
+    }
+    localStorage.removeItem(TOKEN_KEY);
+    token = await askToken(asked);
+    if (token === null) return null;
+  }
+}
 
 const RESTART = `<h2>Restart the factory</h2>
   <p>This page is newer than the running factory process, which doesn't know its requests yet. In the factory's terminal (<code>tmux attach -t factory</code>), press <code>Ctrl+C</code> and start it again:</p>
@@ -771,13 +821,16 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) togg
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('menu-items').hidden) { toggleMenu(false); $('menu').focus(); } });
 $('start-over').addEventListener('click', async () => {
   toggleMenu(false);
+  // Asking for the token takes a while, in which the address can change.
+  const id = project;
   const plan = await get('reset-plan');
   if (!plan) return;
   if (plan.blocker) return alert(plan.blocker);
   const typed = prompt(`${plan.text}\n\nThis can't be undone on GitHub. Type the branch name (${plan.branch}) to start over:`);
   if (typed === null) return;
   if (typed.trim() !== plan.branch) return alert('Not confirmed; nothing changed.');
-  const r = await post(`reset?confirm=${encodeURIComponent(typed.trim())}`);
+  const r = await change(`/api/projects/${id}/reset?confirm=${encodeURIComponent(typed.trim())}`);
+  if (!r) return alert('No access token given; nothing changed.');
   alert(r.ok ? `Reset. The old history is in ${(await r.json()).archive}.` : `Start over failed: ${await r.text()}`);
   refresh();
 });

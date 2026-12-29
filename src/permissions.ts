@@ -37,10 +37,13 @@ const denyProject = (projects: string, id: string): Rule[] => {
   ];
 };
 
+/** With the dashboard's access token, a session could change what the factory works on. */
+const DENY_TOKEN: Rule[] = ['read', 'edit', 'glob', 'shell'].map((action) => ({ action, resource: '*dashboard-token*', effect: 'deny' }));
+
 /**
  * Writes the permissions that bind the sessions in this project's clone, and only those: OpenCode
  * reads configuration from the parent directories of a session's checkout. Every other project's
- * directory is denied. A rewrite also gets the information firewall; a goal project must not, because
+ * directory is denied, and so is the dashboard's access token. A rewrite also gets the information firewall; a goal project must not, because
  * its agents work with their repository's default branch.
  */
 export const installPermissions = ({ id, workflow }: Pick<Config, 'id' | 'workflow'>, paths: Pick<Paths, 'factory' | 'work'>): void => {
@@ -55,7 +58,7 @@ export const installPermissions = ({ id, workflow }: Pick<Config, 'id' | 'workfl
     workflow === 'rewrite'
       ? (parseJsonc(readFileSync(join(paths.factory, 'templates/firewall.opencode.jsonc'), 'utf8')) as { permissions: Rule[] }).permissions
       : [];
-  const permissions = [...firewall, ...others.flatMap((other) => denyProject(projects, other))];
+  const permissions = [...firewall, ...DENY_TOKEN, ...others.flatMap((other) => denyProject(projects, other))];
   const file = join(paths.work, 'opencode.jsonc');
   // OpenCode reloads this file when it changes, so running sessions must never see half of it.
   writeFileSync(
