@@ -308,6 +308,7 @@ test('starting over archives the history, zeroes state, cost and running time, a
   const work = mkdtempSync(join(tmpdir(), 'factory-reset-'));
   const p = {
     work,
+    lock: join(work, '.lock'),
     target: join(work, 'target'),
     logs: join(work, 'logs'),
     out: join(work, 'target/.factory/out'),

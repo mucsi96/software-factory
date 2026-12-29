@@ -4,7 +4,7 @@ skillsScope: project
 context: |
   This is the software factory's own OpenSpec project: changes to the orchestrator, gates, agents
   and dashboard. The product the factory builds has a separate OpenSpec project in its repository
-  (checked out in work/target/), whose config comes from templates/openspec-config.yaml. Never plan
+  (checked out in work/projects/<id>/factory-<id>/), whose config comes from templates/openspec-config.yaml. Never plan
   the product's changes here, and never edit work/.
   A factory run may be active in this checkout. It picks up edits to .opencode/, gates/ and
   templates/ without a restart, so tasks touching them must leave a running factory working.

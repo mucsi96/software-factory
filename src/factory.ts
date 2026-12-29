@@ -5,8 +5,10 @@ import { BOOTSTRAP, lockedPid, readJournal, readProgress } from './progress.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
 import { createInterface } from 'node:readline/promises';
-import type { Config, Paths, PrKind } from './config.ts';
-import { loadConfig } from './config.ts';
+import type { Config, Factory, Paths, PrKind, RewriteConfig } from './config.ts';
+import { loadFactory } from './config.ts';
+import { hasOldLayout, importInstallation } from './import.ts';
+import { loadProject, projectIds } from './projects.ts';
 import { checkoutPr, ensureBranch, exposeLegacy, prepareWorkspace, syncBranch } from './git.ts';
 import type { Pr } from './github.ts';
 import { block, comment, merge, openPrs, prState, mergeable, retarget } from './github.ts';
@@ -23,8 +25,7 @@ import { duration, readRuntime, totalRuntime, trackRuntime } from './runtime.ts'
 
 type Outcome = 'continue' | 'blocked' | 'held' | 'done';
 
-type Ctx = { config: Config; paths: Paths; state: State; configFile: string };
-
+type Ctx = { config: RewriteConfig; paths: Paths; state: State };
 
 const branchRule = (branch: string): string =>
   `All work happens on the branch \`${branch}\`. Create your branch from \`origin/${branch}\` and open pull requests against it (\`gh pr create --base ${branch}\`). Never commit to, push to or open pull requests against any other branch.`;
@@ -142,7 +143,7 @@ const fixPr = async (ctx: Ctx, pr: Pr, kind: PrKind, findings: string, failed: s
 
 /**
  * Copies the gate scripts, templates and config into the target's `.factory/`, and the firewall
- * permissions into the work directory, before every cycle, so
+ * permissions into the project's directory, before every cycle, so
  * edits made while the factory is held take effect on resume without a restart (agents and skills in
  * .opencode/ are read by every new session anyway).
  */
@@ -155,7 +156,7 @@ const installFactoryFiles = (ctx: Ctx): void => {
     openspecConfig,
     readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch).replaceAll('{{PRODUCT}}', `${config.product.title}, ${config.product.summary}`),
   );
-  copyFileSync(ctx.configFile, join(paths.target, '.factory/factory.json'));
+  writeFileSync(join(paths.target, '.factory/factory.json'), `${JSON.stringify(config, null, 2)}\n`);
   copyFileSync(join(paths.factory, 'templates/firewall.opencode.jsonc'), join(paths.work, 'opencode.jsonc'));
 };
 
@@ -258,14 +259,10 @@ const inWindow = (config: Config, now = new Date()): boolean => {
   return start <= end ? t >= start && t < end : t >= start || t < end;
 };
 
-const withLock = async <T>(paths: Paths, fn: () => Promise<T>): Promise<T> => {
-  mkdirSync(paths.work, { recursive: true });
-  const lock = join(paths.work, '.lock');
-  if (existsSync(lock)) {
-    const pid = Number(readFileSync(lock, 'utf8'));
-    const alive = (() => { try { process.kill(pid, 0); return true; } catch { return false; } })();
-    if (alive) throw new Error(`Another factory run (pid ${pid}) is active.`);
-  }
+const withLock = async <T>({ root, lock }: Factory, fn: () => Promise<T>): Promise<T> => {
+  mkdirSync(root, { recursive: true });
+  const pid = lockedPid({ lock });
+  if (pid) throw new Error(`Another factory run (pid ${pid}) is active. Stop it first (Ctrl+C in its terminal).`);
   writeFileSync(lock, String(process.pid));
   try {
     return await fn();
@@ -398,17 +395,63 @@ const watch = (paths: Paths): void => {
   setInterval(print, 2000);
 };
 
+/** The one project this version runs. */
+const openProject = (factory: Factory): Ctx => {
+  const ids = projectIds(factory);
+  if (ids.length !== 1) {
+    throw new Error(
+      ids.length
+        ? `This version runs one project, but ${factory.projects} has ${ids.length}: ${ids.join(', ')}.`
+        : `No project yet: describe it in ${join(factory.projects, '<id>', 'project.json')} (see README.md, Setup).`,
+    );
+  }
+  const { config, paths } = loadProject(factory, ids[0]);
+  if (config.workflow !== 'rewrite') throw new Error(`Project \`${config.id}\` has the workflow \`${config.workflow}\`, which this version can't run yet.`);
+  return { config, paths, state: loadState(paths.state) };
+};
+
+/** Only `run` and `once` import an old installation, because only they hold the lock. */
+const assertImported = (factory: Factory): void => {
+  if (!hasOldLayout(factory) && existsSync(factory.projects)) return;
+  const pid = lockedPid(factory);
+  throw new Error(
+    pid
+      ? `The running factory (pid ${pid}) is an earlier version; its dashboard keeps working. To use this command, restart it: Ctrl+C in its terminal, then \`npm run factory -- run\`.`
+      : 'The project is not set up in its own directory yet. Start the factory once with `npm run factory -- run`; that does it.',
+  );
+};
+
 const main = async (): Promise<void> => {
   const [command = 'run', ...rest] = process.argv.slice(2);
   const configIndex = rest.indexOf('--config');
   const configFile = resolve(configIndex >= 0 ? rest[configIndex + 1] : join(import.meta.dirname, '..', 'factory.json'));
-  const { config, paths } = loadConfig(configFile);
-  const ctx: Ctx = { config, paths, state: loadState(paths.state), configFile };
-
   const commands = ['run', 'once', 'status', 'costs', 'watch', 'ui', 'unblock', 'pause', 'resume', 'reset'];
   if (!commands.includes(command)) {
     throw new Error(`Unknown command ${command}. Use ${commands.join(', ')}.`);
   }
+  const factory = loadFactory(configFile);
+
+  if (command === 'run' || command === 'once') {
+    await withLock(factory, async () => {
+      importInstallation(factory);
+      const ctx = openProject(factory);
+      const { config, paths } = ctx;
+      prepareWorkspace(paths, { target: config.target.repo, legacy: config.legacy, template: config.template });
+      if (command === 'run') {
+        trackRuntime(paths);
+        serveUi(config, paths);
+      }
+      const outcome = command === 'once'
+        ? await cycleSafely(ctx).then((o) => { saveState(paths.state, ctx.state); return o; })
+        : await runForever(ctx);
+      journal(paths.state, 'run-finished', { outcome });
+    });
+    process.exit(process.exitCode ?? 0);
+  }
+
+  assertImported(factory);
+  const ctx = openProject(factory);
+  const { config, paths } = ctx;
 
   if (command === 'pause') {
     pause(paths, rest.filter((a) => !a.startsWith('--')).join(' ') || undefined);
@@ -470,22 +513,7 @@ const main = async (): Promise<void> => {
     return;
   }
 
-  if (command === 'status') {
-    return status(ctx);
-  }
-
-  await withLock(paths, async () => {
-    prepareWorkspace(paths, { target: config.target.repo, legacy: config.legacy, template: config.template });
-    if (command === 'run') {
-      trackRuntime(paths);
-      serveUi(config, paths);
-    }
-    const outcome = command === 'once'
-      ? await cycleSafely(ctx).then((o) => { saveState(paths.state, ctx.state); return o; })
-      : await runForever(ctx);
-    journal(paths.state, 'run-finished', { outcome });
-  });
-  process.exit(process.exitCode ?? 0);
+  status(ctx);
 };
 
 await main();

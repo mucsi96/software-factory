@@ -6,8 +6,8 @@ checkout: never touch `work/` or start `run` there; tests use temporary director
 
 ## 1. The rewrite as a project with its own workspace
 
-- [ ] 1.1 Add the project model: `project.json` merged over the `factory.json` defaults, `Config` as a union on `workflow`, ID, repository and ref validation, and paths below `work/projects/<id>/` with the clone in `factory-<id>/`. Verify with unit tests for merging, each rejected field and the paths. (ships with 1.2)
-- [ ] 1.2 Import the existing installation on the first start: refuse while the old process lives, stop the test pod, write `project.json`, move the files, delete `work/opencode.jsonc`. Load the project from its new place and update the README's paths, upgrade and rollback. Verify with tests on a temporary `work/`: complete, interrupted at every move, repeated, old process alive, missing rewrite fields.
+- [x] 1.1 Add the project model: `project.json` merged over the `factory.json` defaults, `Config` as a union on `workflow`, ID, repository and ref validation, and paths below `work/projects/<id>/` with the clone in `factory-<id>/`. Verify with unit tests for merging, each rejected field and the paths. (ships with 1.2)
+- [x] 1.2 Import the existing installation on the first start: refuse while the old process lives, stop the test pod, write `project.json`, move the files, delete `work/opencode.jsonc`. Load the project from its new place and update the README's paths, upgrade and rollback. Verify with tests on a temporary `work/`: complete, interrupted at every move, repeated, old process alive, missing rewrite fields.
 - [ ] 1.3 Generate each project's `opencode.jsonc` (firewall for rewrites, denies for other projects). Verify with tests for one rewrite, one goal and two projects together.
 - [ ] 1.4 Make cloning asynchronous and re-clone a missing clone. Verify with a test against a local bare repository that a deleted clone comes back and that another clone of the same repository is unchanged.
 

@@ -77,7 +77,7 @@ const sessionIdFrom = (log: string): string | null => {
  * A session that was killed or crashed can leave the checkout's test pod running. Every session
  * starts without one, using the project's own teardown (it stops only this checkout's pod).
  */
-const stopTestPod = (cwd: string): void => {
+export const stopTestPod = (cwd: string): void => {
   const script = join(cwd, 'scripts/pod_down.sh');
   if (existsSync(script)) run('bash', [script], cwd);
 };
