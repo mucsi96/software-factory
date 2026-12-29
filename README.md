@@ -190,7 +190,7 @@ size for missing content and broken layouts.
 
 ## Setup (once)
 
-Requirements: Node 24+, `opencode` (logged in to your model provider), `openspec`, `gh` (logged
+Requirements: Node 24+, `opencode` (logged in to your model provider), `openspec` 2.5+, `gh` (logged
 in), `podman`, `git`, plus the target stack's toolchains (Rust, Node) for the agents to build and test with.
 
 ```bash
@@ -386,10 +386,9 @@ gates/*.sh, gates/leak-terms.txt  deterministic gates
 .opencode/skills/             legacy-aware: requirements-extraction, backlog-inventory
                               legacy-blind: clean-room, feature-design, target-scaffold
                               both: factory-gate
+openspec/, .agents/skills/    OpenSpec for changes to the factory itself (see below)
 templates/openspec-config.yaml the target's OpenSpec workflow (film-tracker's, factory-merged)
 templates/firewall.opencode.jsonc  firewall permissions, installed as work/opencode.jsonc
-openspec/                     OpenSpec for changing the factory itself: config with the lifecycle gates, specs, changes
-.agents/skills/openspec*      the OpenSpec workflow skills for that (generated, committed)
 docs/cutover.md               final verification and cutover (by hand)
 ```
 
@@ -401,17 +400,16 @@ gate scripts, the config and the gates' output. The stack skills the agents foll
 delivery, architecture, testing) are film-tracker's. The scaffold stage installs them on `rewrite`
 exactly as film-tracker pins them.
 
-## Reusing it for another migration
+## Changing the factory with OpenSpec
 
-Point `factory.json` at another repository (and migration branch) and template repository. Then
-adapt `product` in `factory.json`, `gates/leak-terms.txt` (the old stack's names) and the parts that
-name learn-language: the examples in the skills.
+The factory's own changes can be planned with OpenSpec too. Open `opencode` in this directory and
+type `/openspec` with what you want, or `/openspec-propose "<idea>"`, then `/openspec-apply-change`
+and `/openspec-archive-change`. Specs and changes live in `openspec/`, the workflow skills in
+`.agents/skills/openspec*`. After upgrading the CLI, run `openspec update` and commit the result.
 
-## Changing the factory itself
-
-Changes to this repository can go through OpenSpec too, with the same skills and gates as
-film-tracker: `openspec-propose`, `openspec-apply-change`, `openspec-archive-change`. The gates are
-the `lifecycle` actions in `openspec/config.yaml`, which the skills run before they start:
+The skills run prerequisite gates first, the same as film-tracker's (`lifecycle` in
+`openspec/config.yaml`). If a check fails, the agent stops and reports without changing files. You
+merge each PR yourself.
 
 | Before | Checks | Then |
 | --- | --- | --- |
@@ -419,10 +417,16 @@ the `lifecycle` actions in `openspec/config.yaml`, which the skills run before t
 | apply | no step done in this session yet, clean working tree, no open PR for the change, up-to-date `main` | branch `openspec/<change>/step-<N.M>`, one PR for the next step |
 | archive | clean working tree, no open PR for the change, up-to-date `main`, all tasks done (asks otherwise) | branch `openspec/<change>/archive`, one PR for the archive |
 
-If a check fails, the agent stops and reports without changing files. You merge each PR yourself. This is
-separate from `templates/openspec-config.yaml`, the workflow of the factory's targets, whose own
-copies of the skills take precedence in factory sessions. To refresh the skills after an OpenSpec
-upgrade, run `openspec update` and commit the result.
+This is separate from the target's OpenSpec project. Factory sessions run in `work/target/`, below
+this directory, so OpenCode finds both sets of skills, and the nearer one (the target's
+`.agents/skills/`) wins. Keep the OpenSpec skills out of `.opencode/skills/`: OpenCode ranks that
+folder above every `.agents/skills/`, so they would replace the target's version.
+
+## Reusing it for another migration
+
+Point `factory.json` at another repository (and migration branch) and template repository. Then
+adapt `product` in `factory.json`, `gates/leak-terms.txt` (the old stack's names) and the parts that
+name learn-language: the examples in the skills.
 
 ## License
 

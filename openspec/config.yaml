@@ -1,23 +1,14 @@
 schema: spec-driven
 skillsScope: project
 
-# The OpenSpec workflow for changing the software factory itself, with the lifecycle gates of
-# mucsi96/film-tracker's openspec/config.yaml. The workflow the factory installs in its targets is
-# templates/openspec-config.yaml; changing one does not change the other.
-
 context: |
-  An orchestrator in TypeScript, run directly by Node 24 (`node src/factory.ts`, no build step and
-  no runtime dependencies). README.md describes the design, the commands and the layout.
-  It starts OpenCode sessions with the agents and skills in .opencode/, gates their pull requests
-  (gates/*.sh and agent gates) and serves the dashboard (src/ui.ts, ui/index.html).
-  Checks: `npm run typecheck`, `npm test` (node:test, src/*.test.ts) and
-  `shellcheck --severity=warning gates/*.sh`.
-  The factory may be running from this checkout. Never touch work/, and never start, pause, resume
-  or reset the factory unless the user asks. Edits to .opencode/, gates/ and templates/ take effect
-  in the running factory at its next session or cycle.
-  Factory sessions run in work/target/ below this directory and inherit .opencode/ and
-  .agents/skills/ from here. Keep the information firewall intact.
-  Update README.md in the same change when behavior, commands or configuration change.
+  This is the software factory's own OpenSpec project: changes to the orchestrator, gates, agents
+  and dashboard. The product the factory builds has a separate OpenSpec project in its repository
+  (checked out in work/target/), whose config comes from templates/openspec-config.yaml. Never plan
+  the product's changes here, and never edit work/.
+  A factory run may be active in this checkout. It picks up edits to .opencode/, gates/ and
+  templates/ without a restart, so tasks touching them must leave a running factory working.
+  Checks: `npm run typecheck`, `npm test` and `shellcheck --severity=warning gates/*.sh`.
 
 # Each plan is reviewed in its own pull request ("<change-name> - plan"),
 # opened automatically when planning is complete. Implementation starts after
