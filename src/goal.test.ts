@@ -8,10 +8,11 @@ import type { Factory, GoalConfig, Paths, Project } from './config.ts';
 import { loadFactory } from './config.ts';
 import { handOver } from './final.ts';
 import { ensureBranch, syncBranch } from './git.ts';
+import { describePlan, reset, resetPlan } from './reset.ts';
 import { readJournal } from './progress.ts';
-import { projectPaths, saveProject } from './projects.ts';
+import { loadProject, projectPaths, saveProject } from './projects.ts';
 import { must } from './sh.ts';
-import { loadState } from './state.ts';
+import { journal, loadState } from './state.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 const WORK = 'factory/film-search';
@@ -114,6 +115,24 @@ else if (command === 'pr merge') {
 } else if (command === 'api graphql') {
   const none = { nodes: [] };
   console.log(JSON.stringify({ data: { repository: { pullRequest: { number: 1, url: 'u', createdAt: 'x', reviewThreads: none, comments: none, reviews: none } } } }));
+} else if (command === 'pr close') {
+  pr.state = 'CLOSED';
+  save();
+} else if (args[0] === 'api') {
+  const [path, query] = args.find((a) => a.startsWith('repos/')).replace('repos/o/films', '').split('?');
+  const missing = () => { console.error('gh: Not Found (HTTP 404)'); process.exit(1); };
+  const read = (...a) => { try { return git(hub, ...a).toString(); } catch { return missing(); } };
+  const [, prefix] = /^\/git\/matching-refs\/(.+)/.exec(path) ?? [], [, ref] = /^\/git\/refs?\/(.+)/.exec(path) ?? [], [, name] = /^\/contents\/(.+)/.exec(path) ?? [];
+  if (!path) console.log(JSON.stringify({ full_name: 'o/films', default_branch: 'main', archived: false, permissions: { push: true } }));
+  else if (prefix) console.log(JSON.stringify(read('for-each-ref', '--format=%(refname)').split('\n').filter((r) => r.startsWith('refs/' + prefix)).map((r) => ({ ref: r }))));
+  else if (name) console.log(JSON.stringify({ content: Buffer.from(read('show', decodeURIComponent(query.replace('ref=', '')) + ':' + name)).toString('base64') }));
+  else if (args.includes('DELETE')) {
+    read('update-ref', '-d', 'refs/' + ref);
+    // Like GitHub, which closes the pull requests from and to a deleted branch.
+    const branch = ref.replace('heads/', '');
+    prs.filter((p) => p.state === 'OPEN' && (p.baseRefName === branch || (p.headRefName === branch && !p.isCrossRepository))).forEach((p) => { p.state = 'CLOSED'; });
+    save();
+  } else { read('rev-parse', '--verify', 'refs/' + ref); console.log('{}'); }
 } else if (command !== 'pr comment') { console.error('unexpected: ' + args.join(' ')); process.exit(1); }
 `;
 
@@ -187,8 +206,8 @@ test('a goal is delivered on its work branch: roadmap, checkpoint, plan, step an
     const paths = projectPaths(factory, 'film-search');
 
     const env = { ...process.env, DIR: dir, PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH}` };
-    const cli = (command: string): void => {
-      const r = spawnSync('node', [join(ROOT, 'src/factory.ts'), command, '--config', join(dir, 'factory.json')], { encoding: 'utf8', timeout: 60_000, env });
+    const cli = (...command: string[]): void => {
+      const r = spawnSync('node', [join(ROOT, 'src/factory.ts'), ...command, '--config', join(dir, 'factory.json')], { encoding: 'utf8', timeout: 60_000, env });
       assert.equal(r.status, 0, r.stderr + r.stdout);
     };
     const outcome = (): unknown => {
@@ -259,6 +278,15 @@ test('a goal is delivered on its work branch: roadmap, checkpoint, plan, step an
     assert.equal(readJournal(paths, Infinity).filter((e) => e.event === 'final-pr-opened').length, 1);
     assert.deepEqual(readJournal(paths, Infinity).filter((e) => e.pr === 5).map((e) => e.event), ['final-pr-opened']);
     assert.doesNotMatch(readFileSync(join(dir, 'gh-calls'), 'utf8'), /^pr (merge|comment|checkout|checks) 5\b/m);
+    assert.equal(git(hub, 'rev-parse', 'main'), main);
+
+    // Started over, it begins with the roadmap again, from the base branch, and waits after it again.
+    const before = sessions().length;
+    cli('reset', '--confirm', WORK);
+    assert.deepEqual([finals().map((p) => p.state), git(hub, 'branch', '--format=%(refname:short)').split('\n'), loadState(paths.state)], [['CLOSED'], ['main', 'release/1'], { fixAttempts: {}, blocked: null }]);
+    assert.deepEqual([outcome(), outcome(), outcome()], ['continue', 'continue', 'held']);
+    assert.deepEqual(sessions().slice(before).map((s) => s.agent), ['factory-goal-roadmap', 'factory-goal-plan-gate']);
+    assert.throws(() => git(hub, 'show', `${WORK}:src/search.ts`));
     assert.equal(git(hub, 'rev-parse', 'main'), main);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -336,3 +364,123 @@ test('a completed goal is handed over once per state of the work branch, and onl
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** A started goal project on that "GitHub", without a clone, and what the owner and an earlier project have in the repository. */
+const withGoal = (settings: { branch?: string; baseBranch?: string }, fn: (d: { config: GoalConfig; paths: Paths; hub: string; seed: string; branches: () => string[]; prs: () => StoredPr[]; calls: () => string; branch: (name: string, from: string, files?: Record<string, string>) => void; open: (title: string, head: string, base: string, fork?: boolean) => number }) => void): void => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-over-'));
+  const { PATH } = process.env;
+  try {
+    const hub = repository(dir);
+    const seed = join(dir, 'seed');
+    put(dir, { 'bin/gh': GH, 'bin/package.json': '{"type":"module"}', 'gh-calls': '', 'prs.json': '[]' });
+    chmodSync(join(dir, 'bin/gh'), 0o755);
+    Object.assign(process.env, { DIR: dir, PATH: `${join(dir, 'bin')}${delimiter}${PATH}` });
+    cpSync(join(ROOT, 'factory.json'), join(dir, 'factory.json'));
+    const factory = loadFactory(join(dir, 'factory.json'));
+    saveProject(factory, 'film-search', { workflow: 'goal', target: { repo: 'o/films', branch: settings.branch ?? WORK }, goal: 'g', baseBranch: settings.baseBranch ?? 'main' });
+    const { config, paths } = loadProject(factory, 'film-search');
+    const file = join(dir, 'prs.json');
+    const prs = (): StoredPr[] => JSON.parse(readFileSync(file, 'utf8')) as StoredPr[];
+    fn({
+      config: config as GoalConfig, paths, hub, seed, prs,
+      branches: () => git(hub, 'branch', '--format=%(refname:short)').split('\n'),
+      calls: () => readFileSync(join(dir, 'gh-calls'), 'utf8'),
+      branch: (name, from, files = {}) => {
+        git(seed, 'fetch', '-q', hub, from);
+        git(seed, 'switch', '-q', '-C', 'new', 'FETCH_HEAD');
+        put(seed, { ...files, 'work.txt': name });
+        git(seed, 'add', '-A');
+        git(seed, 'commit', '-qm', name);
+        git(seed, 'push', '-q', hub, `new:refs/heads/${name}`);
+      },
+      open: (title, head, base, fork = false) => {
+        const number = prs().length + 1;
+        writeFileSync(file, JSON.stringify([...prs(), { number, title, body: '', headRefName: head, baseRefName: base, url: `u${number}`, state: 'OPEN', isCrossRepository: fork }]));
+        return number;
+      },
+    });
+  } finally {
+    process.env.PATH = PATH;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+test('starting a goal over closes its pull requests and deletes its branches, and no others', () =>
+  withGoal({}, ({ config, paths, hub, branches, prs, calls, branch, open }) => {
+    journal(paths.state, 'branch-created', { branch: WORK, from: 'main' });
+    branch(WORK, 'main', { [ROADMAP]: '- [~] **F01 `film-search` (new)** - Search films.\n' });
+    // This project's, with and without a pull request, and one that a session gave another name.
+    branch('openspec/f01-film-search/plan', WORK);
+    branch('openspec/f01-film-search/step-1.1', WORK);
+    branch('openspec/f01-film-search/step-1.2', WORK);
+    branch('search-films', WORK);
+    // The owner's and an earlier project's, some with names or content like this project's.
+    const kept = ['factory/bootstrap-roadmap', 'factory/old', 'feature/idea', 'feature/x', 'main', 'openspec/add-dark-mode/plan', 'openspec/f01-film-search/old', 'openspec/f01-film-sort/plan', 'openspec/f02-films/plan', 'release/1'];
+    ['factory/bootstrap-roadmap', 'factory/old', 'feature/x', 'openspec/f01-film-search/old', 'openspec/f01-film-sort/plan'].forEach((b) => branch(b, 'main'));
+    ['feature/idea', 'openspec/add-dark-mode/plan', 'openspec/f02-films/plan'].forEach((b) => branch(b, WORK));
+
+    const own = [
+      open('f01-film-search - 1.1 - Search', 'openspec/f01-film-search/step-1.1', WORK),
+      // Opened against the wrong branch, and not corrected yet.
+      open('f01-film-search - 1.2 - More', 'openspec/f01-film-search/step-1.2', 'main'),
+      open('Search', 'search-films', WORK),
+      open('factory - film-search complete', WORK, 'main'),
+      open('f01-film-search - 1.3 follow-up - Typo', 'main', WORK, true),
+    ];
+    journal(paths.state, 'pr-opened', { pr: own[2], title: 'Search' });
+    const idea = open('My idea', 'feature/idea', WORK);
+    const others = [
+      open('f01-film-sort - plan', 'openspec/f01-film-sort/plan', 'factory/old'),
+      open('factory-bootstrap - roadmap', 'factory/bootstrap-roadmap', 'factory/old'),
+      open('X', 'feature/x', 'main'),
+      open("A fork's own", WORK, 'main', true),
+    ];
+    const heads = (names: string[]): string[] => names.map((b) => git(hub, 'rev-parse', b));
+    const [before, tips] = [branches(), heads(kept)];
+
+    const plan = resetPlan(config, paths);
+    assert.equal(plan.blocker, null);
+    assert.deepEqual(plan.prs.map((p) => p.number), own);
+    assert.deepEqual([plan.branches.toSorted(), plan.branches.at(-1)], [before.filter((b) => !kept.includes(b)), WORK]);
+    assert.deepEqual(plan.notes, [`GitHub also closes the other pull requests against \`${WORK}\`: #${idea} My idea.`]);
+    assert.match(describePlan(plan, paths), /starts again with the roadmap stage\nNote: GitHub also closes/);
+    assert.throws(() => reset(config, paths, 'main'), /type the branch name `factory\/film-search`/);
+    assert.deepEqual([branches(), prs().filter((p) => p.state !== 'OPEN')], [before, []]);
+
+    reset(config, paths, WORK);
+    assert.deepEqual([branches(), heads(kept)], [kept, tips]);
+    assert.deepEqual(prs().filter((p) => p.state === 'OPEN').map((p) => p.number), others);
+    assert.deepEqual([...calls().matchAll(/^pr close (\d+)/gm)].map((m) => Number(m[1])), own);
+    assert.deepEqual(readJournal(paths, Infinity).map((e) => [e.event, e.closed]), [['reset', own]]);
+  }));
+
+test('starting a goal over before its roadmap is merged finds the pushed roadmap, and warns about what it can not undo', () =>
+  withGoal({}, ({ config, paths, branches, branch }) => {
+    const roadmap = { [ROADMAP]: '- [ ] **F01 `film-search` (new)** - Search films.\n' };
+    branch(WORK, 'main');
+    branch('factory/bootstrap-roadmap', WORK, roadmap);
+    // The work branch was there before, so it can have the owner's commits.
+    assert.deepEqual(resetPlan(config, paths).notes, [`\`${WORK}\` existed before this project, so commits that aren't the factory's are deleted with it.`]);
+    reset(config, paths, WORK);
+    assert.deepEqual(branches(), ['main', 'release/1']);
+
+    // Delivered to the base branch, and the work branch is gone: there is nothing to delete.
+    branch('main', 'main', roadmap);
+    const plan = resetPlan(config, paths);
+    assert.deepEqual([plan.blocker, plan.branches, plan.notes.length], [null, [], 1]);
+    assert.match(plan.notes[0], /^`main` already has this project's roadmap/);
+  }));
+
+test('a goal that works directly on the default branch or on its base branch can not start over', () =>
+  [{ branch: 'main', baseBranch: 'main', reason: /directly on `main`, the default branch/ }, { branch: 'main', baseBranch: 'release/1', reason: /the default branch/ }, { branch: 'release/1', baseBranch: 'release/1', reason: /directly on `release\/1`, its base branch/ }].forEach(({ reason, ...settings }) =>
+    withGoal(settings, ({ config, paths, hub, branches, prs, calls, open }) => {
+      open('f01-film-search - plan', 'openspec/f01-film-search/plan', settings.branch);
+      const state = (): unknown => [branches().map((b) => git(hub, 'rev-parse', b)), prs(), readJournal(paths, Infinity)];
+      const before = state();
+      assert.match(resetPlan(config, paths).blocker ?? '', reason);
+      assert.throws(() => reset(config, paths, settings.branch), reason);
+      assert.deepEqual(state(), before);
+      // Only asked for the default branch.
+      assert.match(calls(), /^(api repos\/o\/films\n)+$/);
+    }),
+  ));

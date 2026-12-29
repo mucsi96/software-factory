@@ -22,9 +22,9 @@ const ITEM = /^- \[( |~|x|-)\] \*\*(F\d+) `([^`]+)` \((new|extend)\)\*\* - (.+)$
 export const changeIdFor = (id: string, capability: string): string =>
   `${id.toLowerCase()}-${capability.replaceAll('/', '-')}`;
 
-/** The items in `file`, a list in the format of the backlog. */
-export const readBacklog = (target: string, file = BACKLOG): Item[] =>
-  (existsSync(join(target, file)) ? readFileSync(join(target, file), 'utf8') : '')
+/** The items of a list in the format of the backlog. */
+export const parseBacklog = (text: string): Item[] =>
+  text
     .split('\n')
     .map((line) => ITEM.exec(line.trim()))
     .filter((m): m is RegExpExecArray => m !== null)
@@ -36,6 +36,10 @@ export const readBacklog = (target: string, file = BACKLOG): Item[] =>
       title,
       changeId: changeIdFor(id, capability),
     }));
+
+/** The items in `file`, a list in the format of the backlog. */
+export const readBacklog = (target: string, file = BACKLOG): Item[] =>
+  parseBacklog(existsSync(join(target, file)) ? readFileSync(join(target, file), 'utf8') : '');
 
 const namesIn = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : []);
 

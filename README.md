@@ -251,7 +251,7 @@ the repository must allow pushes and belong to no other project, and the work br
 branch. The form offers only the `rewrite` workflow so far.
 
 The `goal` workflow, which delivers a larger goal in an existing repository, isn't finished: it runs from a
-`project.json` written by hand (`workflow`, `target`, `goal` and `baseBranch`), but can't start over yet.
+`project.json` written by hand (`workflow`, `target`, `goal` and `baseBranch`).
 
 A new project waits: nothing is cloned and no agent runs until you press **Start** on its page (or run
 `npm run factory -- resume --project <id>`). No restart is needed.
@@ -410,7 +410,7 @@ And while it runs:
 ### Starting over
 
 `npm run factory -- reset`, or **Start over…** in the dashboard's **⋯** menu, undoes everything the factory did
-and starts again from the scaffold stage. It shows what it will do first and asks you to type the
+and starts again from the first stage. It shows what it will do first and asks you to type the
 branch name (`rewrite`) to confirm:
 
 - closes the open factory PRs against `rewrite` and deletes `rewrite` and the factory's branches
@@ -424,6 +424,18 @@ It refuses while an agent session runs: pause first and wait until the factory i
 it. In a running factory, the project stays paused after the reset; resume it to begin. Stopped, the next `run`
 recreates `rewrite` from `main` with an empty tree. If branch protection prevents deleting
 `rewrite`, the reset stops with that error; lift it, start over, and protect the new branch again.
+
+A `goal` project starts over in the same way, with its own work branch, which the next `run` creates again from
+the base branch. Two things differ:
+
+- Earlier projects and people can use similar names in its repository. So of the branches named
+  `factory/bootstrap-roadmap` and `openspec/f<nn>-*/*`, only those that contain this project's roadmap are deleted
+  (and the change they are named after must be on it), plus those of pull requests its sessions opened.
+  Its open pull requests are closed, the final one too. GitHub also closes your own pull requests against the work
+  branch, because that branch is deleted; the plan lists them.
+- It is refused when the project works directly on the repository's default branch or on its base branch.
+
+What you have merged into the base branch stays, the roadmap included. The project then continues with that roadmap.
 
 ### Dashboard
 

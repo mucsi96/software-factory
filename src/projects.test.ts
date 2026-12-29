@@ -619,12 +619,6 @@ test('with two projects, --project changes that one only', () => {
   assert.equal(cli('reset', '--project', 'learn-language', '--confirm', 'rewrite').status, 0);
   assert.equal(existsSync(language.costs), false);
   assert.deepEqual(files(film.work), filmBefore);
-
-  // Until goals can start over, nothing on GitHub may be decided by the rules for rewrites.
-  const goalReset = cli('reset', '--project', 'film-search', '--confirm', 'factory/film-search');
-  assert.equal(goalReset.status, 1);
-  assert.match(goalReset.stderr, /isn't possible yet/);
-  assert.deepEqual(files(film.work), filmBefore);
 });
 
 test('with two projects, status and costs cover both, or the named one', () => {
