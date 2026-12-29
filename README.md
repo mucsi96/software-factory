@@ -351,9 +351,18 @@ recreates `rewrite` from `main` with an empty tree. If branch protection prevent
 ### Dashboard
 
 Open **http://localhost:4545** while `run` is running, or start it alone with `npm run factory --
-ui` to look at the factory while it's stopped. It refreshes by itself. Every project has its own page
-with its own address, `http://localhost:4545/#/projects/<id>`; with one project, the dashboard opens
-it directly.
+ui` to look at the factory while it's stopped. It refreshes by itself.
+
+It opens with an **overview**: a card per project with its state, current item and step, progress and
+cost, and above them the total cost, the sessions running now and the subscription quota, which all
+projects share. Projects that need you come first: blocked ones with the reason and a link to the
+issue, projects whose `project.json` can't be used, then those waiting at a checkpoint. The tab title
+says so too.
+
+![The overview: a blocked project first with its reason and issue, then one at a checkpoint, then the others](docs/images/overview.png)
+
+A click on a card opens the project's own page, which has its own address,
+`http://localhost:4545/#/projects/<id>`.
 
 After an update of this checkout, the page can be newer than the running process, which reads its code
 only at its start. The page then asks you to restart the factory (`Ctrl+C`, then `npm run factory --
@@ -361,7 +370,7 @@ run`) and continues by itself once you have.
 
 ![The dashboard while the acceptance gate checks step 2.1 of backlog item F42: the factory floor on top, then the bottlenecks, the backlog, agent runs, quota, open pull requests, cost per agent and per item, events](docs/images/dashboard-full.png)
 
-It shows:
+A project's page shows:
 
 - the **factory floor**, an animated diagram of what is going on, so one look tells you who is
   working. The top lane is the current backlog item's stages (requirements, design, implement with
@@ -383,7 +392,7 @@ It shows:
   paused, a banner says why and what you can change, with a **Resume** button; **Pause** in the
   header stops the factory before its next session, and **Start over…** in the header's **⋯** menu resets it (below). When **blocked**, a red banner shows the
   reason, the PR and issue links and what to do, and the tab title changes. "Notify me" turns on
-  desktop notifications for blocks;
+  desktop notifications that name the project when it gets blocked or held, whichever page is open;
 - the **agent log**, folded away under the other panels: open it to see the running agent's
   actions streaming in (every command, file and message), or pick any earlier session to replay
   its log;
@@ -436,6 +445,7 @@ src/permissions.ts            the generated opencode.jsonc: other projects denie
 src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report
 src/ui.ts, ui/index.html      the dashboard
+src/overview.ts               the overview: a summary per project, those that need the owner first, totals
 src/bottlenecks.ts            where the time goes: the journal replayed into time per activity
 src/pipeline.ts               the factory floor: the journal replayed into stage, PR, gates and fix loop
 src/{backlog,git,github,opencode,gates,state,pr}.ts

@@ -11,11 +11,11 @@ import { openPrs, prChecks } from './github.ts';
 import { pipelineOf } from './pipeline.ts';
 import { parseEvent } from './opencode.ts';
 import { prKind } from './pr.ts';
-import type { JournalEvent } from './progress.ts';
+import type { Summary } from './overview.ts';
+import { WORK_EVENTS, overviewOf, phaseOf, summaryOf } from './overview.ts';
 import { lockedPid, readJournal, readProgress } from './progress.ts';
 import { loadProject, projectIds } from './projects.ts';
 import { loadState } from './state.ts';
-import type { Hold } from './checkpoints.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
 import { readRuntime, totalRuntime } from './runtime.ts';
@@ -63,24 +63,6 @@ const lastAction = (file: string) => {
   return null;
 };
 
-const WORK_EVENTS = new Set(['bootstrap', 'requirements', 'design', 'implement', 'archive', 'gating', 'fixing']);
-
-type Phase = 'working' | 'held' | 'paused' | 'blocked' | 'stopped' | 'done';
-
-const phaseOf = (pid: number | null, blocked: boolean, hold: Hold | null, journal: JournalEvent[]): { phase: Phase; until?: string; reason?: string } => {
-  const last = journal.at(-1);
-  if (blocked) return { phase: 'blocked' };
-  if (!pid) return { phase: last?.event === 'run-finished' && last.outcome === 'done' ? 'done' : 'stopped' };
-  // A requested pause takes effect after the running session; until then the factory is still working.
-  const holding = [...journal].reverse().find((e) => e.event === 'held' || e.event === 'resumed' || WORK_EVENTS.has(e.event));
-  if (hold && holding?.event === 'held') return { phase: 'held' };
-  const pause = [...journal].reverse().find((e) => e.event === 'paused' || WORK_EVENTS.has(e.event));
-  if (pause?.event === 'paused' && Date.parse(String(pause.until)) > Date.now()) {
-    return { phase: 'paused', until: String(pause.until), reason: String(pause.reason) };
-  }
-  return { phase: 'working' };
-};
-
 const slimRun = (e: CostEntry) => ({
   at: e.at,
   agent: e.agent,
@@ -107,7 +89,9 @@ const text = (status: number, body: string): Reply => ({ status, type: 'text/pla
 const NOT_FOUND = text(404, 'Not found');
 
 /** Answers the requests below /api/projects/<id>/. */
-type Api = (method: string | undefined, action: string, query: URLSearchParams) => Reply;
+type Answer = (method: string | undefined, action: string, query: URLSearchParams) => Reply;
+
+type Api = { answer: Answer; overview: () => { summary: Summary; ledger: CostEntry[] } };
 
 const projectApi = (config: Config, paths: Paths): Api => {
   const pricing = config.pricing ?? {};
@@ -129,19 +113,26 @@ const projectApi = (config: Config, paths: Paths): Api => {
     return (live.get(sessionID) as () => ReturnType<typeof measureSession> | null)();
   };
 
-  const state = () => {
+  /** What both the overview and the project's page show, without asking GitHub. */
+  const look = () => {
     const ledger = readLedger(paths.costs);
     const finished = new Set(ledger.map((e) => e.sessionID));
     const journal = readJournal(paths, 300);
-    const factoryState = loadState(paths.state);
+    const { blocked } = loadState(paths.state);
     const pid = lockedPid(paths);
     const hold = currentHold(config, paths, progress());
     const newest = logFiles(paths).at(-1);
     const newestSession = newest ? sessionOf(join(paths.logs, newest)) : null;
     const activeRunning = Boolean(pid && newest && (!newestSession || !finished.has(newestSession)));
+    const agent = activeRunning && newest ? agentOf(newest) : null;
+    const pipeline = pipelineOf(journal, config.gates, agent);
+    const phase = phaseOf(pid, blocked !== null, hold, journal);
+    return { config, ledger, journal, blocked, pid, hold, newest, newestSession, activeRunning, agent, pipeline, phase, progress: progress() };
+  };
+
+  const state = () => {
+    const { ledger, journal, blocked, pid, hold, newest, newestSession, activeRunning, pipeline, phase } = look();
     const context = [...journal].reverse().find((e) => WORK_EVENTS.has(e.event)) ?? null;
-    const activeAgent = activeRunning && newest ? agentOf(newest) : null;
-    const pipeline = pipelineOf(journal, config.gates, activeAgent);
     const ciGate = pipeline.gates.find((g) => g.id === 'ci');
     // CI is looked up only while the PR is at the gates: that's when the factory waits for it.
     const ci = pipeline.pr && pipeline.step === 'gates' && ciGate ? ciOf(pipeline.pr.number) : null;
@@ -152,8 +143,8 @@ const projectApi = (config: Config, paths: Paths): Api => {
         branch: config.target.branch,
         legacy: config.workflow === 'rewrite' ? config.legacy.ref : null,
         pid,
-        ...phaseOf(pid, factoryState.blocked !== null, hold, journal),
-        blocked: factoryState.blocked,
+        ...phase,
+        blocked,
         hold,
         maxFixAttempts: config.budget.maxFixAttempts,
         blockedPollMinutes: config.budget.blockedPollMinutes,
@@ -206,7 +197,7 @@ const projectApi = (config: Config, paths: Paths): Api => {
     };
   };
 
-  return (method, action, query) => {
+  const answer: Answer = (method, action, query) => {
     if (method === 'POST') {
       if (action === 'pause') {
         pause(paths, 'Paused from the dashboard.');
@@ -237,16 +228,14 @@ const projectApi = (config: Config, paths: Paths): Api => {
     }
     return NOT_FOUND;
   };
-};
 
-/** What the project list says about a project; `problem` when its project.json can't be used. */
-const summarize = (factory: Factory, id: string) => {
-  try {
-    const { config } = loadProject(factory, id);
-    return { id, workflow: config.workflow, repo: config.target.repo, branch: config.target.branch };
-  } catch (e) {
-    return { id, problem: e instanceof Error ? e.message : String(e) };
-  }
+  return {
+    answer,
+    overview: () => {
+      const snapshot = look();
+      return { summary: summaryOf(snapshot), ledger: snapshot.ledger };
+    },
+  };
 };
 
 /** The dashboard of all projects, not listening yet. Projects are looked up per request, so new ones appear without a restart. */
@@ -263,17 +252,26 @@ export const uiServer = (factory: Factory): Server => {
     return api;
   };
 
+  /** One project's unusable files don't hide the others. */
+  const overviewEntry = (id: string): ReturnType<Api['overview']> => {
+    try {
+      return apiOf(id).overview();
+    } catch (e) {
+      return { summary: { id, needsOwner: true, problem: e instanceof Error ? e.message : String(e) }, ledger: [] };
+    }
+  };
+
   const answer = (req: IncomingMessage): Reply => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/') return { status: 200, type: 'text/html; charset=utf-8', body: readFileSync(join(factory.dir, 'ui/index.html'), 'utf8') };
-    if (url.pathname === '/api/projects') return json({ projects: projectIds(factory).map((id) => summarize(factory, id)) });
+    if (url.pathname === '/api/projects') return json(overviewOf(projectIds(factory).map(overviewEntry)));
     const [, id, action] = /^\/api\/projects\/([^/]+)\/([^/]+)$/.exec(url.pathname) ?? [];
     if (!id) return NOT_FOUND;
     // A custom header can't be sent cross-origin without a preflight this server never answers,
     // so other websites open in the browser can't pause, resume or reset a project.
     if (req.method === 'POST' && req.headers['x-factory'] !== '1') return text(403, 'Forbidden');
     if (!projectIds(factory).includes(id)) return text(404, 'No such project');
-    return apiOf(id)(req.method, action, url.searchParams);
+    return apiOf(id).answer(req.method, action, url.searchParams);
   };
 
   const answerSafely = (req: IncomingMessage): Reply => {

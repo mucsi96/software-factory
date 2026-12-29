@@ -72,13 +72,33 @@
   .scroll { max-height: 340px; overflow: auto; }
   code { font: 12px var(--mono); }
   .nowrap { white-space: nowrap; }
-  /* Everything about one project is hidden until that project's data is there. */
-  body:not(.on-project) .project-only { display: none; }
-  body.on-project #notice { display: none; }
+  /* One of three views: a project's page, the overview, or a message. The first two are hidden until their data is there. */
+  body:not(.on-project) .project-only, body:not(.on-overview) .overview-only { display: none; }
+  body.on-project #notice, body.on-overview #notice { display: none; }
   #notice { max-width: 720px; margin: 40px auto; padding: 0 20px; }
   #notice section { overflow-wrap: anywhere; } #notice h2 { font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--text); }
   #notice pre { white-space: pre-wrap; background: #0008; padding: 8px; border-radius: 6px; font: 12px var(--mono); }
   header h1 a { color: inherit; }
+
+  /* ---------- The overview ---------- */
+  body.on-overview #overview { display: block; }
+  #overview > section { margin-bottom: 16px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+  .card { position: relative; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+  .card:hover { border-color: #6ea8fe88; }
+  .card.needs-blocked { border-color: var(--bad); background: linear-gradient(#f851490f, #f851490f), var(--panel); }
+  .card.needs-held { border-color: var(--held); background: linear-gradient(#a371f70f, #a371f70f), var(--panel); }
+  .card h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--text); }
+  .card h2 a { color: inherit; flex: 1; min-width: 0; }
+  .card p { margin: 0; }
+  /* The whole card opens the project; links inside it stay on top. */
+  .card h2 a::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
+  .card h2 a:focus-visible { outline: none; } .card h2 a:focus-visible::after { outline: 2px solid var(--accent); }
+  .card p a { position: relative; z-index: 1; }
+  .card .why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-line; }
+  .card .foot { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 4px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .card .foot .bar { flex: 1; }
+  .card .worker { margin: 0; align-self: flex-start; }
 
   .bn-head { font-size: 15px; margin: 0 0 12px; }
   .bn { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 28px; }
@@ -192,13 +212,17 @@
   <h1><a href="#/">Software factory</a></h1>
   <span id="phase" class="project-only pill stopped">…</span>
   <span id="where" class="project-only muted"></span>
+  <span id="attention" class="overview-only pill" hidden></span>
   <span class="spacer"></span>
+  <div class="overview-only kpi"><b id="total-cost">–</b><span>API-equivalent</span></div>
+  <div class="overview-only kpi"><b id="total-week">–</b><span>of a weekly quota used</span></div>
+  <div class="overview-only kpi"><b id="total-sessions">–</b><span id="total-sessions-label">sessions running</span></div>
   <div class="project-only kpi"><b id="kpi-cost">–</b><span>API-equivalent</span></div>
   <div class="project-only kpi" id="kpi-runtime-box"><b id="kpi-runtime">–</b><span>running time</span></div>
   <div class="project-only kpi"><b id="kpi-week">–</b><span>of a weekly quota used</span></div>
   <div class="project-only kpi"><b id="kpi-progress">–</b><span>backlog items done</span></div>
   <button id="pause" class="project-only" title="Stop before the next agent session (the running one finishes), to adjust skills, instructions or the backlog">Pause</button>
-  <button id="notify" title="Get a desktop notification when the factory is blocked or held">Notify me</button>
+  <button id="notify" title="Get a desktop notification when a project is blocked or held">Notify me</button>
   <div class="project-only menu">
     <button id="menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-items" aria-label="More actions" title="More actions">⋯</button>
     <div id="menu-items" role="menu" aria-labelledby="menu" hidden>
@@ -207,6 +231,13 @@
   </div>
 </header>
 <div id="notice" role="status"></div>
+<main id="overview" class="overview-only">
+  <section>
+    <h2>Subscription quota, shared by all projects</h2>
+    <div id="total-quota"></div>
+  </section>
+  <div id="cards" class="cards"></div>
+</main>
 <main class="project-only">
   <div id="banner" class="banner" hidden></div>
   <section id="floor" class="floor wide" aria-label="Factory floor">
@@ -297,7 +328,8 @@ const ITEM_STAGES = ['requirements', 'design', 'implement', 'archive'];
 const GATE_NAMES = { ci: 'CI', comments: 'comments', 'deploy-guard': 'deploy-guard', 'test-guard': 'test-guard', 'leak-guard': 'leak-guard', 'openspec-validate': 'openspec', requirements: 'requirements review', plan: 'plan review', review: 'code review', acceptance: 'acceptance' };
 const PHASE_TEXT = { working: '● working', paused: '⏸ paused', held: '✋ held', blocked: '⛔ blocked', stopped: '■ stopped', done: '✓ done' };
 
-let lastPhase = null;
+/** The last phase seen of every project, to notice changes. */
+const phases = new Map();
 let lastActionKey = null;
 
 /* The address says what is shown: #/projects/<id> is a project's page, anything else the list of projects. */
@@ -310,15 +342,39 @@ const RESTART = `<h2>Restart the factory</h2>
   <pre>npm run factory -- run</pre>
   <p class="muted">It continues where it was. This page notices the restart by itself.</p>`;
 
-/** Shows a message instead of a project. */
+const NO_PROJECTS = `<h2>No projects yet</h2>
+  <p>A project is one GitHub repository the factory works on by itself. It plans the work as a list of small changes and delivers them one by one as pull requests, each merged only after its gates pass. The factory uses its own clone, never yours.</p>
+  <p>To add one, describe it in <code>work/projects/&lt;id&gt;/project.json</code>, as shown in <a href="https://github.com/mucsi96/software-factory#the-project" target="_blank">the README</a>. It then appears here by itself.</p>`;
+
+/** Shows one of the views: 'on-project', 'on-overview', or neither for a message. */
+function show(view) {
+  ['on-project', 'on-overview'].forEach((v) => document.body.classList.toggle(v, v === view));
+}
+
+/** Shows a message instead of a project or the overview. */
 function notice(html) {
-  document.body.classList.remove('on-project');
+  show(null);
   document.title = 'Software factory';
   const box = `<section>${html}</section>`;
   if ($('notice').dataset.html === box) return;
   $('notice').dataset.html = box;
   $('notice').innerHTML = box;
 }
+
+/** Notifies when a project gets blocked or held. The first look at a project only records its phase. */
+function announce(id, phase, reason) {
+  const before = phases.get(id);
+  phases.set(id, phase);
+  if (!before || before === phase || !['blocked', 'held'].includes(phase) || window.Notification?.permission !== 'granted') return;
+  const n = new Notification(phase === 'blocked' ? `${id} is blocked` : `${id} is waiting for you`, { body: (reason ?? '').split('\n')[0], tag: `${id} ${phase}` });
+  n.onclick = () => { window.focus(); location.hash = `#/projects/${id}`; };
+}
+
+const quotaBars = (readings, now) => readings.map((q) => {
+  const u = q.resetsAt * 1000 < now ? 0 : q.utilization;
+  return `<div class="quota"><span>${esc(label(q.window))}</span><div class="bar ${u >= .9 ? 'full' : u >= .7 ? 'hot' : ''}"><i style="width:${Math.min(100, u * 100)}%"></i></div><span>${pct(u)} · resets ${new Date(q.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>`;
+}).join('');
+const quotaUsed = (used) => Object.entries(used).map(([w, u]) => `${pct(u)} of a ${esc(label(w))} window`).join(', ') || 'no readings yet';
 
 /** The project's JSON, or null when the page has moved on to another project or there is nothing at this address. */
 async function get(path) {
@@ -497,40 +553,94 @@ function placeLoop() {
 }
 window.addEventListener('resize', placeLoop);
 
-/** The list of projects, and every reason why there is no project to show. */
-async function refreshList() {
-  const id = project;
+const STEP_TEXT = { author: 'agent at work', opened: 'pull request opened', gates: 'at the gates', fix: 'being fixed', merged: 'merged' };
+
+/** What a project works on: the item, then its stage and step. */
+function currentLine(p) {
+  const c = p.current;
+  if (!c) return p.phase === 'done' ? 'Everything is done 🎉' : '<span class="muted">Nothing begun yet</span>';
+  const where = [
+    c.stage && `${esc(STAGES[c.stage]?.name ?? c.stage)}${c.task ? ` step ${esc(c.task)}` : ''}`,
+    STEP_TEXT[c.step],
+    c.pr && (c.pr.url ? `<a href="${esc(c.pr.url)}" target="_blank">#${c.pr.number}</a>` : `#${c.pr.number}`),
+  ].filter(Boolean).join(' · ') || 'up next';
+  return `<b>${c.item === 'bootstrap' ? 'Bootstrap' : esc(c.item)}</b> ${esc(c.title)}<br><span class="muted">${where}</span>`;
+}
+
+function card(p) {
+  const title = `<a href="#/projects/${esc(p.id)}">${esc(p.id)}</a>`;
+  if (p.problem) return `<section class="card needs-blocked"><h2>${title}<span class="pill blocked">problem</span></h2><p class="why">${esc(p.problem)}</p></section>`;
+  // The first line says it; the project's page and the issue have the whole report.
+  const reason = p.reason?.split('\n')[0];
+  const why = p.phase === 'paused' ? `Until ${when(p.until)}: ${reason}` : reason;
+  return `<section class="card ${p.needsOwner ? `needs-${p.phase}` : ''}">
+    <h2>${title}<span class="pill ${p.phase}">${p.phase}</span></h2>
+    <p class="muted">${esc(p.workflow)} · ${esc(p.repo)} · <code>${esc(p.branch)}</code></p>
+    ${why ? `<p class="why">${esc(why)}</p>` : ''}
+    ${p.issue ? `<p><a href="${esc(p.issue)}" target="_blank">Open the issue</a></p>` : ''}
+    <p>${currentLine(p)}</p>
+    ${p.agent ? `<div class="worker">${esc(p.agent.replace(/^factory-/, ''))}</div>` : ''}
+    <div class="foot">${p.items ? `<div class="bar"><i style="width:${(p.items.done / p.items.total) * 100}%"></i></div><span>${p.items.done}/${p.items.total} items</span>` : '<span class="muted">No backlog yet</span><span class="spacer"></span>'}<b title="API-equivalent cost">${usd(p.cost)}</b></div>
+  </section>`;
+}
+
+function renderOverview({ projects, totals }) {
+  show('on-overview');
+  const blocked = projects.filter((p) => p.problem || p.phase === 'blocked'), waiting = projects.filter((p) => p.needsOwner);
+  const names = (list) => list.length === 1 ? list[0].id : `${list.length} projects`;
+  document.title = (blocked.length ? `⛔ BLOCKED: ${names(blocked)} · ` : waiting.length ? `✋ HELD: ${names(waiting)} · ` : '') + 'Software factory';
+  $('attention').hidden = !waiting.length;
+  $('attention').className = `overview-only pill ${blocked.length ? 'blocked' : 'held'}`;
+  $('attention').textContent = `${waiting.length} need${waiting.length === 1 ? 's' : ''} you`;
+  $('total-cost').textContent = usd(totals.cost);
+  $('total-week').textContent = totals.quotaUsed.seven_day !== undefined ? pct(totals.quotaUsed.seven_day) : '–';
+  $('total-sessions').textContent = totals.sessions;
+  $('total-sessions-label').textContent = totals.sessions === 1 ? 'session running' : 'sessions running';
+  $('total-quota').innerHTML = quotaBars(totals.quotaNow, Date.now()) + `<p class="muted">Used by all projects so far: ${quotaUsed(totals.quotaUsed)}.</p>`;
+  // Unchanged cards stay in place, so keyboard focus and text selection survive a refresh.
+  const html = projects.map(card).join('');
+  if ($('cards').dataset.html === html) return;
+  const focused = $('cards').contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+  $('cards').dataset.html = html;
+  $('cards').innerHTML = html;
+  if (focused) [...$('cards').querySelectorAll('a')].find((a) => a.getAttribute('href') === focused)?.focus();
+}
+
+/** All projects; null when the running factory is too old to summarize them. Notifies about each, whatever page is open. */
+async function getOverview() {
   const r = await fetch('/api/projects');
-  if (id !== project) return;
-  if (r.status === 404) return notice(RESTART);
+  if (r.status === 404) return null;
   if (!r.ok) throw new Error(await r.text());
-  const { projects } = await r.json();
+  const overview = await r.json();
+  if (!overview.totals) return null;
+  overview.projects.forEach((p) => p.problem ? announce(p.id, 'blocked', p.problem) : announce(p.id, p.phase, p.reason));
+  return overview;
+}
+
+/** The overview, and every reason why there is no project to show. */
+async function refreshOverview() {
+  const id = project;
+  const overview = await getOverview();
   if (id !== project) return;
-  if (!id && projects.length === 1) return location.replace(`#/projects/${projects[0].id}`);
-  const list = projects.map((p) => `<p><a href="#/projects/${esc(p.id)}"><b>${esc(p.id)}</b></a> <span class="muted">${p.problem ? 'has a problem' : `${esc(p.repo)} · ${esc(p.workflow)}`}</span></p>`).join('')
-    || '<p class="muted">No project yet. The README describes how to set one up.</p>';
+  if (!overview) return notice(RESTART);
+  const { projects } = overview;
+  if (!id) return projects.length ? renderOverview(overview) : notice(NO_PROJECTS);
   // A project in this list was only missing for a moment: its page comes with the next refresh.
-  if (id && projects.some((p) => p.id === id)) return;
-  notice(`<h2>${id ? `There is no project <code>${esc(id)}</code>` : 'Projects'}</h2>${list}`);
+  if (projects.some((p) => p.id === id)) return;
+  notice(`<h2>There is no project <code>${esc(id)}</code></h2><p><a href="#/">Show all projects</a></p>`);
 }
 
 async function refreshProject() {
   const s = await get('state');
-  if (!s) return refreshList();
-  document.body.classList.add('on-project');
+  if (!s) return refreshOverview();
+  show('on-project');
   const f = s.factory;
   $('phase').className = 'project-only pill ' + f.phase;
   $('phase').textContent = f.phase;
   $('where').innerHTML = `<b>${esc(project)}</b> · ${esc(f.repo)} · <code>${esc(f.branch)}</code>${f.legacy ? ` ← requirements from <code>${esc(f.legacy)}</code>` : ''}${f.pid ? ` · pid ${f.pid}` : ''}`;
   document.title = (f.phase === 'blocked' ? '⛔ BLOCKED · ' : f.phase === 'held' ? '✋ HELD · ' : f.phase === 'paused' ? '⏸ ' : '') + `${project} · Software factory`;
-  if (f.phase === 'blocked' && lastPhase && lastPhase !== 'blocked' && Notification.permission === 'granted') {
-    new Notification('Software factory is blocked', { body: (f.blocked?.reason ?? '').split('\n')[0] });
-  }
-  if (f.phase === 'held' && lastPhase && lastPhase !== 'held' && Notification.permission === 'granted') {
-    new Notification('Software factory is waiting for you', { body: f.hold?.reason ?? '' });
-  }
+  announce(project, f.phase, f.phase === 'blocked' ? f.blocked?.reason : f.hold?.reason);
   $('pause').hidden = !f.pid || Boolean(f.hold);
-  lastPhase = f.phase;
 
   const banner = $('banner');
   if (f.phase === 'blocked' && f.blocked) {
@@ -566,11 +676,7 @@ async function refreshProject() {
   $('kpi-runtime').textContent = dur(c.runtimeMs);
   $('kpi-runtime-box').title = `${c.runtimeRuns} runs of the factory; agents were busy ${dur(c.agentMs)} of it (sessions recorded since tracking began)`;
   $('kpi-week').textContent = c.quotaUsed.seven_day !== undefined ? pct(c.quotaUsed.seven_day) : '–';
-  $('quota').innerHTML = (c.quotaNow.length ? c.quotaNow : []).map((q) => {
-    const stale = q.resetsAt * 1000 < s.now;
-    const u = stale ? 0 : q.utilization;
-    return `<div class="quota"><span>${label(q.window)}</span><div class="bar ${u >= .9 ? 'full' : u >= .7 ? 'hot' : ''}"><i style="width:${Math.min(100, u * 100)}%"></i></div><span>${pct(u)} · resets ${new Date(q.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>`;
-  }).join('') + `<p class="muted">Used by the factory so far: ${Object.entries(c.quotaUsed).map(([w, u]) => `${pct(u)} of a ${label(w)} window`).join(', ') || 'no readings yet'}. Billed: ${usd(c.billed)}.</p>`;
+  $('quota').innerHTML = quotaBars(c.quotaNow, s.now) + `<p class="muted">Used by this project so far: ${quotaUsed(c.quotaUsed)}. Billed: ${usd(c.billed)}.</p>`;
 
   const p = s.progress;
   if (p) {
@@ -671,14 +777,13 @@ $('notify').addEventListener('click', () => Notification.requestPermission().the
 if (window.Notification?.permission === 'granted') $('notify').textContent = 'Notifications on';
 
 const loop = (fn, ms) => { const tick = () => fn().catch((e) => console.warn(e)).finally(() => setTimeout(tick, ms)); tick(); };
-/** One refresh of what the address shows. Before a project's first data, an error is all there is to show. */
-const refresh = () => (project ? refreshProject() : refreshList()).catch((e) => {
+/** One refresh of what the address shows. Before its first data, an error is all there is to show. */
+const refresh = () => (project ? refreshProject() : refreshOverview()).catch((e) => {
   console.warn(e);
-  if (!document.body.classList.contains('on-project')) notice(`<h2>The dashboard can't be shown</h2><pre>${esc(e.message)}</pre>`);
+  if (!document.body.matches('.on-project, .on-overview')) notice(`<h2>The dashboard can't be shown</h2><pre>${esc(e.message)}</pre>`);
 });
 window.addEventListener('hashchange', () => {
   project = projectInAddress();
-  lastPhase = null;
   lastActionKey = null;
   current = { file: null, offset: 0, pinned: false };
   // Filled only once their data is there, so they would keep showing the project before.
@@ -693,6 +798,8 @@ window.addEventListener('hashchange', () => {
 loop(refresh, 3000);
 loop(refreshFeed, 2000);
 loop(refreshLogs, 15000);
+// On a project's page, the other projects can still need the owner.
+loop(async () => { if (project) await getOverview(); }, 15000);
 </script>
 </body>
 </html>

@@ -9,6 +9,7 @@ import { readCheckpoints } from './checkpoints.ts';
 import type { Project } from './config.ts';
 import { loadFactory } from './config.ts';
 import type { CostEntry } from './costs.ts';
+import type { Overview, ProjectSummary } from './overview.ts';
 import { readJournal } from './progress.ts';
 import { projectPaths, saveProject } from './projects.ts';
 import { uiServer } from './ui.ts';
@@ -78,18 +79,20 @@ const change = { method: 'POST', headers: { 'x-factory': '1' } };
 
 test('the project list names every project, also one added later or with an unusable file', () =>
   withDashboard(two, async ({ factory, call }) => {
-    const list = async () => ((await (await call('/api/projects')).json()) as { projects: { id: string; problem?: string }[] }).projects;
-    const [film, language] = [
-      { id: 'film-search', workflow: 'goal', repo: 'o/film-tracker', branch: 'factory/film-search' },
-      { id: 'learn-language', workflow: 'rewrite', repo: 'o/learn-language', branch: 'rewrite' },
-    ];
-    assert.deepEqual(await list(), [film, language]);
+    const overview = async () => (await (await call('/api/projects')).json()) as Overview;
+    const list = async () => (await overview()).projects as (ProjectSummary & { problem?: string })[];
+    const [film, language] = await list();
+    assert.deepEqual([film.id, film.workflow, film.repo, film.branch, film.cost], ['film-search', 'goal', 'o/film-tracker', 'factory/film-search', 1]);
+    assert.deepEqual([language.id, language.workflow, language.repo, language.branch, language.cost], ['learn-language', 'rewrite', 'o/learn-language', 'rewrite', 2]);
+    assert.deepEqual((await overview()).totals, { cost: 3, sessions: 0, quotaUsed: {}, quotaNow: [] });
 
     saveProject(factory, 'another', { ...goal, target: { ...goal.target, repo: 'o/another' } });
     writeFileSync(join(factory.projects, 'film-search/project.json'), '{"workflow":"goal"}');
-    const [another, broken, untouched] = await list();
+    // The unusable one needs the owner, so it comes first.
+    const [broken, another, untouched] = await list();
     assert.equal(another.id, 'another');
     assert.equal(broken.id, 'film-search');
+    assert.equal(broken.needsOwner, true);
     assert.match(String(broken.problem), /target\.repo is missing/);
     assert.deepEqual(untouched, language);
     // Its own page says why; the other project's page isn't affected.
@@ -100,7 +103,7 @@ test('the project list names every project, also one added later or with an unus
   }));
 
 test('without projects, the list is empty', () =>
-  withDashboard({}, async ({ call }) => assert.deepEqual(await (await call('/api/projects')).json(), { projects: [] })));
+  withDashboard({}, async ({ call }) => assert.deepEqual(await (await call('/api/projects')).json(), { projects: [], totals: { cost: 0, sessions: 0, quotaUsed: {}, quotaNow: [] } })));
 
 test('every project has its own state, logs and feed', () =>
   withDashboard(two, async ({ call }) => {
@@ -129,6 +132,21 @@ test("an unknown log file is not found, also when it exists elsewhere or is anot
       assert.equal(await r.text(), 'No such log file', file);
     }
     assert.equal((await call('/api/projects/film-search/feed')).status, 404);
+  }));
+
+test('the overview counts running sessions and puts a blocked project first with its issue', () =>
+  withDashboard(two, async ({ factory, call }) => {
+    const overview = async () => (await (await call('/api/projects')).json()) as { projects: ProjectSummary[]; totals: Overview['totals'] };
+    writeFileSync(factory.lock, String(process.pid));
+    // The logs' session `s` isn't in the ledgers, so it still runs in both.
+    assert.equal((await overview()).totals.sessions, 2);
+    assert.equal((await overview()).projects[0].agent, 'factory-implement');
+
+    const { state } = projectPaths(factory, 'learn-language');
+    writeFileSync(state, JSON.stringify({ fixAttempts: {}, blocked: { pr: 7, url: 'https://github.com/o/learn-language/issues/8', reason: 'Still failing', since: '2026-12-29T10:00:00.000Z' } }));
+    const [first, second] = (await overview()).projects;
+    assert.deepEqual([first.id, first.phase, first.reason, first.issue], ['learn-language', 'blocked', 'Still failing', 'https://github.com/o/learn-language/issues/8']);
+    assert.deepEqual([second.id, second.phase, second.needsOwner], ['film-search', 'working', false]);
   }));
 
 test('an unknown project or request is not found, and changes nothing', () =>
