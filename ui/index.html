@@ -146,6 +146,7 @@
 
   .worker { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font: 11px var(--mono); color: var(--accent); background: #0b0d11; border: 1px solid #6ea8fe44; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
   .worker::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: blink 1s ease-in-out infinite; }
+  .worker.waits { color: var(--warn); border-color: #d2992244; } .worker.waits::before { background: var(--warn); animation: none; }
   .fixing .worker { color: var(--warn); border-color: #d2992244; } .fixing .worker::before { background: var(--warn); }
 
   .link { flex: 1 1 28px; min-width: 28px; height: 2px; background: var(--line); position: relative; margin: 0 2px; }
@@ -400,12 +401,14 @@ const worker = (agent, s) => `<div class="worker" title="${esc(agent)} is workin
 /** The animated factory floor: where the current backlog item is, where its PR is, and who works on it. */
 function renderFloor(s) {
   const f = s.factory, p = s.pipeline ?? { step: 'idle', gates: [] }, prog = s.progress, a = s.active;
-  const working = f.phase === 'working';
+  // In the queue for a free session it is at work, but nothing moves.
+  const queued = f.phase === 'working' && Boolean(p.queuedSince);
+  const working = f.phase === 'working' && !queued;
   const floor = $('floor');
   floor.classList.toggle('still', !working);
   floor.classList.toggle('blocked-floor', f.phase === 'blocked');
-  $('floor-state').className = 'state-badge ' + f.phase;
-  $('floor-state').textContent = PHASE_TEXT[f.phase] ?? f.phase;
+  $('floor-state').className = 'state-badge ' + (queued ? 'paused' : f.phase);
+  $('floor-state').textContent = queued ? '⏳ waiting' : PHASE_TEXT[f.phase] ?? f.phase;
 
   // Which item and which stage. Before the first event, fall back to the merged progress.
   const bootstrapping = p.item === 'bootstrap' || (prog && prog.bootstrap.some((b) => !b.done) && !p.stage);
@@ -449,6 +452,7 @@ function renderFloor(s) {
   const stageInfo = STAGES[p.stage] ?? null;
   const isFix = step === 'fix';
   const agentHere = (agents) => a && agents.includes(a.agent) ? worker(a.agent, s) : '';
+  const queueHere = (here) => queued && here ? '<div class="worker waits">waiting for a free session</div>' : '';
   const authorAgent = stageInfo?.agent ?? 'agent';
   const authorState = step === 'author' ? 'active' : ['opened', 'gates', 'fix', 'merged'].includes(step) ? 'done' : 'todo';
   const prState = step === 'opened' ? 'active' : ['gates', 'fix', 'merged'].includes(step) ? 'done' : 'todo';
@@ -466,15 +470,15 @@ function renderFloor(s) {
 
   $('station-label').innerHTML = pr ? `Pull request ${prLabel} <span class="muted" style="text-transform:none;letter-spacing:0">${esc(pr.title)}</span>` : 'Pull request';
   $('station').innerHTML = !p.stage ? `<p class="muted">${f.phase === 'stopped' ? 'The factory is not running. Start it with <code>npm run factory -- run</code> (in tmux).' : 'Nothing on the floor yet.'}</p>` :
-    `<div class="node ${authorState}" id="n-author"><span class="ico">🤖</span><div class="name">Author</div><div class="sub">${esc(authorAgent.replace(/^factory-/, ''))} agent</div>${agentHere([authorAgent])}</div>` +
+    `<div class="node ${authorState}" id="n-author"><span class="ico">🤖</span><div class="name">Author</div><div class="sub">${esc(authorAgent.replace(/^factory-/, ''))} agent</div>${agentHere([authorAgent])}${queueHere(step === 'author')}</div>` +
     link(step === 'opened' && working ? 'flow' : prState !== 'todo' ? 'done' : '') +
     `<div class="node ${prState}" id="n-pr"><span class="ico">🔀</span><div class="name">PR ${prLabel}</div><div class="sub">${step === 'opened' ? 'waiting for the gates' : pr?.kind ? esc(pr.kind) + ' PR' : 'opened by the author'}</div></div>` +
     link(step === 'gates' && working ? 'flow' : ['gates', 'merged'].includes(step) ? 'done' : '') +
-    `<div class="node gates ${gatesState}" id="n-gates"><div class="name">Gates</div><div class="gates">${chips || '<span class="muted">cheapest first, stop at the first failure</span>'}</div>${checks}${agentHere(gateAgents)}${!a && running?.id === 'ci' && working ? '<div class="worker" style="color:var(--warn)">waiting for GitHub Actions</div>' : ''}</div>` +
+    `<div class="node gates ${gatesState}" id="n-gates"><div class="name">Gates</div><div class="gates">${chips || '<span class="muted">cheapest first, stop at the first failure</span>'}</div>${checks}${agentHere(gateAgents)}${queueHere(step === 'gates')}${!a && running?.id === 'ci' && working ? '<div class="worker" style="color:var(--warn)">waiting for GitHub Actions</div>' : ''}</div>` +
     link(step === 'merged' ? (working ? 'flow ok' : 'done') : '') +
     `<div class="node ${mergeState}" id="n-merge"><span class="ico">⛙</span><div class="name">Merge</div><div class="sub">into <code>${esc(f.branch)}</code></div></div>` +
     `<div class="loop ${isFix ? 'active' : ''}" id="loop"></div>` +
-    `<div class="node fix-node ${isFix ? 'fixing' : p.fix ? '' : 'todo'}" id="n-fix"><span class="ico">🔧</span><b>Fix</b> <span class="muted">${p.fix ? `attempt ${p.fix.attempt}/${f.maxFixAttempts}${p.fix.failed.length ? ` · ${esc(p.fix.failed.join(', '))}` : ''}` : `up to ${f.maxFixAttempts} attempts`}</span>${agentHere(['factory-fix', 'factory-requirements-fix'])}</div>`;
+    `<div class="node fix-node ${isFix ? 'fixing' : p.fix ? '' : 'todo'}" id="n-fix"><span class="ico">🔧</span><b>Fix</b> <span class="muted">${p.fix ? `attempt ${p.fix.attempt}/${f.maxFixAttempts}${p.fix.failed.length ? ` · ${esc(p.fix.failed.join(', '))}` : ''}` : `up to ${f.maxFixAttempts} attempts`}</span>${agentHere(['factory-fix', 'factory-requirements-fix'])}${queueHere(isFix)}</div>`;
   placeLoop();
 
   // Ticker: one line of what is happening right now, instead of the full log.
@@ -486,7 +490,8 @@ function renderFloor(s) {
     t.innerHTML = `<span class="who">🤖 ${esc(a.agent)}</span><span class="muted">${dur(s.now - a.startedAt)}</span><span><b>${l ? usd(l.apiCost) : '…'}</b> <small>so far</small></span><span class="act ${key !== lastActionKey ? 'fresh' : ''}" title="${esc(act?.text ?? '')}">${actHtml}</span><small title="${esc(l ? tokens(l.tokens) : '')} · ${esc(a.sessionID ?? '')}">${l ? `${l.sessions.length} session${l.sessions.length > 1 ? 's' : ''} · ${esc(l.models.join(', '))}` : ''}</small>`;
     lastActionKey = key;
   } else {
-    const ctx = running?.id === 'ci' ? `⏳ Waiting for CI on PR #${pr?.number}${ci ? `: ${ciDone} of ${ci.length} checks finished` : ''}.`
+    const ctx = queued ? `⏳ Waiting for a free session for ${dur(s.now - Date.parse(p.queuedSince))}: the factory already runs as many as <code>maxParallelSessions</code> allows.`
+      : running?.id === 'ci' ? `⏳ Waiting for CI on PR #${pr?.number}${ci ? `: ${ciDone} of ${ci.length} checks finished` : ''}.`
       : running ? `Running the <b>${esc(running.id)}</b> gate.`
       : f.phase === 'working' ? 'Between sessions: checking the PR, merging or preparing the next stage.'
       : f.phase === 'stopped' ? 'The factory is not running. Start it with <code>npm run factory -- run</code> (in tmux).'
@@ -537,7 +542,7 @@ function renderBottlenecks(b) {
   $('bottlenecks').innerHTML = `<p class="bn-head"><b>${isCi ? 'Waiting for CI' : ACTIVITIES[top.activity].name}</b> takes the most time: ${pct(isCi ? ciShare : top.share)} of ${span(b.recent)}${isCi && specs ? ` (${pct(specs.share)} on PRs that change only specs)` : ''}, ${dur(top.medianMs)} each time${topRatio >= 1.5 ? `, <span class="slower">${topRatio.toFixed(1)}× as long as in ${span(b.baseline)}</span>` : ''}.</p>
     <div class="bn"><div><table><tr><th>${span(b.recent)}</th><th></th><th class="num">share</th><th class="num">time</th><th class="num">runs</th><th class="num">median</th>${b.baseline.length ? `<th class="num">vs ${span(b.baseline)}</th>` : ''}</tr>${rows}</table></div>
     <div><div class="muted" style="font-size:12px;margin-bottom:8px">Working time per merged PR, by backlog item (highest ${dur(max)})</div><div class="bn-chart">${bars}</div><div class="bn-axis"><span>${esc(b.items[0].item)}</span><span>${esc(b.items.at(-1).item)}</span></div></div></div>
-    <p class="muted" style="margin:10px 0 0;font-size:12px">Only time the factory was working: held, blocked, quota pauses and stops are left out.</p>`;
+    <p class="muted" style="margin:10px 0 0;font-size:12px">Only time the factory was working: held, blocked, quota pauses, waiting for a free session and stops are left out.</p>`;
 }
 
 /** Draws the fix loop under the floor: from the gates back to the pull request. */
@@ -561,7 +566,8 @@ function currentLine(p) {
   if (!c) return p.phase === 'done' ? 'Everything is done 🎉' : '<span class="muted">Nothing begun yet</span>';
   const where = [
     c.stage && `${esc(STAGES[c.stage]?.name ?? c.stage)}${c.task ? ` step ${esc(c.task)}` : ''}`,
-    STEP_TEXT[c.step],
+    // Its agent hasn't begun while it waits for a free session.
+    !(p.queued && c.step === 'author') && STEP_TEXT[c.step],
     c.pr && (c.pr.url ? `<a href="${esc(c.pr.url)}" target="_blank">#${c.pr.number}</a>` : `#${c.pr.number}`),
   ].filter(Boolean).join(' · ') || 'up next';
   return `<b>${c.item === 'bootstrap' ? 'Bootstrap' : esc(c.item)}</b> ${esc(c.title)}<br><span class="muted">${where}</span>`;
@@ -580,6 +586,7 @@ function card(p) {
     ${p.issue ? `<p><a href="${esc(p.issue)}" target="_blank">Open the issue</a></p>` : ''}
     <p>${currentLine(p)}</p>
     ${p.agent ? `<div class="worker">${esc(p.agent.replace(/^factory-/, ''))}</div>` : ''}
+    ${p.queued ? '<div class="worker waits">waiting for a free session</div>' : ''}
     <div class="foot">${p.items ? `<div class="bar"><i style="width:${(p.items.done / p.items.total) * 100}%"></i></div><span>${p.items.done}/${p.items.total} items</span>` : '<span class="muted">No backlog yet</span><span class="spacer"></span>'}<b title="API-equivalent cost">${usd(p.cost)}</b></div>
   </section>`;
 }

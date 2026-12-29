@@ -56,6 +56,14 @@ test('a summary says why the project waits, and links the issue only while it is
   assert.equal(summaryOf(snapshot('x', { hold: { id: 'pause', reason: 'later' } })).reason, null);
 });
 
+test('a project in the queue for a session says so, but not once it is held or stopped', () => {
+  const at = pipeline({ event: 'implement', item: 'F02', task: '1.2' }, { event: 'session-queued', agent: 'factory-implement' });
+  const queued = (over: Partial<Snapshot> = {}) => summaryOf(snapshot('x', { pipeline: at, ...over })).queued;
+  assert.equal(queued(), true);
+  assert.equal(queued({ phase: { phase: 'stopped' } }), false);
+  assert.equal(queued({ pipeline: pipeline({ event: 'implement', item: 'F02', task: '1.2' }) }), false);
+});
+
 test('the current item has its stage and step', () => {
   const at = pipeline(
     { event: 'implement', item: 'F02', task: '1.2' },

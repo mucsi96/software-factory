@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import type { CostMeta, Price } from './costs.ts';
 import { recordSession, usd } from './costs.ts';
 import { run, runLogged, sleep } from './sh.ts';
+import type { Slots } from './slots.ts';
+import { journal } from './state.ts';
 
 export type Verdict = {
   verdict: 'pass' | 'fail';
@@ -20,6 +22,9 @@ export type AgentRun = {
   retries: number;
   archive: boolean;
   logs: string;
+  /** The project's state file; waiting for a free session is journaled next to it. */
+  state: string;
+  slots: Slots;
   meta: CostMeta;
   costs: { ledger: string; pricing: Record<string, Price>; chainGapMinutes: number };
 };
@@ -85,7 +90,8 @@ export const stopTestPod = (cwd: string): void => {
 /**
  * Runs an agent session and returns the log of the attempt that finished. Every attempt is a new,
  * independent OpenCode session (`opencode run` without --session/--continue/--fork): fresh context,
- * one prompt, no memory of earlier stages beyond what is in the repository.
+ * one prompt, no memory of earlier stages beyond what is in the repository. It takes one of the
+ * factory's session slots and gives it back when it ends, so the wait before a retry holds none.
  */
 export const runAgent = async (spec: AgentRun): Promise<string> => {
   mkdirSync(spec.logs, { recursive: true });
@@ -99,7 +105,7 @@ export const runAgent = async (spec: AgentRun): Promise<string> => {
     ...(spec.model ? ['--model', spec.model] : []),
     spec.prompt,
   ];
-  const attempt = async (n: number): Promise<string> => {
+  const session = async () => {
     stopTestPod(spec.cwd);
     const started = Date.now();
     const log = join(spec.logs, `${new Date().toISOString().replaceAll(':', '-')}-${spec.agent}.jsonl`);
@@ -114,6 +120,13 @@ export const runAgent = async (spec: AgentRun): Promise<string> => {
       const cost = recordSession(spec.costs.ledger, spec.cwd, spec.costs.pricing, { sessionID, agent: spec.agent, title: spec.title, meta: spec.meta, chainGapMinutes: spec.costs.chainGapMinutes, durationMs: Date.now() - started });
       console.log(`[factory] ${spec.agent} ${sessionID}: ${usd(cost.apiCost)} API-equivalent (${cost.sessions.length} sessions)`);
     }
+    return { code, timedOut, log };
+  };
+  const attempt = async (n: number): Promise<string> => {
+    const { code, timedOut, log } = await spec.slots(session, {
+      queued: () => journal(spec.state, 'session-queued', { agent: spec.agent }),
+      started: () => journal(spec.state, 'session-started', { agent: spec.agent }),
+    });
     if (code === 0) {
       return log;
     }

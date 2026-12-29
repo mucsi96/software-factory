@@ -78,6 +78,8 @@ export type Factory = {
   root: string;
   lock: string;
   projects: string;
+  /** How many agent sessions run at the same time, over all projects. */
+  maxParallelSessions: number;
   defaults: Defaults;
   former: FormerProject;
 };
@@ -103,9 +105,13 @@ export type Paths = {
 };
 
 export const loadFactory = (file: string): Factory => {
-  const { workDir, name: _name, product, legacy, template, target, ...defaults } = JSON.parse(readFileSync(file, 'utf8')) as Defaults &
-    FormerProject & { workDir: string; name?: string };
+  const { workDir, maxParallelSessions = 2, name: _name, product, legacy, template, target, ...defaults } = JSON.parse(readFileSync(file, 'utf8')) as Defaults &
+    FormerProject & { workDir: string; maxParallelSessions?: number; name?: string };
+  // With less than one, every session would wait forever.
+  if (!Number.isInteger(maxParallelSessions) || maxParallelSessions < 1) {
+    throw new Error(`maxParallelSessions in ${file} must be a whole number of at least 1.`);
+  }
   const dir = dirname(resolve(file));
   const root = resolve(dir, workDir);
-  return { dir, root, lock: join(root, '.lock'), projects: join(root, 'projects'), defaults, former: { product, legacy, template, target } };
+  return { dir, root, lock: join(root, '.lock'), projects: join(root, 'projects'), maxParallelSessions, defaults, former: { product, legacy, template, target } };
 };

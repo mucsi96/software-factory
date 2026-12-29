@@ -1,3 +1,4 @@
+import { NOTES } from './bottlenecks.ts';
 import type { PrKind } from './config.ts';
 import type { JournalEvent } from './progress.ts';
 import { itemOf } from './pr.ts';
@@ -17,6 +18,8 @@ export type Pipeline = {
   step: Step;
   /** When the current step began (ISO). */
   since: string | null;
+  /** Since when its next session waits for a free one (ISO), if it does. */
+  queuedSince: string | null;
   pr: { number: number; title: string; url: string | null; kind: PrKind | null } | null;
   gates: { id: string; type: 'ci' | 'agent' | 'check'; agent: string | null; status: GateStatus }[];
   fix: { attempt: number; failed: string[] } | null;
@@ -46,7 +49,7 @@ const gateList = (ids: readonly string[]): Pipeline['gates'] =>
     status: 'pending',
   }));
 
-const empty: Pipeline = { stage: null, item: null, task: null, step: 'idle', since: null, pr: null, gates: [], fix: null };
+const empty: Pipeline = { stage: null, item: null, task: null, step: 'idle', since: null, queuedSince: null, pr: null, gates: [], fix: null };
 
 /**
  * What the factory floor looks like now, replayed from the journal: the stage of the current
@@ -55,7 +58,9 @@ const empty: Pipeline = { stage: null, item: null, task: null, step: 'idle', sin
  * journaled one by one.
  */
 export const pipelineOf = (journal: readonly JournalEvent[], gates: Record<PrKind, string[]>, activeAgent: string | null = null): Pipeline => {
-  const p = journal.reduce<Pipeline>((s, e) => {
+  const p = journal.reduce<Pipeline>((before, e) => {
+    // Any other event ends the wait, also when the factory was stopped during it.
+    const s = { ...before, queuedSince: NOTES.has(e.event) ? before.queuedSince : null };
     const at = e.at;
     const pr = typeof e.pr === 'number' ? e.pr : null;
     switch (e.event) {
@@ -111,6 +116,8 @@ export const pipelineOf = (journal: readonly JournalEvent[], gates: Record<PrKin
         return { ...s, step: 'opened', since: at };
       case 'merged':
         return { ...s, step: 'merged', since: at, gates: s.gates.map((g) => ({ ...g, status: 'pass' })) };
+      case 'session-queued':
+        return { ...s, queuedSince: at };
       case 'cycle-error':
         return { ...s, gates: s.gates.map((g) => (g.status === 'running' ? { ...g, status: 'pending' } : g)) };
       default:

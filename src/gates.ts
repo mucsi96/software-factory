@@ -7,6 +7,7 @@ import { exposeLegacy } from './git.ts';
 import { clearVerdict, formatVerdict, readVerdict, runAgent } from './opencode.ts';
 import { itemOf } from './pr.ts';
 import { run } from './sh.ts';
+import type { Slots } from './slots.ts';
 import { journal } from './state.ts';
 
 export type GateResult = { gate: string; pass: boolean; report: string };
@@ -37,7 +38,7 @@ const scriptGate = (gate: string, pr: Pr, config: Config, paths: Paths): GateRes
   };
 };
 
-const agentGate = async (gate: string, kind: PrKind, pr: Pr, config: Config, paths: Paths): Promise<GateResult> => {
+const agentGate = async (gate: string, kind: PrKind, pr: Pr, config: Config, paths: Paths, slots: Slots): Promise<GateResult> => {
   clearVerdict(paths.out);
   exposeLegacy(paths, AGENT_GATES[gate].legacy);
   const log = await runAgent({
@@ -49,6 +50,8 @@ const agentGate = async (gate: string, kind: PrKind, pr: Pr, config: Config, pat
     retries: config.budget.maxAgentRetries,
     archive: config.opencode.archiveSessions,
     logs: paths.logs,
+    state: paths.state,
+    slots,
     meta: { stage: `gate:${gate}`, item: itemOf(pr.title), pr: pr.number },
     costs: { ledger: paths.costs, pricing: config.pricing ?? {}, chainGapMinutes: config.quota?.chainGapMinutes ?? 90 },
     prompt: [
@@ -61,7 +64,7 @@ const agentGate = async (gate: string, kind: PrKind, pr: Pr, config: Config, pat
   return { gate, pass: verdict.verdict === 'pass', report: formatVerdict(gate, verdict) };
 };
 
-export const runGate = async (gate: string, kind: PrKind, pr: Pr, config: Config, paths: Paths): Promise<GateResult> => {
+export const runGate = async (gate: string, kind: PrKind, pr: Pr, config: Config, paths: Paths, slots: Slots): Promise<GateResult> => {
   if (gate === 'ci') {
     const r = await waitForChecks(config.target.repo, pr.number, paths.target, config.ci);
     return { gate, pass: r.pass, report: `#### Gate \`ci\`: ${r.pass ? 'PASS' : 'FAIL'}\n${r.findings}` };
@@ -77,12 +80,12 @@ export const runGate = async (gate: string, kind: PrKind, pr: Pr, config: Config
     return scriptGate(gate, pr, config, paths);
   }
   if (gate in AGENT_GATES) {
-    return agentGate(gate, kind, pr, config, paths);
+    return agentGate(gate, kind, pr, config, paths, slots);
   }
   throw new Error(`Unknown gate ${gate}`);
 };
 
-export const runGates = async (kind: PrKind, pr: Pr, config: Config, paths: Paths): Promise<GateResult[]> =>
+export const runGates = async (kind: PrKind, pr: Pr, config: Config, paths: Paths, slots: Slots): Promise<GateResult[]> =>
   config.gates[kind].reduce<Promise<GateResult[]>>(async (accP, gate) => {
     const acc = await accP;
     if (acc.some((r) => !r.pass)) {
@@ -90,7 +93,7 @@ export const runGates = async (kind: PrKind, pr: Pr, config: Config, paths: Path
     }
     // Journaled one by one so the dashboard shows which gate runs (CI can take long without any agent running).
     journal(paths.state, 'gate-started', { pr: pr.number, gate });
-    const result = await runGate(gate, kind, pr, config, paths);
+    const result = await runGate(gate, kind, pr, config, paths, slots);
     journal(paths.state, 'gate-finished', { pr: pr.number, gate, pass: result.pass });
     return [...acc, result];
   }, Promise.resolve([]));

@@ -20,6 +20,8 @@ import { costReport, itemCost, lastReadings, percent, quotaNow, readLedger, sumQ
 import type { CostMeta } from './costs.ts';
 import { LEGACY_AWARE, itemOf, prKind } from './pr.ts';
 import { must, sleep } from './sh.ts';
+import type { Slots } from './slots.ts';
+import { sessionSlots } from './slots.ts';
 import type { State } from './state.ts';
 import { journal, loadState, saveState } from './state.ts';
 import { serveUi } from './ui.ts';
@@ -31,6 +33,8 @@ type Ctx = {
   config: RewriteConfig;
   paths: Paths;
   state: State;
+  /** The session slots all projects share. */
+  slots: Slots;
   /** Whether this process has brought the project's clones up to date. */
   prepared: boolean;
 };
@@ -59,6 +63,8 @@ const session = (ctx: Ctx, agent: string, role: 'author' | 'implement', title: s
     retries: ctx.config.budget.maxAgentRetries,
     archive: ctx.config.opencode.archiveSessions,
     logs: ctx.paths.logs,
+    state: ctx.paths.state,
+    slots: ctx.slots,
   });
 };
 
@@ -99,7 +105,7 @@ const handlePr = async (ctx: Ctx, pr: Pr, kind: PrKind): Promise<Outcome> => {
     ].join('\n'), ['conflict']);
   }
   journal(paths.state, 'gating', { pr: pr.number, kind, title: pr.title, url: pr.url });
-  const results = await runGates(kind, pr, config, paths);
+  const results = await runGates(kind, pr, config, paths, ctx.slots);
   const passed = results.length === config.gates[kind].length && results.every((r) => r.pass);
   const ledger = readLedger(paths.costs);
   const item = itemOf(pr.title);
@@ -475,7 +481,7 @@ const main = async (): Promise<void> => {
       importInstallation(factory);
       const [id] = selectProjects(factory, options.project, false);
       const { config, paths, state } = openProject(factory, id);
-      const ctx: Ctx = { config: asRewrite(config), paths, state, prepared: false };
+      const ctx: Ctx = { config: asRewrite(config), paths, state, slots: sessionSlots(factory.maxParallelSessions), prepared: false };
       if (command === 'run') {
         trackRuntime(paths);
         serveUi(factory);

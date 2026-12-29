@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -147,6 +147,18 @@ test('the overview counts running sessions and puts a blocked project first with
     const [first, second] = (await overview()).projects;
     assert.deepEqual([first.id, first.phase, first.reason, first.issue], ['learn-language', 'blocked', 'Still failing', 'https://github.com/o/learn-language/issues/8']);
     assert.deepEqual([second.id, second.phase, second.needsOwner], ['film-search', 'working', false]);
+  }));
+
+test('a project in the queue runs no session, even if its last log looks unfinished', () =>
+  withDashboard(two, async ({ factory, call }) => {
+    writeFileSync(factory.lock, String(process.pid));
+    const { work } = projectPaths(factory, 'film-search');
+    appendFileSync(join(work, 'journal.jsonl'), `${JSON.stringify({ at: '2026-12-29T10:05:00.000Z', event: 'session-queued', agent: 'factory-implement' })}\n`);
+    const { projects, totals } = (await (await call('/api/projects')).json()) as { projects: ProjectSummary[]; totals: Overview['totals'] };
+    assert.deepEqual(projects.map((p) => [p.id, p.agent, p.queued]), [['film-search', null, true], ['learn-language', 'factory-implement', false]]);
+    assert.equal(totals.sessions, 1);
+    const state = (await (await call('/api/projects/film-search/state')).json()) as { active: unknown; pipeline: { queuedSince: string } };
+    assert.deepEqual([state.active, state.pipeline.queuedSince], [null, '2026-12-29T10:05:00.000Z']);
   }));
 
 test('an unknown project or request is not found, and changes nothing', () =>
