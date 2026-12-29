@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readCheckpoints } from './checkpoints.ts';
@@ -9,6 +9,8 @@ import type { Factory, Project } from './config.ts';
 import { loadFactory } from './config.ts';
 import { readLedger } from './costs.ts';
 import { hasOldLayout, importInstallation } from './import.ts';
+import type { Rule } from './permissions.ts';
+import { installPermissions } from './permissions.ts';
 import { readJournal } from './progress.ts';
 import { loadProject, projectIds, projectPaths, projectProblems, saveProject } from './projects.ts';
 import { readRuntime } from './runtime.ts';
@@ -247,4 +249,95 @@ test('nothing starts or moves while the old process lives', () => {
   assert.equal(status.status, 1);
   assert.match(status.stderr, /Start the factory once with `npm run factory -- run`/);
   assert.equal(existsSync(factory.projects), false);
+});
+
+/** Generates every given project's permissions and answers like OpenCode: whole-value wildcards, the last match wins. */
+const permissionsOf = (projects: Record<string, Project>) => {
+  const { factory } = factoryIn();
+  cpSync(join(import.meta.dirname, '../templates'), join(factory.dir, 'templates'), { recursive: true });
+  Object.entries(projects).forEach(([id, project]) => saveProject(factory, id, project));
+  const matches = (pattern: string, value: string): boolean => {
+    const source = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.');
+    return new RegExp(`^${source.replace(/ \.\*$/, '( .*)?')}$`, 's').test(value);
+  };
+  const generated = Object.fromEntries(
+    Object.keys(projects).map((id) => {
+      const { config, paths } = loadProject(factory, id);
+      installPermissions(config, paths);
+      const [comment, ...json] = readFileSync(join(paths.work, 'opencode.jsonc'), 'utf8').split('\n');
+      assert.match(comment, /^\/\/ Generated/);
+      return [id, (JSON.parse(json.join('\n')) as { permissions: Rule[] }).permissions];
+    }),
+  );
+  return {
+    factory,
+    rules: generated,
+    denied: (id: string, action: string, resource: string): boolean =>
+      generated[id].filter((r) => r.action === action && matches(r.resource, resource)).at(-1)?.effect === 'deny',
+  };
+};
+
+const LEGACY_COMMANDS = ['git show origin/main:pom.xml', 'git log main', 'git worktree add x', 'ls ../.legacy-sealed'];
+
+test('a rewrite alone gets the firewall, and nothing about other projects', () => {
+  const { factory, rules, denied } = permissionsOf({ 'learn-language': rewrite });
+  LEGACY_COMMANDS.forEach((command) => assert.equal(denied('learn-language', 'shell', command), true, command));
+  const sealed = projectPaths(factory, 'learn-language').legacySealed;
+  assert.equal(denied('learn-language', 'external_directory', `${sealed}/*`), true);
+  assert.equal(denied('learn-language', 'shell', 'git log origin/rewrite'), false);
+  assert.equal(rules['learn-language'].some((r) => r.resource.includes('projects/')), false);
+});
+
+test('a goal project alone has no denies: it can read its default branch', () => {
+  assert.deepEqual(permissionsOf({ 'film-search': goal }).rules['film-search'], []);
+});
+
+test('side by side, every project is kept out of the others, and only the rewrite is behind the firewall', () => {
+  // `film` is a prefix of `film-search`, which must not lock the longer one out of its own directory.
+  const ids = ['film', 'film-search', 'learn-language'];
+  const { factory, denied } = permissionsOf({ film: goal, 'film-search': goal, 'learn-language': rewrite });
+  ids.forEach((own) =>
+    ids.forEach((id) => {
+      const { work, target } = projectPaths(factory, id);
+      const other = id !== own;
+      const check = (action: string, resource: string): void => assert.equal(denied(own, action, resource), other, `${own}: ${action} ${resource}`);
+      [work, `${work}/*`, `${target}/*`].forEach((dir) => check('external_directory', dir));
+      ['read', 'edit'].forEach((action) => check(action, `${target}/README.md`));
+      [`${target}/**/*.ts`, `../../${id}/**`].forEach((pattern) => check('glob', pattern));
+      [
+        `cat ${target}/README.md`,
+        `ls ${work}`,
+        `ls ${work} -la`,
+        `ls "${work}"`,
+        `ls '../../${id}'`,
+        `cat ../../${id}/journal.jsonl`,
+        `git -C ../../${id}/factory-${id} log`,
+        `cat ~/software-factory/work/projects/${id}/state.json`,
+      ].forEach((command) => check('shell', command));
+    }),
+  );
+  LEGACY_COMMANDS.forEach((command) => {
+    assert.equal(denied('learn-language', 'shell', command), true, command);
+    assert.equal(denied('film-search', 'shell', command), false, command);
+  });
+  // The rewrite's legacy checkout is off limits for goal projects too, sealed or not.
+  const { legacy, legacySealed } = projectPaths(factory, 'learn-language');
+  [legacy, legacySealed].forEach((dir) => assert.equal(denied('film-search', 'external_directory', `${dir}/*`), true, dir));
+});
+
+test('the permissions follow the projects and the edited firewall at the next cycle', () => {
+  const { factory } = permissionsOf({ 'film-search': goal, 'learn-language': rewrite });
+  rmSync(join(factory.projects, 'film-search'), { recursive: true });
+  writeFileSync(
+    join(factory.dir, 'templates/firewall.opencode.jsonc'),
+    '{ /* mine */ "$schema": "https://opencode.ai/config.json",\n"permissions": [\n{ "action": "shell", "resource": "x // y, ]", "effect": "deny" }, // why\n],\n}',
+  );
+  const { config, paths } = loadProject(factory, 'learn-language');
+  installPermissions(config, paths);
+  const text = readFileSync(join(paths.work, 'opencode.jsonc'), 'utf8');
+  assert.deepEqual(JSON.parse(text.slice(text.indexOf('\n'))), {
+    $schema: 'https://opencode.ai/config.json',
+    permissions: [{ action: 'shell', resource: 'x // y, ]', effect: 'deny' }],
+  });
+  assert.equal(existsSync(join(paths.work, 'opencode.jsonc.tmp')), false);
 });

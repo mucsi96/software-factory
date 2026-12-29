@@ -1,8 +1,9 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  // Installed by the factory as work/projects/<id>/opencode.jsonc before every cycle, so it applies to
-  // every session the factory starts in that project's clone, subagents included, and to nothing else.
-  // Edit templates/firewall.opencode.jsonc in the factory, not the installed copy.
+  // For rewrite projects only: before every cycle the factory writes these permissions, plus denies for
+  // the other projects' directories, to work/projects/<id>/opencode.jsonc. So they apply to every session
+  // the factory starts in that project's clone, subagents included, and to nothing else.
+  // Edit templates/firewall.opencode.jsonc in the factory, not the generated file.
   //
   // The information firewall (see exposeLegacy in src/git.ts). While a legacy-blind session runs,
   // the legacy checkout is moved out of the target to work/projects/<id>/.legacy-sealed: nobody

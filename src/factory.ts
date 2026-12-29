@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isActive, isPlanned, nextItem, readTasks } from './backlog.ts';
 import { BOOTSTRAP, lockedPid, readJournal, readProgress } from './progress.ts';
@@ -9,6 +9,7 @@ import type { Config, Factory, Paths, PrKind, RewriteConfig } from './config.ts'
 import { loadFactory } from './config.ts';
 import { hasOldLayout, importInstallation } from './import.ts';
 import { loadProject, projectIds } from './projects.ts';
+import { installPermissions } from './permissions.ts';
 import { checkoutPr, ensureBranch, exposeLegacy, prepareWorkspace, syncBranch } from './git.ts';
 import type { Pr } from './github.ts';
 import { block, comment, merge, openPrs, prState, mergeable, retarget } from './github.ts';
@@ -142,10 +143,10 @@ const fixPr = async (ctx: Ctx, pr: Pr, kind: PrKind, findings: string, failed: s
 };
 
 /**
- * Copies the gate scripts, templates and config into the target's `.factory/`, and the firewall
- * permissions into the project's directory, before every cycle, so
- * edits made while the factory is held take effect on resume without a restart (agents and skills in
- * .opencode/ are read by every new session anyway).
+ * Copies the gate scripts, templates and config into the target's `.factory/`, and generates
+ * the permissions in the project's directory, before every cycle, so edits made while the factory is
+ * held take effect on resume without a restart (agents and skills in .opencode/ are read by every
+ * new session anyway).
  */
 const installFactoryFiles = (ctx: Ctx): void => {
   const { config, paths } = ctx;
@@ -157,7 +158,7 @@ const installFactoryFiles = (ctx: Ctx): void => {
     readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch).replaceAll('{{PRODUCT}}', `${config.product.title}, ${config.product.summary}`),
   );
   writeFileSync(join(paths.target, '.factory/factory.json'), `${JSON.stringify(config, null, 2)}\n`);
-  copyFileSync(join(paths.factory, 'templates/firewall.opencode.jsonc'), join(paths.work, 'opencode.jsonc'));
+  installPermissions(config, paths);
 };
 
 const cycle = async (ctx: Ctx): Promise<Outcome> => {

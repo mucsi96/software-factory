@@ -168,8 +168,8 @@ done by sessions that never see the legacy application.
   checkpoint) is followed exactly.
 - **The legacy checkout is physically absent from blind sessions.** The orchestrator keeps it in
   `work/projects/<id>/.legacy-sealed/` and moves it into the target's `.factory/legacy/` only for the duration of
-  a legacy-aware session. The firewall permissions (`templates/firewall.opencode.jsonc`, installed
-  as `work/projects/<id>/opencode.jsonc`, so they bind only the factory's sessions) deny every agent the sealed
+  a legacy-aware session. The firewall permissions (`templates/firewall.opencode.jsonc`, written
+  to a rewrite's `work/projects/<id>/opencode.jsonc`, so they bind only that project's sessions) deny every agent the sealed
   location and the target's `main` branch through git. Blind agents can't load the requirements
   skills. The inventory's map from backlog items to legacy tests and sources
   (`BACKLOG-SOURCES.md`) is never committed and lives inside the legacy checkout.
@@ -182,6 +182,11 @@ What the firewall can't do: the `rewrite` branch shares history with `main`, so 
 determined to dig through `git log` past the branch's first commit could still find legacy code.
 The instructions forbid it, the permissions block the obvious paths, and `leak-guard` and the
 review gate catch what would come out of it.
+
+The generated `work/projects/<id>/opencode.jsonc` also denies every session the directories of the
+other projects (`src/permissions.ts`). For OpenCode's file tools that is complete. Shell commands are
+matched as text, so the usual ways to write such a path are denied, but a command that never names
+the other project (`grep -r x ../..`) isn't: these are guard rails, not a sandbox.
 
 The earlier React migration of learn-language was rolled back over visual regressions. Now that the
 new UI isn't compared with the old one, the specs carry the information, controls, texts and states
@@ -421,6 +426,7 @@ factory.json                  defaults for projects: models, prices, budget, sch
 src/factory.ts                orchestrator: cycle, stages, gating, merge or fix or block, holds
 src/{config,projects}.ts      the project model: project.json over the defaults, validation, paths
 src/import.ts                 moves the files of earlier versions into their project
+src/permissions.ts            the generated opencode.jsonc: other projects denied, the firewall for rewrites
 src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report
 src/ui.ts, ui/index.html      the dashboard
@@ -435,7 +441,7 @@ gates/*.sh, gates/leak-terms.txt  deterministic gates
                               both: factory-gate
 openspec/, .agents/skills/    OpenSpec for changes to the factory itself (see below)
 templates/openspec-config.yaml the target's OpenSpec workflow (film-tracker's, factory-merged)
-templates/firewall.opencode.jsonc  firewall permissions, installed as work/projects/<id>/opencode.jsonc
+templates/firewall.opencode.jsonc  firewall permissions, part of a rewrite's work/projects/<id>/opencode.jsonc
 docs/cutover.md               final verification and cutover (by hand)
 ```
 
