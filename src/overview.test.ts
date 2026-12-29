@@ -23,7 +23,7 @@ const progress: Progress = {
 const cost = (apiCost: number, last: QuotaSnapshot[] = [], used: Record<string, number> = {}) => ({ apiCost, quota: { used, last, chained: true } }) as unknown as CostEntry;
 
 const snapshot = (id: string, over: Partial<Snapshot> = {}): Snapshot => ({
-  config: configOf(id), phase: { phase: 'working' }, blocked: null, hold: null, pipeline: pipeline(), progress, ledger: [], agent: null, ...over,
+  config: configOf(id), phase: { phase: 'working' }, blocked: null, hold: null, final: null, pipeline: pipeline(), progress, ledger: [], agent: null, ...over,
 });
 const blocked = (id: string) => snapshot(id, { phase: { phase: 'blocked' }, blocked: { pr: 3, url: `https://github.com/o/${id}/issues/4`, reason: 'CI fails', since: '2026-12-29T10:00:00.000Z' } });
 const held = (id: string, hold: string) => snapshot(id, { phase: { phase: 'held' }, hold: { id: hold, reason: `held at ${hold}` } });
@@ -107,6 +107,14 @@ test('bootstrap, no data yet, and everything done', () => {
   // Progress can't be read, so the journal has to do.
   assert.equal(summaryOf(snapshot('x', { progress: null, pipeline: pipeline({ event: 'design', item: 'F02' }) })).current?.item, 'F02');
   assert.equal(summaryOf(snapshot('x', { phase: { phase: 'done' } })).current, null);
+});
+
+test('the final pull request is shown only while everything is done, and leaves the project where it is in the list', () => {
+  const final = { number: 9, url: 'https://github.com/o/x/pull/9', state: 'OPEN' as const };
+  const done = summaryOf(snapshot('x', { phase: { phase: 'done' }, final }));
+  assert.deepEqual([done.final, done.needsOwner], [final, false]);
+  // Items were added, so the project continues.
+  assert.equal(summaryOf(snapshot('x', { final })).final, null);
 });
 
 test('totals add up cost and quota use, count running sessions and take the newest quota reading of any project', () => {

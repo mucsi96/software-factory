@@ -6,7 +6,7 @@ import { lastReadings, sumQuota } from './costs.ts';
 import type { Pipeline } from './pipeline.ts';
 import type { JournalEvent, Progress } from './progress.ts';
 import type { QuotaSnapshot } from './quota.ts';
-import type { Blocked } from './state.ts';
+import type { Blocked, FinalPr } from './state.ts';
 import { ITEM_STAGES } from './workflows.ts';
 
 export const WORK_EVENTS: ReadonlySet<string> = new Set(['bootstrap', ...ITEM_STAGES, 'gating', 'fixing']);
@@ -46,6 +46,7 @@ export type Snapshot = {
   phase: PhaseInfo;
   blocked: Blocked | null;
   hold: Hold | null;
+  final: FinalPr | null;
   pipeline: Pipeline;
   progress: Progress | null;
   ledger: CostEntry[];
@@ -67,6 +68,8 @@ export type ProjectSummary = {
   until: string | null;
   /** The issue that describes the block. */
   issue: string | null;
+  /** Of a completed goal: the pull request the owner merges. */
+  final: FinalPr | null;
   /** What it works on, or would continue with. `stage` is null for an item that hasn't begun. */
   current: { item: string; title: string; stage: Pipeline['stage']; step: Pipeline['step']; task: string | null; pr: { number: number; url: string | null } | null } | null;
   /** Backlog items; null while there is no backlog. */
@@ -110,6 +113,7 @@ export const summaryOf = (s: Snapshot): ProjectSummary => {
     reason: (phase === 'blocked' ? s.blocked?.reason : phase === 'held' ? s.hold?.reason : reason) ?? null,
     until: until ?? null,
     issue: phase === 'blocked' ? (s.blocked?.url ?? null) : null,
+    final: phase === 'done' ? s.final : null,
     current: currentOf(s),
     items: s.progress?.items.length ? { done: s.progress.items.filter((i) => i.done).length, total: s.progress.items.length } : null,
     // The log of a session that was killed looks unfinished, but a waiting project runs none.

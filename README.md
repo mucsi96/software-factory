@@ -251,8 +251,7 @@ the repository must allow pushes and belong to no other project, and the work br
 branch. The form offers only the `rewrite` workflow so far.
 
 The `goal` workflow, which delivers a larger goal in an existing repository, isn't finished: it runs from a
-`project.json` written by hand (`workflow`, `target`, `goal` and `baseBranch`), but opens no final pull request
-to the base branch and can't start over yet.
+`project.json` written by hand (`workflow`, `target`, `goal` and `baseBranch`), but can't start over yet.
 
 A new project waits: nothing is cloned and no agent runs until you press **Start** on its page (or run
 `npm run factory -- resume --project <id>`). No restart is needed.
@@ -355,7 +354,10 @@ It doesn't exit to wait for something. Except for the quota and the disk, only t
   carries on by itself. If the orchestrator itself keeps failing (network, GitHub), it opens an issue
   and retries after `errorRetryMinutes` (60), or after `blockedPollMinutes` if it can't open the issue either.
 - **Done**: when a backlog is complete, the project is shown as done. The factory looks for new items on
-  the work branch every `blockedPollMinutes` and continues if you add some.
+  the work branch every `blockedPollMinutes` and continues if you add some. A goal project also opens a
+  final pull request, `factory - <id> complete`, from its work branch to its base branch, and links it on the
+  dashboard. The factory never gates or merges it: merge it when you are ready, or close it. Items you
+  add later are included while it is open; after that, they get a new one.
 - **Subscription quota**: before each cycle and each agent session it checks the latest Claude
   readings of all projects. When a window reaches its `pauseAtQuota` limit (5h at 95%, weekly at 90%),
   no new session starts until that window resets. Running sessions finish.
@@ -545,6 +547,7 @@ src/remove.ts                 removing a project: history archived, clones delet
 src/token.ts                  the access token for changes on the dashboard
 src/overview.ts               the overview: a summary per project, those that need the owner first, totals
 src/bottlenecks.ts            where the time goes: the journal replayed into time per activity
+src/final.ts                  the pull request that hands a completed goal over to the owner
 src/pipeline.ts               the factory floor: the journal replayed into stage, PR, gates and fix loop
 src/{backlog,git,github,opencode,gates,state,pr}.ts
 gates/*.sh, gates/leak-terms.txt  deterministic gates

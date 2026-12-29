@@ -159,7 +159,7 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
     const ledger = readLedger(paths.costs);
     const finished = new Set(ledger.map((e) => e.sessionID));
     const journal = readJournal(paths, 300);
-    const { blocked } = loadState(paths.state);
+    const { blocked, final = null } = loadState(paths.state);
     const pid = worked ? lockedPid(paths) : null;
     const hold = currentHold(config, paths, progress());
     const newest = logFiles(paths).at(-1);
@@ -170,11 +170,11 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
     // The log of a session that was killed looks unfinished, but a project in the queue or in a pause runs none.
     const activeRunning = unfinished && !pipeline.queuedSince && phase.phase !== 'paused';
     const agent = activeRunning && newest ? agentOf(newest) : null;
-    return { config, ledger, journal, blocked, pid, hold, newest, newestSession, activeRunning, agent, pipeline, phase, progress: progress() };
+    return { config, ledger, journal, blocked, final, pid, hold, newest, newestSession, activeRunning, agent, pipeline, phase, progress: progress() };
   };
 
   const state = () => {
-    const { ledger, journal, blocked, pid, hold, newest, newestSession, activeRunning, pipeline, phase } = look();
+    const { ledger, journal, blocked, final, pid, hold, newest, newestSession, activeRunning, pipeline, phase } = look();
     const context = [...journal].reverse().find((e) => WORK_EVENTS.has(e.event)) ?? null;
     const ciGate = pipeline.gates.find((g) => g.id === 'ci');
     // CI is looked up only while the PR is at the gates: that's when the factory waits for it.
@@ -191,6 +191,8 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
         ...phase,
         blocked,
         hold,
+        final: phase.phase === 'done' ? final : null,
+        base: config.workflow === 'goal' ? config.baseBranch : null,
         maxFixAttempts: config.budget.maxFixAttempts,
         blockedPollMinutes: config.budget.blockedPollMinutes,
         errorRetryMinutes: config.budget.errorRetryMinutes,

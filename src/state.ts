@@ -4,9 +4,14 @@ import type { Pause } from './slots.ts';
 
 export type Blocked = { pr: number; url: string; reason: string; since: string };
 
+/** The pull request that hands a completed goal over to the owner, as last seen on GitHub. */
+export type FinalPr = { number: number; url: string; state: 'OPEN' | 'MERGED' | 'CLOSED' };
+
 export type State = {
   fixAttempts: Record<string, number>;
   blocked: Blocked | null;
+  /** Only of a goal, and current only while it is complete. */
+  final?: FinalPr | null;
 };
 
 /** New every time: projects change their state in place. */

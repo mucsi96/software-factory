@@ -32,6 +32,7 @@
   .banner.blocked { background: #f851491a; border: 1px solid var(--bad); color: var(--text); }
   .banner.paused { background: #d299221a; border: 1px solid var(--warn); color: var(--text); }
   .banner.held { background: #a371f71a; border: 1px solid var(--held); color: var(--text); }
+  .banner.done { background: #3fb9501a; border: 1px solid var(--ok); color: var(--text); }
   .banner button { margin-top: 6px; }
   .menu { position: relative; }
   .menu > button { padding: 4px 10px; }
@@ -646,10 +647,16 @@ window.addEventListener('resize', placeLoop);
 
 const STEP_TEXT = { author: 'agent at work', opened: 'pull request opened', gates: 'at the gates', fix: 'being fixed', merged: 'merged' };
 
+/** The pull request that hands a completed goal over. */
+const finalLine = (pr) => {
+  const link = `<a href="${esc(pr.url)}" target="_blank">#${pr.number}</a>`;
+  return pr.state === 'OPEN' ? `Final pull request ${link} waits for you to merge it.` : `Final pull request ${link} is ${pr.state === 'MERGED' ? 'merged' : 'closed'}.`;
+};
+
 /** What a project works on: the item, then its stage and step. */
 function currentLine(p) {
   const c = p.current;
-  if (!c) return p.phase === 'done' ? 'Everything is done 🎉' : '<span class="muted">Nothing begun yet</span>';
+  if (!c) return p.phase === 'done' ? `Everything is done 🎉${p.final ? `<br>${finalLine(p.final)}` : ''}` : '<span class="muted">Nothing begun yet</span>';
   const where = [
     c.stage && `${esc(STAGES[c.stage]?.name ?? c.stage)}${c.task ? ` step ${esc(c.task)}` : ''}`,
     // Its agent hasn't begun while it waits for a free session.
@@ -766,6 +773,10 @@ async function refreshProject() {
   } else if (f.phase === 'paused') {
     banner.className = 'banner paused';
     banner.innerHTML = `<h3>⏸ Paused${f.until ? ` until ${when(f.until)}` : ''}</h3><p>${esc(f.reason)}</p>${f.until ? '' : '<p class="muted">The factory checks every minute and continues by itself.</p>'}`;
+    banner.hidden = false;
+  } else if (f.final) {
+    banner.className = 'banner done';
+    banner.innerHTML = `<h3>✓ Every item is done</h3><p>${finalLine(f.final)}</p>${f.final.state === 'OPEN' ? `<p class="muted">It brings everything from <code>${esc(f.branch)}</code> into <code>${esc(f.base)}</code>. The factory doesn't check or merge it.</p>` : ''}`;
     banner.hidden = false;
   } else {
     banner.hidden = true;
