@@ -1,15 +1,27 @@
-import { existsSync, mkdirSync, appendFileSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, appendFileSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { must, run } from './sh.ts';
+import { must, mustAsync, run } from './sh.ts';
 
 /** Untracked files kept across refreshes: the inventory's private map stays with the legacy checkout, behind the firewall. */
 const KEEP_IN_CHECKOUT = ['/BACKLOG-SOURCES.md'];
 
-const cloneOrUpdate = (repo: string, ref: string, dir: string): void => {
-  if (!existsSync(join(dir, '.git'))) {
-    mkdirSync(dirname(dir), { recursive: true });
-    must('gh', ['repo', 'clone', repo, dir, '--', '--quiet'], dirname(dir));
-  }
+const isClone = (dir: string): boolean => existsSync(join(dir, '.git'));
+
+/**
+ * Clones into a directory next to `dir` and renames it when complete, so an interrupted clone is
+ * never taken for a usable one. Whatever is left at `dir` without a repository is replaced.
+ */
+const clone = async (repo: string, dir: string): Promise<void> => {
+  const partial = `${dir}.partial`;
+  rmSync(partial, { recursive: true, force: true });
+  mkdirSync(dirname(dir), { recursive: true });
+  await mustAsync('gh', ['repo', 'clone', repo, partial, '--', '--quiet'], dirname(dir));
+  KEEP_IN_CHECKOUT.filter((file) => existsSync(join(dir, file))).forEach((file) => renameSync(join(dir, file), join(partial, file)));
+  rmSync(dir, { recursive: true, force: true });
+  renameSync(partial, dir);
+};
+
+const update = (ref: string, dir: string): void => {
   must('git', ['fetch', '--quiet', 'origin', ref], dir);
   must('git', ['checkout', '--quiet', '--force', 'FETCH_HEAD'], dir);
   must('git', ['clean', '-fdxq', ...KEEP_IN_CHECKOUT.flatMap((p) => ['-e', p])], dir);
@@ -47,18 +59,34 @@ export const exposeLegacy = (paths: LegacyPaths, visible: boolean): void => {
   }
 };
 
-export const prepareWorkspace = (
-  paths: { target: string; template: string; out: string } & LegacyPaths,
+type WorkspacePaths = { target: string; template: string; out: string } & LegacyPaths;
+
+/** Whether every clone of the project is there. The legacy one counts in either of its places. */
+export const hasClones = (paths: WorkspacePaths): boolean =>
+  isClone(paths.target) && isClone(paths.template) && (isClone(paths.legacySealed) || isClone(paths.legacy));
+
+/**
+ * Clones what is missing and brings the legacy and template checkouts up to date. `onClone` is
+ * called before each clone, which can take minutes.
+ */
+export const prepareWorkspace = async (
+  paths: WorkspacePaths,
   repos: { target: string; legacy: { repo: string; ref: string }; template: { repo: string; ref: string } },
-): void => {
-  if (!existsSync(join(paths.target, '.git'))) {
-    mkdirSync(dirname(paths.target), { recursive: true });
-    must('gh', ['repo', 'clone', repos.target, paths.target, '--', '--quiet'], dirname(paths.target));
-  }
-  exclude(paths.target, ['.factory/']);
+  onClone: (repo: string) => void = () => {},
+): Promise<void> => {
+  const ensure = async (repo: string, dir: string): Promise<void> => {
+    if (isClone(dir)) return;
+    onClone(repo);
+    await clone(repo, dir);
+  };
+  // First, so that replacing what is left of the target never takes the legacy checkout with it.
   exposeLegacy(paths, false);
-  cloneOrUpdate(repos.legacy.repo, repos.legacy.ref, paths.legacySealed);
-  cloneOrUpdate(repos.template.repo, repos.template.ref, paths.template);
+  await ensure(repos.target, paths.target);
+  exclude(paths.target, ['.factory/']);
+  await ensure(repos.legacy.repo, paths.legacySealed);
+  update(repos.legacy.ref, paths.legacySealed);
+  await ensure(repos.template.repo, paths.template);
+  update(repos.template.ref, paths.template);
   hideInstructions(paths.legacySealed);
   hideInstructions(paths.template);
   mkdirSync(paths.out, { recursive: true });

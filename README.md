@@ -447,7 +447,8 @@ docs/cutover.md               final verification and cutover (by hand)
 
 At run time the orchestrator clones the repository into `work/projects/<id>/factory-<id>/` (on
 `rewrite`). Test pods are named after that directory, so they never collide with those of your own
-clones. Because that directory is under this repository, OpenCode picks up the factory's agents, skills and permissions from
+clones. A clone you delete while the factory is paused or stopped is created again when it continues,
+from the state on GitHub. Because that directory is under this repository, OpenCode picks up the factory's agents, skills and permissions from
 `.opencode/` without copying them into the target. Inside the target, `.factory/` (git-excluded)
 holds the read-only template checkout (and the legacy checkout during legacy-aware sessions), the
 gate scripts, the config and the gates' output. The stack skills the agents follow (Rust, Axum, Diesel, React, shadcn, Playwright,
