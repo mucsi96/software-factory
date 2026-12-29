@@ -15,7 +15,7 @@ import { RUNTIME_FILE } from './runtime.ts';
  * archived, so the next `run` recreates the migration branch from the legacy ref and starts with
  * the scaffold stage, at zero cost and running time. Nothing is deleted locally: the journal, the
  * cost ledger, the running time, the session logs, the gates' output and the inventory's private
- * map move to work/archive/<timestamp>/.
+ * map move to the project's archive/<timestamp>/.
  */
 export type ResetPlan = {
   branch: string;

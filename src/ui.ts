@@ -139,7 +139,7 @@ export const serveUi = (config: Config, paths: Paths): void => {
       factory: {
         repo: config.target.repo,
         branch: config.target.branch,
-        legacy: config.legacy.ref,
+        legacy: config.workflow === 'rewrite' ? config.legacy.ref : null,
         pid,
         ...phaseOf(pid, factoryState.blocked !== null, hold, journal),
         blocked: factoryState.blocked,

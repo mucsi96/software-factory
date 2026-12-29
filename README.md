@@ -104,14 +104,14 @@ is a gate pipeline that fails closed.
 
 ## Cost tracking
 
-**Running time.** `run` records how long the factory process runs in `work/runtime.json` (one span per
-run, refreshed every 30 seconds and on exit). The dashboard shows the total next to the API cost
+**Running time.** `run` records how long the factory process runs in the project's
+`runtime.json` (one span per run, refreshed every 30 seconds and on exit). The dashboard shows the total next to the API cost
 (hover for how much of it agents were busy), `status` and `costs` print it, and every agent run in
 the ledger records its own duration.
 
 After every OpenCode session (stage, gate, fix, including failed or timed-out attempts), the
 factory reads the session and all of its subagent sessions from the OpenCode API. It appends one
-line to `work/costs.jsonl` with the agent, stage, backlog item, PR, model, tokens (input, output,
+line to the project's `costs.jsonl` with the agent, stage, backlog item, PR, model, tokens (input, output,
 reasoning, cache read and write) and three measures of what it cost:
 
 - **API-equivalent cost**: tokens × the model's list price per million tokens from OpenCode's
@@ -167,9 +167,9 @@ done by sessions that never see the legacy application.
   lever: whatever a skill defines (for example a database schema you add at the scaffold
   checkpoint) is followed exactly.
 - **The legacy checkout is physically absent from blind sessions.** The orchestrator keeps it in
-  `work/.legacy-sealed/` and moves it into the target's `.factory/legacy/` only for the duration of
+  `work/projects/<id>/.legacy-sealed/` and moves it into the target's `.factory/legacy/` only for the duration of
   a legacy-aware session. The firewall permissions (`templates/firewall.opencode.jsonc`, installed
-  as `work/opencode.jsonc`, so they bind only the factory's sessions) deny every agent the sealed
+  as `work/projects/<id>/opencode.jsonc`, so they bind only the factory's sessions) deny every agent the sealed
   location and the target's `main` branch through git. Blind agents can't load the requirements
   skills. The inventory's map from backlog items to legacy tests and sources
   (`BACKLOG-SOURCES.md`) is never committed and lives inside the legacy checkout.
@@ -199,11 +199,55 @@ npm install            # only TypeScript, for `npm run typecheck`
 
 # 1. Review factory.json: repo and branch, product (name, title, summary: all the blind scaffold
 #    knows about the product), models per role, budget, schedule window, checkpoints, gates.
+#    The first run turns the repos, branch and product into a project (see "The project" below).
 
 # Then: npm run factory -- run   (see "Run" below)
 
 # 2. Protect the rewrite branch: PRs only, the new Pipeline check required (it exists after the
 #    scaffold PR), no force pushes. No required approvals: the factory merges with your gh identity.
+```
+
+### The project
+
+What the factory builds is a **project** with its own directory, `work/projects/<id>/`. Its
+`project.json` names the workflow (`rewrite`), the repositories and branches, and the product:
+
+```json
+{
+  "workflow": "rewrite",
+  "target": { "repo": "mucsi96/learn-language", "branch": "rewrite" },
+  "product": { "name": "learn-language", "title": "Learn Language", "summary": "a personal web app for …" },
+  "legacy": { "repo": "mucsi96/learn-language", "ref": "main" },
+  "template": { "repo": "mucsi96/film-tracker", "ref": "main" }
+}
+```
+
+The very first `run` creates it from the same fields in `factory.json`, with `product.name` as the ID.
+From then on `project.json` counts, and those fields in `factory.json` are ignored. All other settings
+in `factory.json` are defaults: to change one for the project only, add it to `project.json` (for
+example `"budget": { "maxFixAttempts": 5 }`; objects are merged by key, lists are replaced). This
+version runs exactly one project.
+
+### Upgrading from a version without projects
+
+Earlier versions kept the files of the one rewrite directly in `work/`. Stop the factory with `Ctrl+C`
+and start it again with `npm run factory -- run`. It stops the clone's test pod, writes `project.json`,
+moves everything to `work/projects/learn-language/` (the clone `work/target/` becomes
+`factory-learn-language/`) and continues where it was, with the same history, cost and running time.
+If the import is interrupted, the next `run` completes it. Until the restart, the running process and
+its dashboard keep working, but the other commands ask you to restart. The first build in the moved
+clone can take longer, because build caches may depend on its path.
+
+To go back, stop the factory and move the files back before you start the earlier version:
+
+```bash
+cd ~/software-factory/work
+bash projects/learn-language/factory-learn-language/scripts/pod_down.sh   # the clone's test pod
+rm -f projects/learn-language/{project.json,opencode.jsonc}
+mv projects/learn-language/factory-learn-language target
+mv projects/learn-language/{.[!.]*,*} .     # state, history, logs, archive, sealed checkout
+rmdir projects/learn-language projects
+cd .. && git checkout <the previous commit>
 ```
 
 ## Run
@@ -269,7 +313,7 @@ While it is held (or stopped), you can change:
 | Project skills, `AGENTS.md`, `openspec/config.yaml`, specs, the backlog (reorder, edit, skip with `[-]`) | the `rewrite` branch: push, or merge your own PR | the next session |
 | The factory's agents and skills | `.opencode/agents/`, `.opencode/skills/` | the next session |
 | Gate scripts, leak terms, firewall permissions, workflow template | `gates/`, `templates/` | the next cycle |
-| `factory.json` | here | the next `run` (restart it) |
+| `factory.json`, `project.json` | here, `work/projects/<id>/` | the next `run` (restart it) |
 
 And while it runs:
 
@@ -290,8 +334,8 @@ branch name (`rewrite`) to confirm:
 - closes the open factory PRs against `rewrite` and deletes `rewrite` and the factory's branches
   on GitHub (`factory/bootstrap-*` and `openspec/f<nn>-*/*`; your own branches are never touched);
 - moves the journal, the cost ledger, the running time, the session logs, the gates' output and
-  the inventory's private map to `work/archive/<timestamp>/`, so cost and running time start at
-  zero (nothing local is deleted);
+  the inventory's private map to `work/projects/<id>/archive/<timestamp>/`, so cost and running
+  time start at zero (nothing local is deleted);
 - clears the factory state and the checkpoints, and cleans the local checkout.
 
 It refuses while an agent session runs: pause first and wait until the factory is held, or stop
@@ -364,16 +408,19 @@ buttons can pause, resume and reset the factory, so don't expose it publicly.
 | `npm run factory -- unblock` | Clears a block without a PR right away, instead of waiting for `errorRetryMinutes`. |
 | `npm run factory -- once` | Debugging only: one cycle (one stage or one gate pass), then exit. |
 
-Everything is logged: `work/journal.jsonl` (events), `work/costs.jsonl` (cost per agent run),
-`work/logs/*.jsonl` (each OpenCode session's event stream), PR comments (every gate report) and the OpenCode sessions
+Everything is logged in `work/projects/<id>/`: `journal.jsonl` (events), `costs.jsonl` (cost per agent
+run) and `logs/*.jsonl` (each OpenCode session's event stream); also PR comments (every gate report) and the OpenCode sessions
 themselves (archived by default; set `opencode.archiveSessions` to `false` to see them in the
 session list).
 
 ## Layout
 
 ```
-factory.json                  the migration: repos, product, models, prices, budget, schedule, checkpoints, gates per PR kind
+factory.json                  defaults for projects: models, prices, budget, schedule, checkpoints, gates per PR kind;
+                              and the rewrite (repos, product) that the first run turns into a project
 src/factory.ts                orchestrator: cycle, stages, gating, merge or fix or block, holds
+src/{config,projects}.ts      the project model: project.json over the defaults, validation, paths
+src/import.ts                 moves the files of earlier versions into their project
 src/checkpoints.ts            checkpoints, pause and resume
 src/costs.ts                  cost ledger and report
 src/ui.ts, ui/index.html      the dashboard
@@ -388,12 +435,13 @@ gates/*.sh, gates/leak-terms.txt  deterministic gates
                               both: factory-gate
 openspec/, .agents/skills/    OpenSpec for changes to the factory itself (see below)
 templates/openspec-config.yaml the target's OpenSpec workflow (film-tracker's, factory-merged)
-templates/firewall.opencode.jsonc  firewall permissions, installed as work/opencode.jsonc
+templates/firewall.opencode.jsonc  firewall permissions, installed as work/projects/<id>/opencode.jsonc
 docs/cutover.md               final verification and cutover (by hand)
 ```
 
-At run time the orchestrator clones the repository into `work/target/` (on `rewrite`). Because
-that directory is under this repository, OpenCode picks up the factory's agents, skills and permissions from
+At run time the orchestrator clones the repository into `work/projects/<id>/factory-<id>/` (on
+`rewrite`). Test pods are named after that directory, so they never collide with those of your own
+clones. Because that directory is under this repository, OpenCode picks up the factory's agents, skills and permissions from
 `.opencode/` without copying them into the target. Inside the target, `.factory/` (git-excluded)
 holds the read-only template checkout (and the legacy checkout during legacy-aware sessions), the
 gate scripts, the config and the gates' output. The stack skills the agents follow (Rust, Axum, Diesel, React, shadcn, Playwright,
@@ -417,15 +465,15 @@ merge each PR yourself.
 | apply | no step done in this session yet, clean working tree, no open PR for the change, up-to-date `main` | branch `openspec/<change>/step-<N.M>`, one PR for the next step |
 | archive | clean working tree, no open PR for the change, up-to-date `main`, all tasks done (asks otherwise) | branch `openspec/<change>/archive`, one PR for the archive |
 
-This is separate from the target's OpenSpec project. Factory sessions run in `work/target/`, below
-this directory, so OpenCode finds both sets of skills, and the nearer one (the target's
+This is separate from the target's OpenSpec project. Factory sessions run in the project's clone,
+below this directory, so OpenCode finds both sets of skills, and the nearer one (the target's
 `.agents/skills/`) wins. Keep the OpenSpec skills out of `.opencode/skills/`: OpenCode ranks that
 folder above every `.agents/skills/`, so they would replace the target's version.
 
 ## Reusing it for another migration
 
-Point `factory.json` at another repository (and migration branch) and template repository. Then
-adapt `product` in `factory.json`, `gates/leak-terms.txt` (the old stack's names) and the parts that
+In a fresh checkout, point `factory.json` at another repository (and migration branch) and template
+repository before the first `run`. Then adapt `product` in `factory.json`, `gates/leak-terms.txt` (the old stack's names) and the parts that
 name learn-language: the examples in the skills.
 
 ## License

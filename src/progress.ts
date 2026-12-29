@@ -52,10 +52,9 @@ export const readJournal = (paths: Paths, last: number): JournalEvent[] => {
     : [];
 };
 
-export const lockedPid = (paths: Paths): number | null => {
-  const lock = join(paths.work, '.lock');
-  if (!existsSync(lock)) return null;
-  const pid = Number(readFileSync(lock, 'utf8'));
+export const lockedPid = (paths: Pick<Paths, 'lock'>): number | null => {
+  if (!existsSync(paths.lock)) return null;
+  const pid = Number(readFileSync(paths.lock, 'utf8'));
   try {
     process.kill(pid, 0);
     return pid;

@@ -1,0 +1,250 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readCheckpoints } from './checkpoints.ts';
+import type { Factory, Project } from './config.ts';
+import { loadFactory } from './config.ts';
+import { readLedger } from './costs.ts';
+import { hasOldLayout, importInstallation } from './import.ts';
+import { readJournal } from './progress.ts';
+import { loadProject, projectIds, projectPaths, projectProblems, saveProject } from './projects.ts';
+import { readRuntime } from './runtime.ts';
+import { loadState } from './state.ts';
+
+const defaults = {
+  models: { author: 'm/opus', implement: 'm/opus', gate: 'm/opus' },
+  opencode: { archiveSessions: true },
+  budget: { sessionTimeoutMinutes: 90, maxFixAttempts: 3, maxAgentRetries: 2, blockedPollMinutes: 5, errorRetryMinutes: 60, pauseAtQuota: { five_hour: 0.95, seven_day: 0.9 } },
+  schedule: null,
+  pauseAfter: ['scaffold'],
+  ci: { timeoutMinutes: 75, pollSeconds: 30, noChecksGraceMinutes: 5 },
+  gates: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] },
+};
+
+const former = {
+  target: { repo: 'o/learn-language', branch: 'rewrite' },
+  product: { name: 'learn-language', title: 'Learn Language', summary: 'an app' },
+  legacy: { repo: 'o/learn-language', ref: 'main' },
+  template: { repo: 'o/film-tracker', ref: 'main' },
+};
+
+const rewrite: Project = { workflow: 'rewrite', ...former };
+const goal: Project = { workflow: 'goal', target: { repo: 'o/film-tracker', branch: 'factory/film-search' }, goal: 'Search films.', baseBranch: 'main' };
+
+/** A factory in a temporary directory, never this checkout: its work/ may belong to a running factory. */
+const factoryIn = (rewriteFields: object = former): { factory: Factory; file: string } => {
+  const file = join(mkdtempSync(join(tmpdir(), 'factory-projects-')), 'factory.json');
+  writeFileSync(file, JSON.stringify({ name: 'old-name', workDir: 'work', ...rewriteFields, ...defaults }));
+  return { factory: loadFactory(file), file };
+};
+
+const files = (dir: string, prefix = ''): Record<string, string> =>
+  Object.assign(
+    {},
+    ...readdirSync(join(dir, prefix)).map((name) => {
+      const path = join(prefix, name);
+      return statSync(join(dir, path)).isDirectory() ? files(dir, path) : { [path]: readFileSync(join(dir, path), 'utf8') };
+    }),
+  ) as Record<string, string>;
+
+const OLD_FILES: Record<string, string> = {
+  'state.json': '{"fixAttempts":{"12":2},"blocked":null}',
+  'checkpoints.json': '{"resumed":{"scaffold":"2026-12-24T11:24:00.411Z"},"pause":null}',
+  'journal.jsonl': '{"at":"2026-12-24T11:24:00.411Z","event":"gating","pr":12}\n',
+  'costs.jsonl': '{"agent":"factory-implement","apiCost":1.5}\n',
+  'runtime.json': '{"runs":[{"start":0,"last":60000}]}',
+  'logs/a-factory-implement.jsonl': '{}\n',
+  'archive/run-1/journal.jsonl': 'first run\n',
+  '.legacy-sealed/BACKLOG-SOURCES.md': '# map',
+  'target/.git/HEAD': 'ref: refs/heads/rewrite',
+  // Records where the clone was when its pod was stopped, next to this factory's work directory.
+  'target/scripts/pod_down.sh': 'basename "$PWD" >> ../../pods-stopped',
+  'opencode.jsonc': '{}',
+};
+
+const install = (factory: Factory): void =>
+  Object.entries(OLD_FILES).forEach(([path, content]) => {
+    mkdirSync(join(factory.root, path, '..'), { recursive: true });
+    writeFileSync(join(factory.root, path), content);
+  });
+
+const imported = {
+  ...Object.fromEntries(
+    Object.entries(OLD_FILES)
+      .filter(([path]) => path !== 'opencode.jsonc')
+      .map(([path, content]) => [`projects/learn-language/${path.replace(/^target\//, 'factory-learn-language/')}`, content]),
+  ),
+  'projects/learn-language/project.json': `${JSON.stringify(rewrite, null, 2)}\n`,
+};
+
+test('a project gets the shared defaults, and overrides them key by key', () => {
+  const { factory } = factoryIn();
+  saveProject(factory, 'plain', rewrite);
+  const plain = loadProject(factory, 'plain').config;
+  assert.deepEqual(plain, { id: 'plain', ...defaults, ...rewrite });
+
+  saveProject(factory, 'film-search', { ...goal, budget: { maxFixAttempts: 1, pauseAtQuota: { seven_day: 0.5 } }, pauseAfter: [], schedule: { windowStart: '22:00', windowEnd: '07:00' } });
+  const { config } = loadProject(factory, 'film-search');
+  assert.deepEqual(config.budget, { ...defaults.budget, maxFixAttempts: 1, pauseAtQuota: { five_hour: 0.95, seven_day: 0.5 } });
+  assert.deepEqual(config.pauseAfter, []);
+  assert.deepEqual(config.schedule, { windowStart: '22:00', windowEnd: '07:00' });
+  assert.deepEqual(config.models, defaults.models);
+  // The rewrite still described in factory.json is no default for other projects.
+  assert.equal('product' in config || 'legacy' in config || 'template' in config || 'name' in config, false);
+  assert.deepEqual(projectIds(factory), ['film-search', 'plain']);
+});
+
+test('every invalid field of a project is rejected by name', () => {
+  assert.deepEqual(projectProblems('learn-language', rewrite), []);
+  assert.deepEqual(projectProblems('film-search', goal), []);
+
+  const rejected = (project: unknown, id = 'ok'): string[] => projectProblems(id, project).map((p) => p.field);
+  ['', 'Film', 'film_search', '-film', 'film-', 'a--b', '../film', 'a/b', 'a b', 'film\n'].forEach((id) => assert.deepEqual(rejected(goal, id), ['id'], id));
+  [undefined, 'port'].forEach((workflow) => assert.deepEqual(rejected({ ...goal, workflow }), ['workflow']));
+  assert.deepEqual(rejected(null), ['workflow']);
+
+  const repos = ['/home/me/film-tracker', 'film-tracker', 'https://github.com/o/r', 'o/r/x', '-o/r', 'o/..', 'o/r.git', 'o/r;ls', 'o/$(ls)'];
+  repos.forEach((repo) => assert.deepEqual(rejected({ ...goal, target: { ...goal.target, repo } }), ['target.repo'], repo));
+  assert.match(projectProblems('ok', { ...goal, target: { ...goal.target, repo: repos[0] } })[0].reason, /`owner\/name`/);
+
+  const refs = ['-f', '--force', 'a..b', '/a', 'a/', 'a//b', '.a', 'a/.b', 'a.', 'a.lock', 'a b', 'a:b', 'a~1', '$(ls)', 'a;ls', '@{u}', 'HEAD', 'a\n'];
+  refs.forEach((ref) => {
+    assert.deepEqual(rejected({ ...goal, target: { ...goal.target, branch: ref } }), ['target.branch'], ref);
+    assert.deepEqual(rejected({ ...goal, baseBranch: ref }), ['baseBranch'], ref);
+    assert.deepEqual(rejected({ ...rewrite, legacy: { ...former.legacy, ref } }), ['legacy.ref'], ref);
+    assert.deepEqual(rejected({ ...rewrite, template: { ...former.template, ref } }), ['template.ref'], ref);
+  });
+  assert.deepEqual(rejected({ ...goal, baseBranch: 'release/1.2_x' }), []);
+
+  assert.deepEqual(rejected({ workflow: 'rewrite' }), ['target.repo', 'target.branch', 'product.name', 'product.title', 'product.summary', 'legacy.repo', 'legacy.ref', 'template.repo', 'template.ref']);
+  assert.deepEqual(rejected({ workflow: 'goal', goal: ' ' }), ['target.repo', 'target.branch', 'goal', 'baseBranch']);
+  assert.deepEqual(rejected({ ...rewrite, legacy: { ...former.legacy, repo: '/tmp/x' }, template: { ...former.template, repo: 'x' } }), ['legacy.repo', 'template.repo']);
+  assert.deepEqual(rejected({ ...goal, legacy: former.legacy, bugdet: {} }), ['legacy', 'bugdet']);
+});
+
+test('an invalid project is neither saved nor loaded, and the message names the field', () => {
+  const { factory } = factoryIn();
+  assert.throws(() => saveProject(factory, 'film-search', { ...goal, goal: '' }), /film-search[\s\S]*- goal is missing/);
+  assert.equal(existsSync(factory.projects), false);
+  saveProject(factory, 'film-search', goal);
+  writeFileSync(join(factory.projects, 'film-search/project.json'), JSON.stringify({ ...goal, baseBranch: '--force' }));
+  assert.throws(() => loadProject(factory, 'film-search'), /- baseBranch must be a branch name/);
+});
+
+test("a project's files are in its own directory, and its clone is named after it", () => {
+  const { factory } = factoryIn();
+  const [a, b] = ['learn-language', 'film-search'].map((id) => projectPaths(factory, id));
+  assert.equal(a.work, join(factory.root, 'projects/learn-language'));
+  assert.equal(a.target, join(a.work, 'factory-learn-language'));
+  assert.equal(a.lock, join(factory.root, '.lock'));
+  assert.equal(a.gates, join(factory.dir, 'gates'));
+  assert.deepEqual([a.state, a.costs, a.logs, a.checkpoints, a.legacySealed].map((p) => p.slice(a.work.length + 1)), ['state.json', 'costs.jsonl', 'logs', 'checkpoints.json', '.legacy-sealed']);
+  assert.deepEqual([a.legacy, a.template, a.out].map((p) => p.slice(a.target.length + 1)), ['.factory/legacy', '.factory/template', '.factory/out']);
+  const shared = (Object.keys(a) as (keyof typeof a)[]).filter((k) => a[k] === b[k]);
+  assert.deepEqual(shared.sort(), ['factory', 'gates', 'lock']);
+});
+
+test('the import moves the existing installation into its project, once', () => {
+  const { factory } = factoryIn();
+  install(factory);
+  assert.equal(hasOldLayout(factory), true);
+  importInstallation(factory);
+  // The pod was stopped while the clone still had the name the pod was named after.
+  assert.deepEqual(files(factory.dir), { ...prefixed(imported), 'factory.json': readFileSync(join(factory.dir, 'factory.json'), 'utf8'), 'pods-stopped': 'target\n' });
+  assert.equal(hasOldLayout(factory), false);
+
+  const { config, paths } = loadProject(factory, 'learn-language');
+  assert.equal(config.target.branch, 'rewrite');
+  assert.equal(loadState(paths.state).fixAttempts['12'], 2);
+  assert.equal(readCheckpoints(paths).resumed.scaffold, '2026-12-24T11:24:00.411Z');
+  assert.equal(readJournal(paths, 1)[0].event, 'gating');
+  assert.equal(readLedger(paths.costs)[0].apiCost, 1.5);
+  assert.deepEqual(readRuntime(paths), [{ start: 0, last: 60_000 }]);
+
+  // Later starts leave the project and the shared files of the new layout alone.
+  writeFileSync(join(factory.root, 'runtime.json'), 'shared');
+  mkdirSync(join(factory.root, 'archive/removed-project'), { recursive: true });
+  const before = files(factory.root);
+  importInstallation(factory);
+  assert.deepEqual(files(factory.root), before);
+});
+
+const prefixed = (work: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(work).map(([path, content]) => [`work/${path}`, content]));
+
+test('an import interrupted at any move is completed by the next start', () => {
+  const moves = new Set(Object.keys(OLD_FILES).filter((f) => f !== 'opencode.jsonc').map((f) => f.split('/')[0])).size;
+  // `done` moves succeed before the interruption; with all of them done, only the old firewall is left.
+  Array.from({ length: moves + 1 }, (_, done) => done).forEach((done) => {
+    const { factory } = factoryIn();
+    install(factory);
+    const count = { moved: 0 };
+    const interrupted = (from: string, to: string): void => {
+      if (count.moved === done) throw new Error('interrupted');
+      renameSync(from, to);
+      count.moved += 1;
+    };
+    if (done < moves) {
+      assert.throws(() => importInstallation(factory, interrupted), /interrupted/);
+    } else {
+      importInstallation(factory, interrupted);
+      writeFileSync(join(factory.root, 'opencode.jsonc'), '{}');
+    }
+    assert.equal(count.moved, done);
+    assert.equal(hasOldLayout(factory), true, `after ${done} moves`);
+    importInstallation(factory);
+    assert.deepEqual(files(factory.root), imported, `after ${done} moves`);
+  });
+});
+
+test('the import never overwrites a file and moves nothing when one is in the way', () => {
+  const { factory } = factoryIn();
+  install(factory);
+  mkdirSync(join(factory.projects, 'learn-language'), { recursive: true });
+  writeFileSync(join(factory.projects, 'learn-language/costs.jsonl'), 'other');
+  const before = files(factory.root);
+  assert.throws(() => importInstallation(factory), /costs\.jsonl exists too/);
+  assert.deepEqual(files(factory.root), before);
+});
+
+test('without the rewrite fields, old files stop the start with instructions and stay where they are', () => {
+  const { factory } = factoryIn({});
+  install(factory);
+  const before = files(factory.root);
+  assert.throws(() => importInstallation(factory), /Put `product`, `legacy`, `template` and `target` back into factory\.json/);
+  assert.deepEqual(files(factory.root), before);
+});
+
+test('the very first start creates the project of factory.json; a removed project does not come back', () => {
+  const { factory } = factoryIn();
+  importInstallation(factory);
+  assert.deepEqual(projectIds(factory), ['learn-language']);
+  assert.deepEqual(Object.keys(files(factory.root)), ['projects/learn-language/project.json']);
+  rmSync(join(factory.projects, 'learn-language'), { recursive: true });
+  importInstallation(factory);
+  assert.deepEqual(projectIds(factory), []);
+});
+
+test('nothing starts or moves while the old process lives', () => {
+  const { factory, file } = factoryIn();
+  install(factory);
+  // This test's own process stands in for the running factory.
+  writeFileSync(factory.lock, String(process.pid));
+  const before = files(factory.dir);
+  const cli = (command: string) => spawnSync('node', [join(import.meta.dirname, 'factory.ts'), command, '--config', file], { encoding: 'utf8', timeout: 30_000 });
+  ['run', 'once', 'status', 'pause'].forEach((command) => {
+    const r = cli(command);
+    assert.equal(r.status, 1, command);
+    assert.match(r.stderr, new RegExp(`pid ${process.pid}`), command);
+    assert.deepEqual(files(factory.dir), before, command);
+  });
+
+  // Stopped, reading commands point to `run`, which imports.
+  rmSync(factory.lock);
+  const status = cli('status');
+  assert.equal(status.status, 1);
+  assert.match(status.stderr, /Start the factory once with `npm run factory -- run`/);
+  assert.equal(existsSync(factory.projects), false);
+});

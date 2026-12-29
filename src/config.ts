@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Price } from './costs.ts';
 
 /**
@@ -8,15 +8,14 @@ import type { Price } from './costs.ts';
  */
 export type PrKind = 'scaffold' | 'inventory' | 'requirements' | 'plan' | 'step' | 'archive';
 
-export type Config = {
-  name: string;
-  /** What the application is, in business terms. The legacy-blind stages (scaffold) learn it only from here. */
-  product: { name: string; title: string; summary: string };
-  legacy: { repo: string; ref: string };
-  template: { repo: string; ref: string };
-  /** The migration happens on `branch` of `repo`, which starts from `legacy.ref` with an empty tree. */
+type RepoRef = { repo: string; ref: string };
+
+/** What every project has. Everything but the first two comes from factory.json unless the project overrides it. */
+type SharedConfig = {
+  /** The name of the project's directory below work/projects/. */
+  id: string;
+  /** Every branch and pull request of the project is based on `branch` of `repo`, its work branch. */
   target: { repo: string; branch: string };
-  workDir: string;
   models: { author: string | null; implement: string | null; gate: string | null };
   pricing?: Record<string, Price>;
   quota?: { chainGapMinutes: number };
@@ -42,8 +41,52 @@ export type Config = {
   gates: Record<PrKind, string[]>;
 };
 
+/** The clean-room rebuild of a legacy application. Its work branch starts from `legacy.ref` with an empty tree. */
+export type RewriteConfig = SharedConfig & {
+  workflow: 'rewrite';
+  /** What the application is, in business terms. The legacy-blind stages (scaffold) learn it only from here. */
+  product: { name: string; title: string; summary: string };
+  legacy: RepoRef;
+  template: RepoRef;
+};
+
+/** A larger goal in an existing repository. Its work branch starts from `baseBranch` with its full content. */
+export type GoalConfig = SharedConfig & {
+  workflow: 'goal';
+  goal: string;
+  baseBranch: string;
+};
+
+export type Config = RewriteConfig | GoalConfig;
+
+/** The settings factory.json gives every project; a project can override each of them. */
+export type Defaults = Omit<SharedConfig, 'id' | 'target'>;
+
+/** The content of a project's project.json: the project itself, plus the defaults it overrides, by key. */
+export type Project = (Omit<RewriteConfig, 'id' | keyof Defaults> | Omit<GoalConfig, 'id' | keyof Defaults>) & {
+  [K in keyof Defaults]?: Defaults[K] extends Record<string, unknown> ? Partial<Defaults[K]> : Defaults[K];
+};
+
+/** The rewrite that factory.json itself described before projects had their own files; only the import reads it. */
+export type FormerProject = Partial<Pick<RewriteConfig, 'product' | 'legacy' | 'template' | 'target'>>;
+
+/** This installation: what all projects share. */
+export type Factory = {
+  /** The factory's own checkout. */
+  dir: string;
+  /** The work directory with everything the factory creates. */
+  root: string;
+  lock: string;
+  projects: string;
+  defaults: Defaults;
+  former: FormerProject;
+};
+
 export type Paths = {
   factory: string;
+  /** Held by the one factory process of this installation. */
+  lock: string;
+  /** The project's own directory, work/projects/<id>/. */
   work: string;
   target: string;
   /** Where legacy-aware sessions see the legacy checkout (inside the target). */
@@ -59,26 +102,10 @@ export type Paths = {
   checkpoints: string;
 };
 
-export const loadConfig = (file: string): { config: Config; paths: Paths } => {
-  const config = JSON.parse(readFileSync(file, 'utf8')) as Config;
-  const factory = dirname(resolve(file));
-  const work = resolve(factory, config.workDir);
-  const target = resolve(work, 'target');
-  return {
-    config,
-    paths: {
-      factory,
-      work,
-      target,
-      legacy: resolve(target, '.factory/legacy'),
-      legacySealed: resolve(work, '.legacy-sealed'),
-      template: resolve(target, '.factory/template'),
-      out: resolve(target, '.factory/out'),
-      logs: resolve(work, 'logs'),
-      state: resolve(work, 'state.json'),
-      costs: resolve(work, 'costs.jsonl'),
-      gates: resolve(factory, 'gates'),
-      checkpoints: resolve(work, 'checkpoints.json'),
-    },
-  };
+export const loadFactory = (file: string): Factory => {
+  const { workDir, name: _name, product, legacy, template, target, ...defaults } = JSON.parse(readFileSync(file, 'utf8')) as Defaults &
+    FormerProject & { workDir: string; name?: string };
+  const dir = dirname(resolve(file));
+  const root = resolve(dir, workDir);
+  return { dir, root, lock: join(root, '.lock'), projects: join(root, 'projects'), defaults, former: { product, legacy, template, target } };
 };

@@ -10,7 +10,7 @@ then switch production over by merging `rewrite` into `main`.
 
 - `npm run factory -- status` shows every backlog item done and nothing blocked.
 - The target's e2e suite passes on `rewrite`. Every legacy test is covered by a scenario: the
-  inventory's private map (`work/.legacy-sealed/BACKLOG-SOURCES.md`, `## Coverage`) lists which
+  inventory's private map (`work/projects/learn-language/.legacy-sealed/BACKLOG-SOURCES.md`, `## Coverage`) lists which
   item covers each one, and the requirements gate checked each item's scenarios against it.
 - If `main` changed while the factory ran (`git log <rewrite's first commit>..main`), add backlog
   items for those changes first. The factory always reads the current `main`, so new items pick
