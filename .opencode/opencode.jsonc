@@ -31,7 +31,7 @@
     { "action": "shell", "resource": "podman system prune*", "effect": "deny" },
     { "action": "edit", "resource": "*.factory/legacy/*", "effect": "deny" },
     // The information firewall's permissions are in templates/firewall.opencode.jsonc. The factory
-    // installs them as work/projects/<id>/opencode.jsonc, so they bind the factory's sessions (which
+    // adds them to a rewrite's work/projects/<id>/opencode.jsonc, so they bind the factory's sessions (which
     // run in the clone next to it) but not your own sessions in this directory.
     { "action": "edit", "resource": "*.factory/template/*", "effect": "deny" },
     { "action": "edit", "resource": "*.factory/gates/*", "effect": "deny" },
