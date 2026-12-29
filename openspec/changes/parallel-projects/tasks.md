@@ -14,7 +14,7 @@ checkout: never touch `work/` or start `run` there; tests use temporary director
 ## 2. Dashboard and commands for several projects
 
 - [x] 2.1 Serve `/api/projects` and `/api/projects/<id>/…` instead of the single-project endpoints, and make the page use them with an address per project and the "restart the factory" message on 404. Verify with HTTP tests for two projects, an unknown ID and an unknown log file, and by opening the page against an old process.
-- [ ] 2.2 Add the overview: a card per project, those needing the owner first, totals, tab title, notifications naming the project, and the empty state. Verify the ordering and summaries with tests, and the page with screenshots at desktop and phone size using fixture data.
+- [x] 2.2 Add the overview: a card per project, those needing the owner first, totals, tab title, notifications naming the project, and the empty state. Verify the ordering and summaries with tests, and the page with screenshots at desktop and phone size using fixture data.
 - [ ] 2.3 Add `--project <id>` to the commands, the refusal with a list of IDs, and `status` and `costs` over all projects. Update the README's command table. Verify with tests for zero, one and two projects.
 
 ## 3. Projects in parallel
