@@ -3,7 +3,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { holdUntilStarted, isStarted } from './checkpoints.ts';
 import type { Config, Defaults, Factory, GoalConfig, Project, RewriteConfig } from './config.ts';
 import type { RepoInfo } from './github.ts';
-import { hasBranch, repoInfo } from './github.ts';
+import { branchesUnder, hasBranch, namesIn, repoInfo } from './github.ts';
+import { askForId, firstFree, recordNaming } from './naming.ts';
 import type { Problem } from './projects.ts';
 import { defaultsOf, loadProject, projectOfRepo, projectPaths, projectProblems, readProject, saveProject } from './projects.ts';
 
@@ -12,6 +13,9 @@ import { defaultsOf, loadProject, projectOfRepo, projectPaths, projectProblems, 
  * (`target.repo`), as text. Settings the project doesn't have show the shared default.
  */
 export type Values = Record<string, string>;
+
+/** The project a request was about, and what is wrong with it. With any problem, nothing was saved. */
+export type Saved = { id: string; problems: Problem[] };
 
 const MODELS = ['author', 'implement', 'gate'] as const;
 
@@ -79,19 +83,26 @@ const projectOf = (factory: Factory, v: Values, workBranch: string, existing: Pa
   };
 };
 
+const goalBranch = (id: string): string => `factory/${id}`;
+
+const belongsTo = (other: string): Problem => ({ field: 'target.repo', reason: `already belongs to the project \`${other}\`` });
+
 /**
  * Fills in the repositories and branches that were left empty, and checks them all on GitHub. Problems found without asking it come along.
  * The project stays on the work branch `kept`; without one, the factory chooses it.
+ * Without an ID, nothing is said about one, and the work branch of a goal is still to be set.
  */
-const settle = (factory: Factory, id: string, given: Values, existing: Partial<Project>, kept?: string): { project: Project; problems: Problem[] } => {
+const settle = (factory: Factory, id: string | null, given: Values, existing: Partial<Project>, kept?: string): { project: Project; problems: Problem[] } => {
   const isGoal = given.workflow === 'goal';
-  const workBranch = kept ?? (isGoal ? `factory/${id}` : 'rewrite');
+  // Any valid ID will do for the checks while there is none.
+  const checkedId = id ?? 'new';
+  const workBranch = kept ?? (isGoal ? goalBranch(checkedId) : 'rewrite');
   const v: Values = { ...given, ...(isGoal ? {} : { 'legacy.repo': given['legacy.repo'] || given['target.repo'] }) };
   // What is wrong with a value that was filled in from another field is said at that field.
   const derived = new Set(['target.branch', ...(!isGoal && !given['legacy.repo'] ? ['legacy.repo'] : [])]);
   // Branches still missing here are the default branches, known only after asking GitHub.
   const refs = Object.fromEntries((isGoal ? ['baseBranch'] : ['legacy.ref', 'template.ref']).map((field) => [field, v[field] || 'main']));
-  const known = projectProblems(id, projectOf(factory, { ...v, ...refs }, workBranch, existing));
+  const known = projectProblems(checkedId, projectOf(factory, { ...v, ...refs }, workBranch, existing));
   const problems = known.filter((p) => !derived.has(p.field));
   const wrong = new Set(known.map((p) => p.field));
 
@@ -117,12 +128,12 @@ const settle = (factory: Factory, id: string, given: Values, existing: Partial<P
 
   const target = repository('target.repo');
   if (target) {
-    const other = projectOfRepo(factory, target.full_name, id) ?? projectOfRepo(factory, given['target.repo'], id);
-    if (other) problems.push({ field: 'target.repo', reason: `already belongs to the project \`${other}\`` });
+    const other = projectOfRepo(factory, target.full_name, id ?? '') ?? projectOfRepo(factory, given['target.repo'], id ?? '');
+    if (other) problems.push(belongsTo(other));
     if (target.archived) problems.push({ field: 'target.repo', reason: 'is archived, so nothing can be pushed to it' });
     else if (!target.permissions?.push) problems.push({ field: 'target.repo', reason: "can't be used: the factory's GitHub login has no push access to it" });
     // Everything is merged into the work branch without the owner, and a rewrite empties it. Only a goal that already works there may go on.
-    if (workBranch === target.default_branch && !(isGoal && kept)) {
+    if (workBranch === target.default_branch && !(isGoal && (kept || id === null))) {
       problems.push({ field: 'target.repo', reason: `can't be used: its default branch is \`${workBranch}\`, the branch the factory would work on` });
     }
   }
@@ -138,7 +149,7 @@ const settle = (factory: Factory, id: string, given: Values, existing: Partial<P
 
   const project = projectOf(factory, v, workBranch, existing);
   // Again, because GitHub's answers are checked by the same rules.
-  return { project, problems: problems.length ? problems : projectProblems(id, project) };
+  return { project, problems: problems.length ? problems : projectProblems(checkedId, project) };
 };
 
 const isWorkflow = (value: string): value is Workflow => Object.hasOwn(FIXED, value);
@@ -149,25 +160,61 @@ const refused = (given: Values, known: Values): Problem[] =>
     .filter((field) => field !== 'id' && !Object.hasOwn(known, field))
     .map((field) => ({ field, reason: "can't be set here" }));
 
-/** Creates a project that waits for the owner to start it. Returns what is wrong with it, if anything; then nothing is saved. */
-export const addProject = (factory: Factory, given: Values): Problem[] => {
-  const id = (given.id ?? '').trim();
-  const workflow = given.workflow ?? 'rewrite';
-  if (!isWorkflow(workflow)) return [{ field: 'workflow', reason: 'must be `rewrite` or `goal`' }];
-  const base = newValues(factory, workflow);
-  const not = refused(given, base);
-  if (not.length) return not;
-  const { id: _id, ...values } = fill(base, given);
-  const { project, problems } = settle(factory, id, values, {});
+/** Saves a new project, which waits for the owner to start it. */
+const create = (factory: Factory, id: string, project: Project): void => {
   const paths = projectPaths(factory, id);
-  // A directory without a project.json counts too: its files would become the new project's.
-  const used = !problems.some((p) => p.field === 'id') && existsSync(paths.work) ? [{ field: 'id', reason: `is already used: ${paths.work} exists` }] : [];
-  if (used.length || problems.length) return [...used, ...problems];
   mkdirSync(paths.work, { recursive: true });
   // First, so that a running factory never sees the project without its pause.
   holdUntilStarted(paths);
   saveProject(factory, id, project);
-  return [];
+};
+
+/** Adds a project under the ID the owner gave it. */
+const addNamed = (factory: Factory, id: string, values: Values): Problem[] => {
+  const { project, problems } = settle(factory, id, values, {});
+  const { work } = projectPaths(factory, id);
+  // A directory without a project.json counts too: its files would become the new project's.
+  const used = !problems.some((p) => p.field === 'id') && existsSync(work) ? [{ field: 'id', reason: `is already used: ${work} exists` }] : [];
+  if (!used.length && !problems.length) create(factory, id, project);
+  return [...used, ...problems];
+};
+
+/** The names a goal can't have because an earlier one left a branch or a roadmap with it in the repository. */
+const namesLeftIn = ({ repo }: Project['target'], baseBranch: string, cwd: string): Set<string> => {
+  const prefix = goalBranch('');
+  return new Set([
+    // Of `factory/a/b` it is `a`, because Git can't have a branch `factory/a` next to it.
+    ...branchesUnder(repo, prefix, cwd).map((branch) => branch.slice(prefix.length).split('/')[0]),
+    // The work branch starts with the base branch's files, and with a roadmap the factory wouldn't write one.
+    ...namesIn(repo, baseBranch, 'openspec/roadmaps', cwd).map((file) => file.replace(/\.md$/, '')),
+  ]);
+};
+
+/**
+ * Creates a project that waits for the owner to start it. Without an ID, its planning model is asked for one, once
+ * everything else is known to be right. Throws if there is no usable answer.
+ */
+export const addProject = async (factory: Factory, given: Values): Promise<Saved> => {
+  const asked = (given.id ?? '').trim();
+  const workflow = given.workflow ?? 'rewrite';
+  if (!isWorkflow(workflow)) return { id: asked, problems: [{ field: 'workflow', reason: 'must be `rewrite` or `goal`' }] };
+  const base = newValues(factory, workflow);
+  const not = refused(given, base);
+  if (not.length) return { id: asked, problems: not };
+  const { id: _id, ...values } = fill(base, given);
+  if (given.id !== undefined) return { id: asked, problems: addNamed(factory, asked, values) };
+
+  const { project, problems } = settle(factory, null, values, {});
+  if (problems.length) return { id: '', problems };
+  const left = project.workflow === 'goal' ? namesLeftIn(project.target, project.baseBranch, factory.dir) : new Set<string>();
+  const naming = await askForId(factory, project, values['models.author'] || null);
+  // From here on nothing else runs, so no other request can take the repository or the ID.
+  const other = projectOfRepo(factory, project.target.repo, '');
+  if (other) return { id: '', problems: [belongsTo(other)] };
+  const id = firstFree(naming.id, (name) => left.has(name) || existsSync(projectPaths(factory, name).work));
+  create(factory, id, project.workflow === 'goal' ? { ...project, target: { ...project.target, branch: goalBranch(id) } } : project);
+  recordNaming(factory, id, naming);
+  return { id, problems: [] };
 };
 
 /** Changes a project from its next cycle on. Fields that aren't given stay as they are. Returns the problems, like `addProject`. */

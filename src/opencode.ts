@@ -69,14 +69,17 @@ export const describeEvent = (line: string): string | null => {
   return a.text;
 };
 
-const sessionIdFrom = (log: string): string | null => {
-  const first = existsSync(log) ? readFileSync(log, 'utf8').split('\n').find((l) => l.startsWith('{')) : undefined;
+/** The session that wrote these `opencode run --format json` event lines. */
+export const sessionIdIn = (events: string): string | null => {
+  const first = events.split('\n').find((l) => l.startsWith('{'));
   try {
     return first ? ((JSON.parse(first) as { sessionID?: string }).sessionID ?? null) : null;
   } catch {
     return null;
   }
 };
+
+const sessionIdFrom = (log: string): string | null => (existsSync(log) ? sessionIdIn(readFileSync(log, 'utf8')) : null);
 
 /**
  * A session that was killed or crashed can leave the checkout's test pod running. Every session

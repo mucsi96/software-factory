@@ -83,6 +83,10 @@ export const fileOn = (repo: string, branch: string, file: string, cwd: string):
   return found === null ? null : Buffer.from((JSON.parse(found) as { content: string }).content, 'base64').toString('utf8');
 };
 
+/** The names in a directory on a branch; none if it isn't there. */
+export const namesIn = (repo: string, branch: string, directory: string, cwd: string): string[] =>
+  (JSON.parse(lookUp(`repos/${repo}/contents/${directory}?ref=${encodeURIComponent(branch)}`, cwd) ?? '[]') as { name: string }[]).map(({ name }) => name);
+
 export type Check = { name: string; bucket: 'pass' | 'fail' | 'pending' | 'skipping' | 'cancel'; link?: string };
 
 /** The CI checks of a pull request as GitHub reports them now (`gh pr checks` exits non-zero while some are pending). */

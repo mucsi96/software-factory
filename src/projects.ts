@@ -10,7 +10,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 type Check = (value: string) => string | null;
 
 // IDs, repositories and refs become paths and command arguments, so they are held to strict patterns.
-const isId: Check = (v) => (/^[a-z0-9]+(-[a-z0-9]+)*$/.test(v) ? null : 'must be lowercase kebab-case, like `film-search`');
+export const isId: Check = (v) => (/^[a-z0-9]+(-[a-z0-9]+)*$/.test(v) ? null : 'must be lowercase kebab-case, like `film-search`');
 
 const isRepo: Check = (v) =>
   /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(v) && !/\/\.{1,2}$|\.git$/.test(v) ? null : 'must be a GitHub repository in the format `owner/name`';

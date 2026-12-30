@@ -13,21 +13,28 @@ const agentFile = (agent: string): string => join(ROOT, '.opencode/agents', `${a
 const workflows = { rewrite: REWRITE, goal: goalWorkflow('film-search') };
 const factory = loadFactory(join(ROOT, 'factory.json'));
 
-const RULE = /^ {2}- \{ action: (\w+), resource: "?(.*?)"?, effect: (allow|deny) \}$/;
+const RULE = /^ {2}- \{ action: "?(\w+|\*)"?, resource: "?(.*?)"?, effect: (allow|deny) \}$/;
 
-/** Whether the agent's own permissions deny it. Like OpenCode: whole-value wildcards, the last match wins. */
-const deniedTo = (agent: string) => {
+const rulesOf = (agent: string): Rule[] => {
   const [, header] = readFileSync(agentFile(agent), 'utf8').split('---\n');
   const lines = header.split('permissions:\n')[1]?.trimEnd().split('\n') ?? [];
-  const rules = lines.map((line): Rule => {
+  return lines.map((line): Rule => {
     const m = RULE.exec(line);
     assert.ok(m, `${agent}: ${line}`);
     return { action: m[1], resource: m[2], effect: m[3] as Rule['effect'] };
   });
+};
+
+/** Whether the agent's own permissions deny it. Like OpenCode: whole-value wildcards, the last match wins. */
+const deniedTo = (agent: string) => {
+  const rules = rulesOf(agent);
   const matches = (pattern: string, value: string): boolean =>
     new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replace(/ \.\*$/, '( .*)?')}$`, 's').test(value);
   return (action: string, resource: string): boolean => rules.filter((r) => r.action === action && matches(r.resource, resource)).at(-1)?.effect === 'deny';
 };
+
+/** Works for no project, but names a new one (see naming.ts). */
+const NAMING = 'factory-project-id';
 
 test('every agent named by a workflow or one of its gates exists, and no factory agent is left over', () => {
   const named = Object.values(workflows).flatMap((w) => [
@@ -35,7 +42,7 @@ test('every agent named by a workflow or one of its gates exists, and no factory
     ...Object.values(w.gateAgents).map((g) => g?.agent ?? ''),
   ]);
   named.forEach((agent) => assert.ok(existsSync(agentFile(agent)), agent));
-  assert.deepEqual([...new Set(named)].sort(), readdirSync(join(ROOT, '.opencode/agents')).map((f) => f.replace(/\.md$/, '')).sort());
+  assert.deepEqual([...new Set([...named, NAMING])].sort(), readdirSync(join(ROOT, '.opencode/agents')).map((f) => f.replace(/\.md$/, '')).sort());
 });
 
 test('factory.json has gates for every kind of pull request of a workflow, all of them known, with ci first and comments last', () => {
@@ -87,3 +94,5 @@ test("goal agents work with the goal-delivery skill, and never with a rewrite's"
       assert.match(readFileSync(join(ROOT, '.opencode/agents', file), 'utf8'), /`goal-delivery`/);
     });
 });
+
+test("the agent that names a new project can't use any tool", () => assert.deepEqual(rulesOf(NAMING), [{ action: '*', resource: '*', effect: 'deny' }]));

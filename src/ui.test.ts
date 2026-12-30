@@ -10,10 +10,13 @@ import { holdUntilStarted, readCheckpoints } from './checkpoints.ts';
 import type { Project } from './config.ts';
 import { loadFactory } from './config.ts';
 import type { CostEntry } from './costs.ts';
+import { quotaPauseOf, readLedger } from './costs.ts';
+import { diskPauseOf } from './disk.ts';
+import { askForId } from './naming.ts';
 import type { Overview, ProjectSummary } from './overview.ts';
 import { readJournal } from './progress.ts';
 import { journalPause } from './state.ts';
-import { projectPaths, saveProject } from './projects.ts';
+import { loadProject, projectPaths, saveProject } from './projects.ts';
 import { accessToken } from './token.ts';
 import { uiServer } from './ui.ts';
 
@@ -372,7 +375,7 @@ test('an edited project.json shows without a restart', () =>
   }));
 
 /** What the fake `gh` knows: repositories as GitHub describes them, with their branches. */
-const GITHUB: Record<string, { full_name?: string; default_branch?: string; archived?: boolean; push?: boolean; branches?: string[] }> = {
+const GITHUB: Record<string, { full_name?: string; default_branch?: string; archived?: boolean; push?: boolean; branches?: string[]; roadmaps?: { on: string; files: string[] } }> = {
   'o/old-app': { branches: ['main', 'develop', 'rewrite'] },
   'o/film-tracker': {},
   'o/learn-language': {},
@@ -387,7 +390,13 @@ const GITHUB: Record<string, { full_name?: string; default_branch?: string; arch
   'o/empty': { branches: [] },
   'o/renamed': { full_name: 'o/learn-language' },
   'team/shop': {},
+  'o/worked': { branches: ['main', 'factory/film-search'] },
+  'o/worked-below': { branches: ['main', 'factory/film-search/old', 'factory/film-search-2'] },
+  'o/planned': { branches: ['main', 'develop'], roadmaps: { on: 'develop', files: ['README.md', 'film-search.md'] } },
 };
+
+/** The fake `opencode`: what the model answers, or what goes wrong, and the arguments of every session. */
+type Model = { answers: (text: string) => void; fails: (message: string) => void; hold: (on?: boolean) => void; asked: () => string[][]; pid: () => number };
 
 type Listed = { full_name: string; pushed_at: string | null; archived: boolean; permissions: { push: boolean } };
 const listed = (full_name: string, pushed: string | null, rest: Partial<Listed> = {}): Listed => ({ full_name, pushed_at: pushed && `${pushed}T10:00:00Z`, archived: false, permissions: { push: true }, ...rest });
@@ -395,8 +404,9 @@ const listed = (full_name: string, pushed: string | null, rest: Partial<Listed> 
 /**
  * The dashboard with a `gh` that answers from GITHUB and records what it was asked. `outage` makes it fail until `outage(false)`.
  * `lists` sets the login's repositories, of which `gh` gives the first 100 unless it is asked for all pages. `hold` makes it wait until `hold(false)`.
+ * `model` is a fake `opencode`, which answers `film-search`.
  */
-const withGitHub = (projects: Record<string, Project>, fn: (d: Parameters<Parameters<typeof withDashboard>[1]>[0] & { save: (path: string, values: unknown) => Promise<Response>; asked: () => string[]; outage: (on?: boolean) => void; lists: (repositories: Listed[]) => void; hold: (on?: boolean) => void }) => Promise<void>) =>
+const withGitHub = (projects: Record<string, Project>, fn: (d: Parameters<Parameters<typeof withDashboard>[1]>[0] & { save: (path: string, values: unknown) => Promise<Response>; asked: () => string[]; outage: (on?: boolean) => void; lists: (repositories: Listed[]) => void; hold: (on?: boolean) => void; model: Model }) => Promise<void>) =>
   withDashboard(projects, async (d) => {
     const { dir } = d.factory;
     const answers = join(dir, 'github');
@@ -404,9 +414,11 @@ const withGitHub = (projects: Record<string, Project>, fn: (d: Parameters<Parame
       mkdirSync(join(answers, path, '..'), { recursive: true });
       writeFileSync(join(answers, `${path}.json`), JSON.stringify(content));
     };
-    Object.entries(GITHUB).forEach(([repo, { full_name = repo, default_branch = 'main', archived = false, push = true, branches = ['main'] }]) => {
+    Object.entries(GITHUB).forEach(([repo, { full_name = repo, default_branch = 'main', archived = false, push = true, branches = ['main'], roadmaps }]) => {
       put(`repos/${repo}`, { full_name, default_branch, archived, permissions: { push } });
       branches.forEach((b) => put(`repos/${full_name}/git/ref/heads/${b}`, { ref: `refs/heads/${b}` }));
+      put(`repos/${full_name}/git/matching-refs/heads/factory/?per_page=100`, branches.filter((b) => b.startsWith('factory/')).map((b) => ({ ref: `refs/heads/${b}` })));
+      if (roadmaps) put(`repos/${full_name}/contents/openspec/roadmaps?ref=${roadmaps.on}`, roadmaps.files.map((name) => ({ name })));
     });
     const flag = (name: string) => (on = true) => (on ? writeFileSync(join(dir, name), '') : rmSync(join(dir, name)));
     const pages = 'user/repos?sort=pushed&direction=desc&per_page=100';
@@ -419,11 +431,41 @@ echo "$*" >> '${dir}/asked'
 for _ in {1..200}; do [ -e '${dir}/hold' ] || break; sleep 0.05; done
 [ "$*" = 'api ${pages} --paginate' ] && exec cat '${dir}/repositories'
 [ "$*" = 'api ${pages}' ] && exec cat '${dir}/first-page'
-[ "$1" = api ] && [ $# = 2 ] && [ -f "${answers}/$2.json" ] && exec cat "${answers}/$2.json"
+[ "$1" = api ] && [ "\${3:---paginate}" = --paginate ] && [ -f "${answers}/$2.json" ] && exec cat "${answers}/$2.json"
 echo 'gh: Not Found (HTTP 404)' >&2; exit 1
 `,
     );
     chmodSync(join(dir, 'bin/gh'), 0o755);
+    writeFileSync(
+      join(dir, 'bin/opencode'),
+      `#!/bin/bash
+if [ "$1" = api ]; then
+  case "$3" in
+    /api/model) echo '{"data":[{"id":"planner","providerID":"x","cost":[{"input":5,"output":25}]}]}' ;;
+    /api/session/ses_id) echo '{"data":{"id":"ses_id","model":{"id":"planner","providerID":"x"},"cost":0,"tokens":{"input":3000,"output":10,"reasoning":0,"cache":{"read":0,"write":0}}}}' ;;
+    *) echo '{"data":[]}' ;;
+  esac
+  exit
+fi
+echo $$ > '${dir}/model-pid'
+printf '%s\\0' "$@" >> '${dir}/model-asked'; printf '\\1' >> '${dir}/model-asked'
+for _ in {1..200}; do [ -e '${dir}/hold-model' ] || break; sleep 0.05; done
+cat '${dir}/model-answer'; exit $(cat '${dir}/model-code')
+`,
+    );
+    chmodSync(join(dir, 'bin/opencode'), 0o755);
+    const replies = (type: string, rest: object, code: number) => {
+      writeFileSync(join(dir, 'model-answer'), [{ type: 'step_start', sessionID: 'ses_id' }, { type, sessionID: 'ses_id', ...rest }].map((e) => `${JSON.stringify(e)}\n`).join(''));
+      writeFileSync(join(dir, 'model-code'), String(code));
+    };
+    const model: Model = {
+      answers: (text) => replies('text', { part: { text } }, 0),
+      fails: (message) => replies('error', { error: { message } }, 1),
+      hold: flag('hold-model'),
+      asked: () => (existsSync(join(dir, 'model-asked')) ? readFileSync(join(dir, 'model-asked'), 'utf8').split('\x01').slice(0, -1).map((args) => args.split('\0').slice(0, -1)) : []),
+      pid: () => Number(readFileSync(join(dir, 'model-pid'), 'utf8')),
+    };
+    model.answers('film-search');
     const before = process.env.PATH;
     process.env.PATH = `${join(dir, 'bin')}:${before}`;
     try {
@@ -433,6 +475,7 @@ echo 'gh: Not Found (HTTP 404)' >&2; exit 1
         asked: () => (existsSync(join(dir, 'asked')) ? readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n') : []),
         outage: flag('outage'),
         hold: flag('hold'),
+        model,
         lists: (repositories) => {
           writeFileSync(join(dir, 'repositories'), JSON.stringify(repositories));
           writeFileSync(join(dir, 'first-page'), JSON.stringify(repositories.slice(0, 100)));
@@ -783,6 +826,203 @@ test('a repository taken after the list was loaded is rejected with the ID of it
     assert.equal((await save('/api/projects', { ...entered, id: 'shop', 'target.repo': 'team/shop' })).status, 200);
     assert.deepEqual(await problemsOf(await save('/api/projects', { ...entered, id: 'late', 'target.repo': 'team/shop' })), { 'target.repo': 'already belongs to the project `shop`' });
     assert.equal(existsSync(join(factory.projects, 'late')), false);
+  }));
+
+const { id: _wantedId, ...unnamed } = wanted;
+const { id: _enteredId, ...unnamedRewrite } = entered;
+/** Waits until the fake model was asked `count` times. */
+const untilAsked = async (model: Model, count: number): Promise<void> => {
+  for (let i = 0; i < 500 && model.asked().length < count; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(model.asked().length, count);
+};
+
+test('a goal project without an ID gets one from its goal, waits to be started, and has what the ID cost as its first run', () =>
+  withGitHub({}, async ({ factory, call, save, model }) => {
+    const r = await save('/api/projects', { ...unnamed, goal: 'Visitors find films.\n\n- by title' });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(await r.json(), { id: 'film-search' });
+    assert.deepEqual(projectJson(factory, 'film-search'), {
+      workflow: 'goal',
+      target: { repo: 'o/film-tracker', branch: 'factory/film-search' },
+      goal: 'Visitors find films.\n\n- by title',
+      baseBranch: 'main',
+    });
+    assert.equal(readCheckpoints(projectPaths(factory, 'film-search')).pause?.unstarted, true);
+    // No planning model, so OpenCode's default is used.
+    assert.deepEqual(model.asked(), [['run', '--agent', 'factory-project-id', '--format', 'json', '--title', 'factory project ID', '--archived', 'Goal:\nVisitors find films.\n\n- by title']]);
+
+    const { runs, costs } = (await (await call('/api/projects/film-search/state')).json()) as { runs: Record<string, any>[]; costs: { total: number } };
+    assert.deepEqual(runs.map((run) => [run.agent, run.stage, run.item, run.sessionID, run.tokens.input, run.tokens.output, run.error]), [['factory-project-id', 'id', null, 'ses_id', 3000, 10, undefined]]);
+    assert.ok(Math.abs(costs.total - 0.01525) < 1e-9, String(costs.total));
+
+    // The goal can change, the ID doesn't.
+    assert.equal((await save('/api/projects/film-search/config', { goal: 'Visitors rate films.' })).status, 200);
+    assert.deepEqual([readdirSync(factory.projects), model.asked().length], [['film-search'], 1]);
+  }));
+
+test('a rewrite without an ID gets one from its name, title and summary', () =>
+  withGitHub({}, async ({ factory, save, model }) => {
+    model.answers('\nfilm-diary\n');
+    const r = await save('/api/projects', { ...unnamedRewrite, 'product.summary': 'an app for films' });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(await r.json(), { id: 'film-diary' });
+    assert.deepEqual(projectJson(factory, 'film-diary').target, { repo: 'o/old-app', branch: 'rewrite' });
+    assert.equal(model.asked()[0].at(-1), 'Name: old-app\nTitle: Old App\nSummary: an app for films');
+  }));
+
+test("the ID is asked of the form's planning model, or of the shared one", () =>
+  withGitHub({}, async ({ factory, save, model }) => {
+    const modelAsked = () => model.asked().at(-1)?.join(' ').match(/ --model (\S+)/)?.[1];
+    assert.equal((await save('/api/projects', { ...unnamed, 'models.author': 'x/planner', 'models.gate': 'x/gate' })).status, 200);
+    assert.equal(modelAsked(), 'x/planner');
+    factory.defaults.models.author = 'x/shared';
+    assert.equal((await save('/api/projects', { ...unnamed, 'target.repo': 'o/template' })).status, 200);
+    assert.equal(modelAsked(), 'x/shared');
+    // Emptied in the form.
+    assert.equal((await save('/api/projects', { ...unnamed, 'target.repo': 'o/old-app', 'models.author': '' })).status, 200);
+    assert.equal(modelAsked(), undefined);
+  }));
+
+test('a taken ID gets the first free number', async () => {
+  const other = (repo: string): Project => ({ ...goal, target: { ...goal.target, repo } });
+  const taken = { 'film-search': other('o/one'), 'film-search-2': other('o/two') };
+  const longest = 'visitors-find-films-by-genre-x';
+  assert.equal(longest.length, 30);
+  const cases: [string, Record<string, Project>, Record<string, string>, string, string, string][] = [
+    ['other projects', taken, unnamed, 'film-search', 'film-search-3', 'factory/film-search-3'],
+    ['other projects, for a rewrite', taken, unnamedRewrite, 'film-search', 'film-search-3', 'rewrite'],
+    ['a branch', {}, { ...unnamed, 'target.repo': 'o/worked' }, 'film-search', 'film-search-2', 'factory/film-search-2'],
+    ['a branch below the name, and one with the number', {}, { ...unnamed, 'target.repo': 'o/worked-below' }, 'film-search', 'film-search-3', 'factory/film-search-3'],
+    ['only the beginning of a branch', {}, { ...unnamed, 'target.repo': 'o/worked' }, 'film', 'film', 'factory/film'],
+    ['the default branch', {}, { ...unnamed, 'target.repo': 'o/searched' }, 'film-search', 'film-search-2', 'factory/film-search-2'],
+    ['a roadmap on the base branch', {}, { ...unnamed, 'target.repo': 'o/planned', baseBranch: 'develop' }, 'film-search', 'film-search-2', 'factory/film-search-2'],
+    ['a roadmap on another branch', {}, { ...unnamed, 'target.repo': 'o/planned' }, 'film-search', 'film-search', 'factory/film-search'],
+    ['a branch, for a rewrite', {}, { ...unnamedRewrite, 'target.repo': 'o/worked' }, 'film-search', 'film-search', 'rewrite'],
+    ['the longest name', { [longest]: other('o/one') }, unnamed, longest, `${longest}-2`, `factory/${longest}-2`],
+  ];
+  for (const [what, projects, values, answer, id, branch] of cases) {
+    await withGitHub(projects, async ({ factory, save, model }) => {
+      model.answers(answer);
+      const r = await save('/api/projects', values);
+      assert.equal(r.status, 200, `${what}: ${await r.clone().text()}`);
+      assert.deepEqual(await r.json(), { id }, what);
+      assert.equal(projectJson(factory, id).target.branch, branch, what);
+    });
+  }
+  // What is left of a project without a project.json counts too.
+  await withGitHub({}, async ({ factory, save }) => {
+    mkdirSync(join(factory.projects, 'film-search'), { recursive: true });
+    assert.deepEqual(await (await save('/api/projects', unnamed)).json(), { id: 'film-search-2' });
+  });
+});
+
+test('without a usable ID nothing is saved and the reason is given; the next try can succeed', () =>
+  withGitHub({}, async ({ factory, save, model }) => {
+    const long = 'visitors-find-films-by-genre-xy';
+    assert.equal(long.length, 31);
+    const unusable: [() => void, string][] = [
+      [() => model.fails('Model unavailable: x/nope'), 'Model unavailable: x/nope'],
+      ...['../film search', 'Here is one: film-search', long, 'Film-Search'].map((text): [() => void, string] => [() => model.answers(text), `"${text}"`]),
+      [() => model.answers('film '.repeat(100)), `"${'film '.repeat(20)}"`],
+      [() => model.answers(''), 'gave no answer'],
+    ];
+    for (const [prepare, reason] of unusable) {
+      prepare();
+      const r = await save('/api/projects', unnamed);
+      assert.equal(r.status, 500, reason);
+      const said = await r.text();
+      assert.ok(said.startsWith('No ID could be generated: ') && said.includes(reason), said);
+      assert.equal(said.includes('Visitors find films.'), false, said);
+      assert.deepEqual(existsSync(factory.projects) ? readdirSync(factory.projects) : [], [], reason);
+    }
+    model.answers('film-search');
+    assert.equal((await save('/api/projects', unnamed)).status, 200);
+    assert.deepEqual(readdirSync(factory.projects), ['film-search']);
+  }));
+
+test('a model that takes too long is given up, and its session is ended', () =>
+  withGitHub({}, async ({ factory, model }) => {
+    model.hold();
+    await assert.rejects(askForId(factory, goal, null, 500), /^Error: No ID could be generated: the model didn't answer within 0\.5 seconds\.$/);
+    assert.equal(model.asked().length, 1);
+    assert.throws(() => process.kill(model.pid(), 0), /ESRCH/);
+    model.hold(false);
+    assert.equal((await askForId(factory, goal, null)).id, 'film-search');
+  }));
+
+test('the dashboard answers other requests while the ID is generated', () =>
+  withGitHub({ 'learn-language': rewrite }, async ({ call, save, model }) => {
+    model.hold();
+    const done: string[] = [];
+    const added = save('/api/projects', unnamed).then((r) => (done.push('added'), r));
+    await untilAsked(model, 1);
+    const { projects } = (await (await call('/api/projects')).json()) as Overview;
+    assert.deepEqual([projects.map((p) => p.id), done], [['learn-language'], []]);
+    model.hold(false);
+    assert.equal((await added).status, 200);
+  }));
+
+test('a wrong form is rejected without asking the model, and without a word about the ID', () =>
+  withGitHub({ 'learn-language': rewrite }, async ({ factory, save, model, outage }) => {
+    const rejected: [Record<string, string>, string[]][] = [
+      [{ ...unnamed, goal: ' ' }, ['goal']],
+      [{ ...unnamed, 'target.repo': 'o/learn-language' }, ['target.repo']],
+      [{ ...unnamed, 'target.repo': 'o/searched', baseBranch: 'nope' }, ['baseBranch']],
+      [{ ...unnamed, 'models.author': 'opus' }, ['models.author']],
+      [{ ...unnamed, 'target.branch': 'trunk' }, ['target.branch']],
+      [{ ...unnamed, workflow: 'port' }, ['workflow']],
+      [{ ...unnamedRewrite, 'target.repo': 'o/rewritten' }, ['target.repo']],
+      [{ ...unnamedRewrite, 'product.title': '', 'template.repo': '' }, ['product.title', 'template.repo']],
+    ];
+    for (const [values, fields] of rejected) assert.deepEqual(Object.keys(await problemsOf(await save('/api/projects', values))).sort(), fields, JSON.stringify(values));
+    outage();
+    const r = await save('/api/projects', unnamed);
+    assert.equal(r.status, 500);
+    assert.match(await r.text(), /GitHub can't be asked/);
+    assert.deepEqual([model.asked(), readdirSync(factory.projects)], [[], ['learn-language']]);
+  }));
+
+test('of two projects added for one repository at the same time, the second is rejected with the ID of the first', () =>
+  withGitHub({}, async ({ factory, save, model }) => {
+    model.hold();
+    const both = [save('/api/projects', unnamed), save('/api/projects', unnamed)];
+    await untilAsked(model, 2);
+    model.hold(false);
+    const [first, second] = (await Promise.all(both)).sort((a, b) => a.status - b.status);
+    assert.deepEqual([first.status, await first.json()], [200, { id: 'film-search' }]);
+    assert.deepEqual(await problemsOf(second), { 'target.repo': 'already belongs to the project `film-search`' });
+    assert.deepEqual(readdirSync(factory.projects), ['film-search']);
+    assert.equal(readLedger(projectPaths(factory, 'film-search').costs).length, 1);
+
+    // For different repositories, both are saved, under different IDs.
+    model.hold();
+    const others = ['o/old-app', 'o/template'].map((repo) => save('/api/projects', { ...unnamed, 'target.repo': repo }));
+    await untilAsked(model, 4);
+    model.hold(false);
+    assert.deepEqual((await Promise.all(others)).map((r) => r.status), [200, 200]);
+    assert.deepEqual(readdirSync(factory.projects).sort(), ['film-search', 'film-search-2', 'film-search-3']);
+  }));
+
+test('a project is added at the limit on sessions, during the quota pause and with little disk space', () =>
+  withGitHub({ 'learn-language': rewrite }, async ({ factory, call, save }) => {
+    // The running session is the one whose log isn't in the ledger yet.
+    writeFileSync(factory.lock, String(process.pid));
+    factory.maxParallelSessions = 1;
+    factory.minFreeDiskGb = 1e9;
+    factory.defaults.budget.pauseAtQuota = { seven_day: 0.9 };
+    const now = Date.now();
+    const quota = { used: {}, last: [{ window: 'seven_day', at: now, utilization: 0.9, resetsAt: now / 1000 + 86_400 }], chained: true };
+    appendFileSync(projectPaths(factory, 'learn-language').costs, `${JSON.stringify({ ...cost('before', 1), quota })}\n`);
+    const { config } = loadProject(factory, 'learn-language');
+    assert.match(quotaPauseOf(factory, config)?.reason ?? '', /week at 90%/);
+    assert.match(diskPauseOf(factory)?.reason ?? '', /low disk space/);
+    const sessions = async () => ((await (await call('/api/projects')).json()) as Overview).totals.sessions;
+    assert.equal(await sessions(), 1);
+
+    const r = await save('/api/projects', unnamed);
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(await r.json(), { id: 'film-search' });
+    assert.equal(await sessions(), 1);
   }));
 
 type Repository = { name: string; pushedAt: string | null };
