@@ -486,7 +486,7 @@ cat '${dir}/model-answer'; exit $(cat '${dir}/model-code')
     }
   });
 
-const entered = { id: 'old-app', 'target.repo': 'o/old-app', 'product.name': 'old-app', 'product.title': 'Old App', 'product.summary': 'an app', 'template.repo': 'o/stack' };
+const entered = { 'target.repo': 'o/old-app', 'product.name': 'old-app', 'product.title': 'Old App', 'product.summary': 'an app', 'template.repo': 'o/stack' };
 const problemsOf = async (r: Response): Promise<Record<string, string>> => {
   assert.equal(r.status, 422);
   const { problems } = (await r.json()) as { problems: { field: string; reason: string }[] };
@@ -495,8 +495,9 @@ const problemsOf = async (r: Response): Promise<Record<string, string>> => {
 const projectJson = (factory: ReturnType<typeof loadFactory>, id: string) => JSON.parse(readFileSync(join(factory.projects, id, 'project.json'), 'utf8')) as Record<string, any>;
 
 test('a new project is saved with the branches filled in, and waits to be started', () =>
-  withGitHub(two, async ({ factory, call, save }) => {
+  withGitHub(two, async ({ factory, call, save, model }) => {
     writeFileSync(factory.lock, String(process.pid));
+    model.answers('old-app');
     const r = await save('/api/projects', { ...entered, 'product.summary': ' an app\n for  films ' });
     assert.equal(r.status, 200, await r.clone().text());
     assert.deepEqual(await r.json(), { id: 'old-app' });
@@ -530,7 +531,8 @@ test('a new project is saved with the branches filled in, and waits to be starte
   }));
 
 test('the old application can be on a branch named like the work branch when it is in another repository', () =>
-  withGitHub({}, async ({ factory, save }) => {
+  withGitHub({}, async ({ factory, save, model }) => {
+    model.answers('old-app');
     const r = await save('/api/projects', { ...entered, 'target.repo': 'o/film-tracker', 'legacy.repo': 'o/old-app', 'legacy.ref': 'rewrite' });
     assert.equal(r.status, 200, await r.clone().text());
     const { target, legacy } = projectJson(factory, 'old-app');
@@ -538,12 +540,11 @@ test('the old application can be on a branch named like the work branch when it 
   }));
 
 test('every problem of a new project names its field, and nothing is saved', () =>
-  withGitHub(two, async ({ factory, save, asked }) => {
+  withGitHub(two, async ({ factory, save, asked, model }) => {
     const rejected: [Record<string, string>, Record<string, RegExp>][] = [
       [{ 'template.repo': '' }, { 'template.repo': /^is missing$/ }],
-      [{ id: 'Old App' }, { id: /kebab-case/ }],
-      [{ id: '' }, { id: /kebab-case/ }],
-      [{ id: 'film-search' }, { id: /already used/ }],
+      [{ id: 'old-app' }, { id: /^can't be set here$/ }],
+      [{ id: '' }, { id: /^can't be set here$/ }],
       [{ 'target.repo': '/home/me/film-tracker' }, { 'target.repo': /`owner\/name`/ }],
       [{ 'target.repo': '' }, { 'target.repo': /^is missing$/ }],
       [{ 'target.repo': 'o/nope' }, { 'target.repo': /doesn't exist/ }],
@@ -566,14 +567,14 @@ test('every problem of a new project names its field, and nothing is saved', () 
       [{ goal: 'Search films.', confirmDefaultBranch: 'main' }, { goal: /can't be set here/, confirmDefaultBranch: /can't be set here/ }],
       [{ gates: 'none' }, { gates: /can't be set here/ }],
       // All at once.
-      [{ id: 'A', 'product.title': ' ', 'target.repo': 'o/read-only', 'template.repo': 'o/nope' }, { id: /kebab/, 'product.title': /missing/, 'target.repo': /push/, 'template.repo': /exist/ }],
+      [{ 'product.title': ' ', 'target.repo': 'o/read-only', 'template.repo': 'o/nope' }, { 'product.title': /missing/, 'target.repo': /push/, 'template.repo': /exist/ }],
     ];
     for (const [wrong, expected] of rejected) {
       const problems = await problemsOf(await save('/api/projects', { ...entered, ...wrong }));
       assert.deepEqual(Object.keys(problems).sort(), Object.keys(expected).sort(), JSON.stringify(wrong));
       Object.entries(expected).forEach(([field, reason]) => assert.match(problems[field], reason, JSON.stringify(wrong)));
     }
-    assert.deepEqual(readdirSync(factory.projects).sort(), Object.keys(two));
+    assert.deepEqual([readdirSync(factory.projects).sort(), model.asked()], [Object.keys(two), []]);
     // Only questions, and none about a name that isn't one.
     assert.deepEqual(asked().filter((a) => !/^api repos\/[\w-]+\/[\w-]+(\/git\/ref\/heads\/\w+)?$/.test(a)), []);
   }));
@@ -642,8 +643,9 @@ test('a schedule of an earlier version is gone after the next save', () =>
   }));
 
 test('before the start, repository and branches can still change, with the same checks', () =>
-  withGitHub(two, async ({ factory, call, save }) => {
+  withGitHub(two, async ({ factory, call, save, model }) => {
     const path = '/api/projects/old-app/config';
+    model.answers('old-app');
     assert.equal((await save('/api/projects', entered)).status, 200);
     assert.deepEqual(((await (await call(path)).json()) as { fixed: string[] }).fixed, []);
     assert.match((await problemsOf(await save(path, { 'target.repo': 'o/learn-language' })))['target.repo'], /already belongs/);
@@ -658,10 +660,10 @@ test('before the start, repository and branches can still change, with the same 
     assert.deepEqual(Object.keys(await problemsOf(await save(path, { 'legacy.ref': 'develop' }))), ['legacy.ref']);
   }));
 
-const wanted = { id: 'film-search', workflow: 'goal', 'target.repo': 'o/film-tracker', goal: 'Visitors find films.' };
+const wanted = { workflow: 'goal', 'target.repo': 'o/film-tracker', goal: 'Visitors find films.' };
 
 test('a new goal project gets the default branch as its base and a work branch of its own, and keeps the lines of the goal', () =>
-  withGitHub({ 'learn-language': rewrite }, async ({ factory, call, save }) => {
+  withGitHub({ 'learn-language': rewrite }, async ({ factory, call, save, model }) => {
     const r = await save('/api/projects', { ...wanted, goal: '\r\n Visitors find films:\r\n\r\n- by title\n- by  year\n' });
     assert.equal(r.status, 200, await r.clone().text());
     assert.deepEqual(projectJson(factory, 'film-search'), {
@@ -674,23 +676,22 @@ test('a new goal project gets the default branch as its base and a work branch o
     const { projects } = (await (await call('/api/projects')).json()) as { projects: ProjectSummary[] };
     assert.deepEqual(projects.filter((p) => p.id === 'film-search').map((p) => [p.workflow, p.branch, p.agent]), [['goal', 'factory/film-search', null]]);
 
-    assert.equal((await save('/api/projects', { ...wanted, id: 'other', 'target.repo': 'o/old-app', baseBranch: 'develop', pauseAfter: 'roadmap, F02' })).status, 200);
+    model.answers('other');
+    assert.equal((await save('/api/projects', { ...wanted, 'target.repo': 'o/old-app', baseBranch: 'develop', pauseAfter: 'roadmap, F02' })).status, 200);
     const other = projectJson(factory, 'other');
     assert.deepEqual([other.target.branch, other.baseBranch, other.pauseAfter], ['factory/other', 'develop', ['roadmap', 'F02']]);
   }));
 
 test('every problem of a new goal project names its field, and nothing is saved', () =>
-  withGitHub({ 'learn-language': rewrite }, async ({ factory, save }) => {
+  withGitHub({ 'learn-language': rewrite }, async ({ factory, save, model }) => {
     const rejected: [Record<string, string>, Record<string, RegExp>][] = [
       [{ goal: ' \n ' }, { goal: /^is missing$/ }],
-      // The work branch that follows from the ID isn't blamed.
-      [{ id: 'Film Search' }, { id: /kebab-case/ }],
-      [{ id: '' }, { id: /kebab-case/ }],
+      [{ id: 'film-search' }, { id: /^can't be set here$/ }],
+      [{ id: '' }, { id: /^can't be set here$/ }],
       [{ 'target.repo': '/home/me/film-tracker' }, { 'target.repo': /`owner\/name`/ }],
       [{ 'target.repo': 'o/read-only' }, { 'target.repo': /no push access/ }],
       [{ 'target.repo': 'o/learn-language' }, { 'target.repo': /already belongs to the project `learn-language`/ }],
       [{ 'target.repo': 'o/empty' }, { baseBranch: /has no `main`/ }],
-      [{ 'target.repo': 'o/searched' }, { 'target.repo': /default branch is `factory\/film-search`, the branch the factory would work on/ }],
       [{ 'target.repo': 'o/trunk', 'target.branch': 'trunk', confirmDefaultBranch: 'trunk' }, { 'target.branch': /can't be set here/, confirmDefaultBranch: /can't be set here/ }],
       [{ baseBranch: 'nope' }, { baseBranch: /`o\/film-tracker` has no `nope`/ }],
       [{ pauseAfter: 'scaffold' }, { pauseAfter: /not `scaffold`/ }],
@@ -701,7 +702,7 @@ test('every problem of a new goal project names its field, and nothing is saved'
       assert.deepEqual(Object.keys(problems).sort(), Object.keys(expected).sort(), JSON.stringify(wrong));
       Object.entries(expected).forEach(([field, reason]) => assert.match(problems[field], reason, JSON.stringify(wrong)));
     }
-    assert.deepEqual(readdirSync(factory.projects), ['learn-language']);
+    assert.deepEqual([readdirSync(factory.projects), model.asked()], [['learn-language'], []]);
   }));
 
 test('a goal project that waits on the default branch stays there without a confirmation, until it gets another repository', () =>
@@ -723,6 +724,16 @@ test('a goal project that waits on the default branch stays there without a conf
     // Going back is a new choice too.
     assert.equal((await save(path, { 'target.repo': 'o/trunk', baseBranch: 'trunk' })).status, 200);
     assert.deepEqual(projectJson(factory, 'direct').target, { repo: 'o/trunk', branch: 'factory/direct' });
+  }));
+
+test("a goal project that waits can't move to a repository whose default branch is its work branch", () =>
+  withGitHub({}, async ({ factory, save }) => {
+    assert.equal((await save('/api/projects', wanted)).status, 200);
+    const before = projectJson(factory, 'film-search');
+    assert.deepEqual(await problemsOf(await save('/api/projects/film-search/config', { 'target.repo': 'o/searched', baseBranch: '' })), {
+      'target.repo': "can't be used: its default branch is `factory/film-search`, the branch the factory would work on",
+    });
+    assert.deepEqual(projectJson(factory, 'film-search'), before);
   }));
 
 test('a started goal project keeps its repository and branches; its goal can change, and other overrides stay', () =>
@@ -820,25 +831,24 @@ test('the dashboard answers other requests while GitHub is asked for the reposit
   }));
 
 test('a repository taken after the list was loaded is rejected with the ID of its project', () =>
-  withGitHub({}, async ({ factory, token, call, lists, save }) => {
+  withGitHub({}, async ({ factory, token, call, lists, save, model }) => {
+    model.answers('shop');
     lists([listed('team/shop', '2026-12-15')]);
     assert.deepEqual((await offered(await call('/api/repositories', asking(token)))).map((r) => r.name), ['team/shop']);
-    assert.equal((await save('/api/projects', { ...entered, id: 'shop', 'target.repo': 'team/shop' })).status, 200);
-    assert.deepEqual(await problemsOf(await save('/api/projects', { ...entered, id: 'late', 'target.repo': 'team/shop' })), { 'target.repo': 'already belongs to the project `shop`' });
-    assert.equal(existsSync(join(factory.projects, 'late')), false);
+    assert.equal((await save('/api/projects', { ...entered, 'target.repo': 'team/shop' })).status, 200);
+    assert.deepEqual(await problemsOf(await save('/api/projects', { ...entered, 'target.repo': 'team/shop' })), { 'target.repo': 'already belongs to the project `shop`' });
+    assert.deepEqual([readdirSync(factory.projects), model.asked().length], [['shop'], 1]);
   }));
 
-const { id: _wantedId, ...unnamed } = wanted;
-const { id: _enteredId, ...unnamedRewrite } = entered;
 /** Waits until the fake model was asked `count` times. */
 const untilAsked = async (model: Model, count: number): Promise<void> => {
   for (let i = 0; i < 500 && model.asked().length < count; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(model.asked().length, count);
 };
 
-test('a goal project without an ID gets one from its goal, waits to be started, and has what the ID cost as its first run', () =>
+test('a new goal project gets its ID from its goal, waits to be started, and has what the ID cost as its first run', () =>
   withGitHub({}, async ({ factory, call, save, model }) => {
-    const r = await save('/api/projects', { ...unnamed, goal: 'Visitors find films.\n\n- by title' });
+    const r = await save('/api/projects', { ...wanted, goal: 'Visitors find films.\n\n- by title' });
     assert.equal(r.status, 200, await r.clone().text());
     assert.deepEqual(await r.json(), { id: 'film-search' });
     assert.deepEqual(projectJson(factory, 'film-search'), {
@@ -860,10 +870,10 @@ test('a goal project without an ID gets one from its goal, waits to be started, 
     assert.deepEqual([readdirSync(factory.projects), model.asked().length], [['film-search'], 1]);
   }));
 
-test('a rewrite without an ID gets one from its name, title and summary', () =>
+test('a new rewrite gets its ID from its name, title and summary', () =>
   withGitHub({}, async ({ factory, save, model }) => {
     model.answers('\nfilm-diary\n');
-    const r = await save('/api/projects', { ...unnamedRewrite, 'product.summary': 'an app for films' });
+    const r = await save('/api/projects', { ...entered, 'product.summary': 'an app for films' });
     assert.equal(r.status, 200, await r.clone().text());
     assert.deepEqual(await r.json(), { id: 'film-diary' });
     assert.deepEqual(projectJson(factory, 'film-diary').target, { repo: 'o/old-app', branch: 'rewrite' });
@@ -873,13 +883,13 @@ test('a rewrite without an ID gets one from its name, title and summary', () =>
 test("the ID is asked of the form's planning model, or of the shared one", () =>
   withGitHub({}, async ({ factory, save, model }) => {
     const modelAsked = () => model.asked().at(-1)?.join(' ').match(/ --model (\S+)/)?.[1];
-    assert.equal((await save('/api/projects', { ...unnamed, 'models.author': 'x/planner', 'models.gate': 'x/gate' })).status, 200);
+    assert.equal((await save('/api/projects', { ...wanted, 'models.author': 'x/planner', 'models.gate': 'x/gate' })).status, 200);
     assert.equal(modelAsked(), 'x/planner');
     factory.defaults.models.author = 'x/shared';
-    assert.equal((await save('/api/projects', { ...unnamed, 'target.repo': 'o/template' })).status, 200);
+    assert.equal((await save('/api/projects', { ...wanted, 'target.repo': 'o/template' })).status, 200);
     assert.equal(modelAsked(), 'x/shared');
     // Emptied in the form.
-    assert.equal((await save('/api/projects', { ...unnamed, 'target.repo': 'o/old-app', 'models.author': '' })).status, 200);
+    assert.equal((await save('/api/projects', { ...wanted, 'target.repo': 'o/old-app', 'models.author': '' })).status, 200);
     assert.equal(modelAsked(), undefined);
   }));
 
@@ -889,16 +899,16 @@ test('a taken ID gets the first free number', async () => {
   const longest = 'visitors-find-films-by-genre-x';
   assert.equal(longest.length, 30);
   const cases: [string, Record<string, Project>, Record<string, string>, string, string, string][] = [
-    ['other projects', taken, unnamed, 'film-search', 'film-search-3', 'factory/film-search-3'],
-    ['other projects, for a rewrite', taken, unnamedRewrite, 'film-search', 'film-search-3', 'rewrite'],
-    ['a branch', {}, { ...unnamed, 'target.repo': 'o/worked' }, 'film-search', 'film-search-2', 'factory/film-search-2'],
-    ['a branch below the name, and one with the number', {}, { ...unnamed, 'target.repo': 'o/worked-below' }, 'film-search', 'film-search-3', 'factory/film-search-3'],
-    ['only the beginning of a branch', {}, { ...unnamed, 'target.repo': 'o/worked' }, 'film', 'film', 'factory/film'],
-    ['the default branch', {}, { ...unnamed, 'target.repo': 'o/searched' }, 'film-search', 'film-search-2', 'factory/film-search-2'],
-    ['a roadmap on the base branch', {}, { ...unnamed, 'target.repo': 'o/planned', baseBranch: 'develop' }, 'film-search', 'film-search-2', 'factory/film-search-2'],
-    ['a roadmap on another branch', {}, { ...unnamed, 'target.repo': 'o/planned' }, 'film-search', 'film-search', 'factory/film-search'],
-    ['a branch, for a rewrite', {}, { ...unnamedRewrite, 'target.repo': 'o/worked' }, 'film-search', 'film-search', 'rewrite'],
-    ['the longest name', { [longest]: other('o/one') }, unnamed, longest, `${longest}-2`, `factory/${longest}-2`],
+    ['other projects', taken, wanted, 'film-search', 'film-search-3', 'factory/film-search-3'],
+    ['other projects, for a rewrite', taken, entered, 'film-search', 'film-search-3', 'rewrite'],
+    ['a branch', {}, { ...wanted, 'target.repo': 'o/worked' }, 'film-search', 'film-search-2', 'factory/film-search-2'],
+    ['a branch below the name, and one with the number', {}, { ...wanted, 'target.repo': 'o/worked-below' }, 'film-search', 'film-search-3', 'factory/film-search-3'],
+    ['only the beginning of a branch', {}, { ...wanted, 'target.repo': 'o/worked' }, 'film', 'film', 'factory/film'],
+    ['the default branch', {}, { ...wanted, 'target.repo': 'o/searched' }, 'film-search', 'film-search-2', 'factory/film-search-2'],
+    ['a roadmap on the base branch', {}, { ...wanted, 'target.repo': 'o/planned', baseBranch: 'develop' }, 'film-search', 'film-search-2', 'factory/film-search-2'],
+    ['a roadmap on another branch', {}, { ...wanted, 'target.repo': 'o/planned' }, 'film-search', 'film-search', 'factory/film-search'],
+    ['a branch, for a rewrite', {}, { ...entered, 'target.repo': 'o/worked' }, 'film-search', 'film-search', 'rewrite'],
+    ['the longest name', { [longest]: other('o/one') }, wanted, longest, `${longest}-2`, `factory/${longest}-2`],
   ];
   for (const [what, projects, values, answer, id, branch] of cases) {
     await withGitHub(projects, async ({ factory, save, model }) => {
@@ -912,7 +922,7 @@ test('a taken ID gets the first free number', async () => {
   // What is left of a project without a project.json counts too.
   await withGitHub({}, async ({ factory, save }) => {
     mkdirSync(join(factory.projects, 'film-search'), { recursive: true });
-    assert.deepEqual(await (await save('/api/projects', unnamed)).json(), { id: 'film-search-2' });
+    assert.deepEqual(await (await save('/api/projects', wanted)).json(), { id: 'film-search-2' });
   });
 });
 
@@ -928,7 +938,7 @@ test('without a usable ID nothing is saved and the reason is given; the next try
     ];
     for (const [prepare, reason] of unusable) {
       prepare();
-      const r = await save('/api/projects', unnamed);
+      const r = await save('/api/projects', wanted);
       assert.equal(r.status, 500, reason);
       const said = await r.text();
       assert.ok(said.startsWith('No ID could be generated: ') && said.includes(reason), said);
@@ -936,7 +946,7 @@ test('without a usable ID nothing is saved and the reason is given; the next try
       assert.deepEqual(existsSync(factory.projects) ? readdirSync(factory.projects) : [], [], reason);
     }
     model.answers('film-search');
-    assert.equal((await save('/api/projects', unnamed)).status, 200);
+    assert.equal((await save('/api/projects', wanted)).status, 200);
     assert.deepEqual(readdirSync(factory.projects), ['film-search']);
   }));
 
@@ -954,7 +964,7 @@ test('the dashboard answers other requests while the ID is generated', () =>
   withGitHub({ 'learn-language': rewrite }, async ({ call, save, model }) => {
     model.hold();
     const done: string[] = [];
-    const added = save('/api/projects', unnamed).then((r) => (done.push('added'), r));
+    const added = save('/api/projects', wanted).then((r) => (done.push('added'), r));
     await untilAsked(model, 1);
     const { projects } = (await (await call('/api/projects')).json()) as Overview;
     assert.deepEqual([projects.map((p) => p.id), done], [['learn-language'], []]);
@@ -965,18 +975,18 @@ test('the dashboard answers other requests while the ID is generated', () =>
 test('a wrong form is rejected without asking the model, and without a word about the ID', () =>
   withGitHub({ 'learn-language': rewrite }, async ({ factory, save, model, outage }) => {
     const rejected: [Record<string, string>, string[]][] = [
-      [{ ...unnamed, goal: ' ' }, ['goal']],
-      [{ ...unnamed, 'target.repo': 'o/learn-language' }, ['target.repo']],
-      [{ ...unnamed, 'target.repo': 'o/searched', baseBranch: 'nope' }, ['baseBranch']],
-      [{ ...unnamed, 'models.author': 'opus' }, ['models.author']],
-      [{ ...unnamed, 'target.branch': 'trunk' }, ['target.branch']],
-      [{ ...unnamed, workflow: 'port' }, ['workflow']],
-      [{ ...unnamedRewrite, 'target.repo': 'o/rewritten' }, ['target.repo']],
-      [{ ...unnamedRewrite, 'product.title': '', 'template.repo': '' }, ['product.title', 'template.repo']],
+      [{ ...wanted, goal: ' ' }, ['goal']],
+      [{ ...wanted, 'target.repo': 'o/learn-language' }, ['target.repo']],
+      [{ ...wanted, 'target.repo': 'o/searched', baseBranch: 'nope' }, ['baseBranch']],
+      [{ ...wanted, 'models.author': 'opus' }, ['models.author']],
+      [{ ...wanted, 'target.branch': 'trunk' }, ['target.branch']],
+      [{ ...wanted, workflow: 'port' }, ['workflow']],
+      [{ ...entered, 'target.repo': 'o/rewritten' }, ['target.repo']],
+      [{ ...entered, 'product.title': '', 'template.repo': '' }, ['product.title', 'template.repo']],
     ];
     for (const [values, fields] of rejected) assert.deepEqual(Object.keys(await problemsOf(await save('/api/projects', values))).sort(), fields, JSON.stringify(values));
     outage();
-    const r = await save('/api/projects', unnamed);
+    const r = await save('/api/projects', wanted);
     assert.equal(r.status, 500);
     assert.match(await r.text(), /GitHub can't be asked/);
     assert.deepEqual([model.asked(), readdirSync(factory.projects)], [[], ['learn-language']]);
@@ -985,7 +995,7 @@ test('a wrong form is rejected without asking the model, and without a word abou
 test('of two projects added for one repository at the same time, the second is rejected with the ID of the first', () =>
   withGitHub({}, async ({ factory, save, model }) => {
     model.hold();
-    const both = [save('/api/projects', unnamed), save('/api/projects', unnamed)];
+    const both = [save('/api/projects', wanted), save('/api/projects', wanted)];
     await untilAsked(model, 2);
     model.hold(false);
     const [first, second] = (await Promise.all(both)).sort((a, b) => a.status - b.status);
@@ -996,7 +1006,7 @@ test('of two projects added for one repository at the same time, the second is r
 
     // For different repositories, both are saved, under different IDs.
     model.hold();
-    const others = ['o/old-app', 'o/template'].map((repo) => save('/api/projects', { ...unnamed, 'target.repo': repo }));
+    const others = ['o/old-app', 'o/template'].map((repo) => save('/api/projects', { ...wanted, 'target.repo': repo }));
     await untilAsked(model, 4);
     model.hold(false);
     assert.deepEqual((await Promise.all(others)).map((r) => r.status), [200, 200]);
@@ -1019,7 +1029,7 @@ test('a project is added at the limit on sessions, during the quota pause and wi
     const sessions = async () => ((await (await call('/api/projects')).json()) as Overview).totals.sessions;
     assert.equal(await sessions(), 1);
 
-    const r = await save('/api/projects', unnamed);
+    const r = await save('/api/projects', wanted);
     assert.equal(r.status, 200, await r.clone().text());
     assert.deepEqual(await r.json(), { id: 'film-search' });
     assert.equal(await sessions(), 1);
@@ -1034,12 +1044,14 @@ type Rules = {
   pickerView: (offer: Offer, typed: string) => { entries: Repository[]; notice: string; button: string };
   pickerKey: (key: string, now: { open: boolean; marked: number; count: number }) => Keyed;
 };
-const { pickerState, pickerView, pickerKey } = ((): Rules => {
+/** Runs one of the page's script elements that don't need the page, and returns what it defines under these names. */
+const scriptOf = <T>(element: string, ...names: (keyof T & string)[]): T => {
   const page = readFileSync(join(import.meta.dirname, '../ui/index.html'), 'utf8');
-  const code = /<script id="picker-rules">(.*?)<\/script>/s.exec(page)?.[1];
-  assert.ok(code, 'ui/index.html has the rules in an element of their own');
-  return runInThisContext(`(() => { ${code}\nreturn { pickerState, pickerView, pickerKey }; })()`);
-})();
+  const code = new RegExp(`<script id="${element}">(.*?)</script>`, 's').exec(page)?.[1];
+  assert.ok(code, `ui/index.html has an element ${element}`);
+  return runInThisContext(`(() => { ${code}\nreturn { ${names.join(', ')} }; })()`);
+};
+const { pickerState, pickerView, pickerKey } = scriptOf<Rules>('picker-rules', 'pickerState', 'pickerView', 'pickerKey');
 const offer = (...names: string[]): Offer => ({ state: 'ready', repositories: names.map((name) => ({ name, pushedAt: null })) });
 const shown = (from: Offer, typed: string): [string[], string] => {
   const { entries, notice } = pickerView(from, typed);
@@ -1119,6 +1131,31 @@ test('the form of a new project starts with the shared defaults', () =>
     assert.deepEqual([values.workflow, values['target.repo'], values['models.author'], values.pauseAfter], ['rewrite', '', '', '']);
     assert.deepEqual([forGoal.workflow, forGoal.goal, forGoal.baseBranch, forGoal.pauseAfter, 'product.name' in forGoal], ['goal', '', '', 'roadmap', false]);
   }));
+
+type FormRules = {
+  FORMS: Record<string, { fields: { name: string }[] }[]>;
+  problemElsewhere: (problem: { field: string; reason: string }) => string;
+};
+const { FORMS, problemElsewhere } = scriptOf<FormRules>('form-rules', 'FORMS', 'problemElsewhere');
+
+test('the page asks for everything a new project needs, but not for an ID', () =>
+  withDashboard({}, async ({ call }) => {
+    const { values, goal: forGoal } = (await (await call('/api/defaults')).json()) as Record<'values' | 'goal', Record<string, string>>;
+    assert.deepEqual(Object.keys(FORMS), ['rewrite', 'goal']);
+    for (const known of [values, forGoal]) {
+      const names = FORMS[known.workflow].flatMap((section) => section.fields).map((f) => f.name);
+      assert.equal(names.includes('id'), false);
+      // The workflow is a choice of its own, and the old application's repository is only for requests.
+      assert.deepEqual(names.sort(), Object.keys(known).filter((name) => !['workflow', 'legacy.repo'].includes(name)).sort());
+    }
+  }));
+
+test('a factory that still demands an ID needs a restart, says the form; other problems keep their reason', () => {
+  const older = problemElsewhere({ field: 'id', reason: 'must be lowercase kebab-case, like `film-search`' });
+  assert.match(older, /older than this page and needs a restart/);
+  assert.doesNotMatch(older, /kebab/);
+  assert.equal(problemElsewhere({ field: 'legacy.repo', reason: 'is missing' }), 'legacy.repo is missing.');
+});
 
 test('the settings in every form are the checkpoints and the models, without working hours or a work branch', () =>
   withDashboard(two, async ({ call }) => {

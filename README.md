@@ -150,6 +150,9 @@ npm run factory -- costs    # totals, current quota, then by agent, stage, backl
 PR shows the cost and quota used by its backlog item so far, and the factory totals. The ledger is
 plain JSONL, so you can load it into a spreadsheet. Keep a copy if you delete `work/`.
 
+The session that writes a new project's ID is the first run in that project's ledger (agent `factory-project-id`), before
+the project is started. If no project was saved, its cost is only in OpenCode's own history.
+
 ## The information firewall
 
 The new application must not be a translation of the old one: no Java-shaped Rust, no Angular-shaped
@@ -246,14 +249,27 @@ request at a time. While one project waits for CI, another one's agent works.
 
 To add one, press **Add project** on the [dashboard](#dashboard) and choose its workflow:
 
-- **Rewrite** rebuilds the repository's application, as described above. It needs an ID (lowercase kebab-case), the
-  repository, the product's name, title and summary, and the template repository. What you leave empty is filled in:
+- **Rewrite** rebuilds the repository's application, as described above. It needs the repository, the product's
+  name, title and summary, and the template repository. What you leave empty is filled in:
   the default branches of the repository and the template. It works on the branch `rewrite`.
-- **Goal** delivers a larger goal in an existing repository. It needs an ID, the repository and the goal; see
+- **Goal** delivers a larger goal in an existing repository. It needs the repository and the goal; see
   [Goal projects](#goal-projects). It works on the branch `factory/<id>`.
 
-The factory always chooses this work branch itself, and continues it if it already exists. It can't be the
-repository's default branch: a repository whose default branch has that name is rejected.
+The project's **ID** is written by AI. When you press **Add project**, the project's planning model (**Model for planning**
+in the form, or OpenCode's default model) proposes a short one, like `film-search`: from the goal, or from the product's
+name, title and summary for a rewrite. It gets only these texts and no tools. The form stays locked until the project
+is saved, usually for some seconds.
+
+- An ID that is taken gets a number: `film-search-2`. Taken are the IDs of other projects and, for a goal, also the names of
+  the repository's `factory/…` branches and of the roadmaps on the base branch.
+- If the model can't be asked, doesn't answer within 60 seconds or answers something else than a short name, nothing is
+  saved. The form shows the reason and keeps what you typed; press **Add project** again, or choose another model.
+- The ID can't be changed, also when the goal changes later. If you don't like it, remove the project before its start and
+  add it again.
+
+The factory always chooses the work branch itself. A rewrite continues the branch `rewrite` if it already exists; a new
+goal project never continues an existing branch, because its ID is a new name. A repository whose default branch is
+`rewrite` is rejected for a rewrite.
 
 Click the **Repository** field to choose from the repositories your GitHub login can push to, the one with the latest
 push first. Typing narrows the list by any part of `owner/name`; the arrow keys and Enter choose from it too. Archived
@@ -299,6 +315,9 @@ The projects share:
 - the **subscription quota**: when a window reaches its limit, all of them wait;
 - the **disk**: each clone with its build caches can take tens of GB. See `minFreeDiskGb` below.
 
+The short session that writes a new project's ID is outside these limits: it starts at once and doesn't count, so you
+can add a project at any time.
+
 Nothing else is shared. A project that is blocked, held, paused, failing or done doesn't stop the others,
 and its issue is opened in its own repository. Git and GitHub commands run one at a time in the factory's
 process, so they can delay other projects by seconds. A project whose `project.json` can't be used waits,
@@ -309,8 +328,7 @@ with the reason on the dashboard, until you have corrected it.
 A goal project works in a repository that people already work on. You describe the goal in your own words: what
 people can do afterwards, what matters, what to leave out. The factory then:
 
-1. creates the work branch, `factory/<id>`, from the base branch (the default branch unless you name another one). A
-   branch of that name that already exists is continued;
+1. creates the work branch, `factory/<id>`, from the base branch (the default branch unless you name another one);
 2. writes a **roadmap** of small changes, `openspec/roadmaps/<id>.md`, and waits for you at a checkpoint. Reorder, change or
    skip (`[-]`) its items on the work branch, then press **Resume**. Clear **Checkpoints** in the form to go on without waiting;
 3. delivers the items one by one, each as an OpenSpec change: a pull request with the plan, one per
@@ -592,6 +610,7 @@ src/costs.ts                  cost ledger and report
 src/quota.ts                  the shared subscription quota: what is charged already, and the pause at a limit
 src/ui.ts, ui/index.html      the dashboard
 src/editor.ts                 adding and editing projects on the dashboard, with the checks on GitHub
+src/naming.ts                 the ID of a new project: the question to the model, the check of its answer, a number if it is taken
 src/remove.ts                 removing a project: history archived, clones deleted, GitHub untouched
 src/token.ts                  the access token for changes on the dashboard
 src/overview.ts               the overview: a summary per project, those that need the owner first, totals
@@ -601,7 +620,8 @@ src/pipeline.ts               the factory floor: the journal replayed into stage
 src/{backlog,git,github,opencode,gates,state,pr}.ts
 gates/*.sh, gates/leak-terms.txt  deterministic gates
 .opencode/opencode.jsonc      hard permission limits for every factory session
-.opencode/agents/factory-*.md the stages, the fixes and the agent gates; factory-goal-*.md are those of goal projects
+.opencode/agents/factory-*.md the stages, the fixes and the agent gates; factory-goal-*.md are those of goal projects;
+                              factory-project-id.md names a new project
 .opencode/skills/             legacy-aware: requirements-extraction, backlog-inventory
                               legacy-blind: clean-room, feature-design, target-scaffold
                               both: factory-gate

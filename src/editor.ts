@@ -157,7 +157,7 @@ const isWorkflow = (value: string): value is Workflow => Object.hasOwn(FIXED, va
 /** Values the form of this workflow doesn't have. */
 const refused = (given: Values, known: Values): Problem[] =>
   Object.keys(given)
-    .filter((field) => field !== 'id' && !Object.hasOwn(known, field))
+    .filter((field) => !Object.hasOwn(known, field))
     .map((field) => ({ field, reason: "can't be set here" }));
 
 /** Saves a new project, which waits for the owner to start it. */
@@ -167,16 +167,6 @@ const create = (factory: Factory, id: string, project: Project): void => {
   // First, so that a running factory never sees the project without its pause.
   holdUntilStarted(paths);
   saveProject(factory, id, project);
-};
-
-/** Adds a project under the ID the owner gave it. */
-const addNamed = (factory: Factory, id: string, values: Values): Problem[] => {
-  const { project, problems } = settle(factory, id, values, {});
-  const { work } = projectPaths(factory, id);
-  // A directory without a project.json counts too: its files would become the new project's.
-  const used = !problems.some((p) => p.field === 'id') && existsSync(work) ? [{ field: 'id', reason: `is already used: ${work} exists` }] : [];
-  if (!used.length && !problems.length) create(factory, id, project);
-  return [...used, ...problems];
 };
 
 /** The names a goal can't have because an earlier one left a branch or a roadmap with it in the repository. */
@@ -191,19 +181,16 @@ const namesLeftIn = ({ repo }: Project['target'], baseBranch: string, cwd: strin
 };
 
 /**
- * Creates a project that waits for the owner to start it. Without an ID, its planning model is asked for one, once
- * everything else is known to be right. Throws if there is no usable answer.
+ * Creates a project that waits for the owner to start it. Its planning model is asked for the ID once everything else
+ * is known to be right. Throws if there is no usable answer.
  */
 export const addProject = async (factory: Factory, given: Values): Promise<Saved> => {
-  const asked = (given.id ?? '').trim();
   const workflow = given.workflow ?? 'rewrite';
-  if (!isWorkflow(workflow)) return { id: asked, problems: [{ field: 'workflow', reason: 'must be `rewrite` or `goal`' }] };
+  if (!isWorkflow(workflow)) return { id: '', problems: [{ field: 'workflow', reason: 'must be `rewrite` or `goal`' }] };
   const base = newValues(factory, workflow);
   const not = refused(given, base);
-  if (not.length) return { id: asked, problems: not };
-  const { id: _id, ...values } = fill(base, given);
-  if (given.id !== undefined) return { id: asked, problems: addNamed(factory, asked, values) };
-
+  if (not.length) return { id: '', problems: not };
+  const values = fill(base, given);
   const { project, problems } = settle(factory, null, values, {});
   if (problems.length) return { id: '', problems };
   const left = project.workflow === 'goal' ? namesLeftIn(project.target, project.baseBranch, factory.dir) : new Set<string>();
@@ -221,7 +208,7 @@ export const addProject = async (factory: Factory, given: Values): Promise<Saved
 export const editProject = (factory: Factory, id: string, given: Values): Problem[] => {
   const { values: current, started } = editorOf(factory, id);
   const never = Object.entries({ id, workflow: current.workflow }).filter(([field, value]) => given[field] !== undefined && given[field] !== value);
-  const not = [...refused(given, current), ...never.map(([field]) => ({ field, reason: "can't be changed" }))];
+  const not = [...refused(given, { ...current, id }), ...never.map(([field]) => ({ field, reason: "can't be changed" }))];
   if (not.length) return not;
   const { id: _id, ...values } = fill(current, given);
   const fixed = FIXED[current.workflow as Workflow];
