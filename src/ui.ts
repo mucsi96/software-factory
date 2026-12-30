@@ -6,6 +6,7 @@ import { bottlenecksOf } from './bottlenecks.ts';
 import type { Config, Factory, Paths } from './config.ts';
 import type { CostEntry } from './costs.ts';
 import { groupCosts, lastReadings, measureSession, readLedger, sumQuota } from './costs.ts';
+import { missingForDictation, transcribe } from './dictation.ts';
 import type { Check } from './github.ts';
 import { openPrs, ownRepos, prChecks } from './github.ts';
 import { pipelineOf } from './pipeline.ts';
@@ -100,20 +101,28 @@ const NOT_FOUND = text(404, 'Not found');
 const NEEDS_TOKEN = new Set(['reset', 'config', 'remove']);
 
 const MAX_BODY = 64 * 1024;
+/** The longest recording the page makes, 3 minutes, is smaller at any usual bit rate. */
+const MAX_RECORDING = 16 * 1024 * 1024;
 
-/** The form's values in a request, or the reply to a request that has none. */
-const readValues = async (req: IncomingMessage): Promise<Values | Reply> => {
+/** The body of a request, or null if it has more than `limit` bytes. */
+const readBody = async (req: IncomingMessage, limit: number): Promise<Buffer | null> => {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length;
     // The rest is still read, because the browser takes the answer only after it has sent everything.
-    if (size <= MAX_BODY) chunks.push(chunk);
+    if (size <= limit) chunks.push(chunk);
   }
-  if (size > MAX_BODY) return text(413, 'Too long');
+  return size > limit ? null : Buffer.concat(chunks);
+};
+
+/** The form's values in a request, or the reply to a request that has none. */
+const readValues = async (req: IncomingMessage): Promise<Values | Reply> => {
+  const body = await readBody(req, MAX_BODY);
+  if (!body) return text(413, 'Too long');
   const invalid = text(400, 'The request must be a JSON object of texts.');
   try {
-    const values: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const values: unknown = JSON.parse(body.toString('utf8'));
     const usable = typeof values === 'object' && values !== null && !Array.isArray(values) && Object.values(values).every((v) => typeof v === 'string');
     return usable ? (values as Values) : invalid;
   } catch {
@@ -350,12 +359,23 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
     }
   };
 
+  /** What was said in the recording that a request sends. */
+  const dictate = async (req: IncomingMessage): Promise<Reply> => {
+    const recording = await readBody(req, MAX_RECORDING);
+    if (!recording) return text(413, 'The recording is too long.');
+    const transcription = await transcribe(factory, recording);
+    return 'failed' in transcription ? text(500, transcription.failed) : json(transcription);
+  };
+
   const answer = (req: IncomingMessage): Reply | Promise<Reply> => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/') return { status: 200, type: 'text/html; charset=utf-8', body: readFileSync(join(factory.dir, 'ui/index.html'), 'utf8') };
     if (url.pathname === '/api/defaults') return json({ values: newValues(factory, 'rewrite'), goal: newValues(factory, 'goal') });
     // Needs the token although it changes nothing, because it names private repositories.
     if (url.pathname === '/api/repositories') return refusal(req, true) ?? repositories();
+    if (url.pathname === '/api/dictation') {
+      return refusal(req, true) ?? (req.method === 'POST' ? dictate(req) : missingForDictation(factory).then((missing) => json({ missing })));
+    }
     if (url.pathname === '/api/projects' && req.method === 'POST') {
       return refusal(req, true) ?? configure(req, (values) => addProject(factory, values));
     }
