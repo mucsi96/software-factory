@@ -533,7 +533,8 @@ see everything and pause and resume projects, so don't expose it publicly.
 
 #### Access token
 
-Changes that decide what the agents do (**Add project**, **Edit project…**, **Remove project…** and **Start over…**) need an access token. `run` and `ui`
+Changes that decide what the agents do (**Add project**, **Edit project…**, **Remove project…** and **Start over…**) need an access token. So does the
+list of the repositories your GitHub login can push to (`GET /api/repositories`), because it names private ones. `run` and `ui`
 print it in the terminal when they start; it is also in `work/dashboard-token`, readable only by you. The
 page asks for it at the first such change, and the browser remembers it, also after a restart of the
 factory. To replace it, delete the file and restart: every browser then asks again. The commands below

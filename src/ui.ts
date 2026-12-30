@@ -7,14 +7,14 @@ import type { Config, Factory, Paths } from './config.ts';
 import type { CostEntry } from './costs.ts';
 import { groupCosts, lastReadings, measureSession, readLedger, sumQuota } from './costs.ts';
 import type { Check } from './github.ts';
-import { openPrs, prChecks } from './github.ts';
+import { openPrs, ownRepos, prChecks } from './github.ts';
 import { pipelineOf } from './pipeline.ts';
 import { parseEvent } from './opencode.ts';
 import type { Summary } from './overview.ts';
 import { WORK_EVENTS, overviewOf, phaseOf, summaryOf } from './overview.ts';
 import { lockedPid, readJournal, readProgress } from './progress.ts';
 import type { Problem } from './projects.ts';
-import { loadProject, projectIds } from './projects.ts';
+import { loadProject, projectIds, projectOfRepo } from './projects.ts';
 import { loadState } from './state.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
 import type { Values } from './editor.ts';
@@ -312,13 +312,13 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
     }
   };
 
-  /** Why a request may not change anything, if it may not. */
+  /** Why a request isn't answered, if it may not change anything or needs the token. */
   const refusal = (req: IncomingMessage, needsToken: boolean): Reply | null => {
     // A custom header can't be sent cross-origin without a preflight this server never answers,
     // so other websites open in the browser can't change anything.
     if (req.headers['x-factory'] !== '1') return text(403, 'Forbidden');
     return needsToken && !isToken(req.headers['x-factory-token'], token)
-      ? text(401, 'This change needs the access token that the factory prints in its terminal when it starts.')
+      ? text(401, 'This needs the access token that the factory prints in its terminal when it starts.')
       : null;
   };
 
@@ -339,10 +339,24 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
     return json(removal);
   };
 
+  /** The repositories a new project can use, latest push first. */
+  const repositories = async (): Promise<Reply> => {
+    try {
+      const usable = (await ownRepos(factory.dir)).filter((r) => r.permissions?.push && !r.archived && !projectOfRepo(factory, r.full_name, ''));
+      return json({ repositories: usable.map((r) => ({ name: r.full_name, pushedAt: r.pushed_at })) });
+    } catch (e) {
+      // The details contain paths and nothing the owner needs in the form.
+      console.warn(`[ui] ${e instanceof Error ? e.message : String(e)}`);
+      return text(500, "GitHub can't be asked for the repositories.");
+    }
+  };
+
   const answer = (req: IncomingMessage): Reply | Promise<Reply> => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/') return { status: 200, type: 'text/html; charset=utf-8', body: readFileSync(join(factory.dir, 'ui/index.html'), 'utf8') };
     if (url.pathname === '/api/defaults') return json({ values: newValues(factory, 'rewrite'), goal: newValues(factory, 'goal') });
+    // Needs the token although it changes nothing, because it names private repositories.
+    if (url.pathname === '/api/repositories') return refusal(req, true) ?? repositories();
     if (url.pathname === '/api/projects' && req.method === 'POST') {
       return refusal(req, true) ?? configure(req, (values) => ({ id: (values.id ?? '').trim(), problems: addProject(factory, values) }));
     }
