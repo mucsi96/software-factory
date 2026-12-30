@@ -66,7 +66,6 @@
   #project-form .choice { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-weight: 400; cursor: pointer; }
   #project-form .choice b { display: block; } #project-form .choice:has(:checked) { border-color: #1f6feb; background: #1f6feb1a; } #project-form .choice:has(:disabled) { opacity: .6; cursor: default; }
   #project-form .choice input { width: auto; flex: none; margin: 3px 0 0; accent-color: #1f6feb; }
-  #project-form .confirm .choice { border-color: var(--bad); }
   .picker { position: relative; }
   .picker [role="listbox"] { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 1; max-height: 280px; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0008; }
   .picker [role="option"] { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 10px; border-radius: 6px; font: 13px var(--mono); overflow-wrap: anywhere; cursor: pointer; }
@@ -950,7 +949,6 @@ const FORMS = {
     { title: 'Project', fields: [
       ID,
       REPO,
-      { name: 'target.branch', label: 'Work branch', placeholder: 'rewrite', hint: 'Everything is merged here. An existing branch is continued.' },
       { name: 'legacy.ref', label: 'Branch of the old application', placeholder: 'the default branch', hint: 'The requirements are read from it.' },
     ] },
     { title: 'New application', fields: [
@@ -966,9 +964,7 @@ const FORMS = {
     { title: 'Project', fields: [
       { ...ID, placeholder: 'film-search' },
       REPO,
-      { name: 'target.branch', label: 'Work branch', placeholder: 'factory/<ID>', hint: 'Everything is merged here. Created from the base branch if it doesn’t exist.' },
       { name: 'baseBranch', label: 'Base branch', placeholder: 'the default branch', hint: 'When the goal is reached, a pull request to it waits for you.' },
-      { name: 'confirmDefaultBranch', label: 'Work directly on this branch', confirm: true },
     ] },
     { title: 'Goal', fields: [
       { name: 'goal', label: 'What should be reached', placeholder: 'Visitors can search the films by title, genre and year. …', area: 8, hint: 'In your own words: what people can do afterwards, what matters, what to leave out. The factory turns it into a roadmap of small changes.' },
@@ -978,8 +974,6 @@ const FORMS = {
 };
 const fieldHtml = (f, value, fixed, picker) => {
   const id = `f-${f.name}`;
-  // Shown only once the factory has found that the work branch is the default branch.
-  if (f.confirm) return `<div id="confirm-branch" class="full confirm" hidden><label class="choice" for="${id}"><input id="${id}" name="${f.name}" type="checkbox" aria-describedby="${id}-problem"><span><b>${f.label}</b></span></label><p id="${id}-problem" class="problem" hidden></p></div>`;
   const attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem${picker ? ` ${id}-notice` : ''}" ${fixed ? 'disabled' : ''}`;
   const text = `placeholder="${esc(f.placeholder ?? '')}" autocomplete="off" spellcheck="false" autocapitalize="off"`;
   const hint = fixed ? 'Fixed since the project was started.' : f.hint;
@@ -990,7 +984,7 @@ const fieldHtml = (f, value, fixed, picker) => {
   }<p id="${id}-problem" class="problem" hidden></p><small id="${id}-hint">${hint ?? ''}</small></div>`;
 };
 const formInputs = () => [...$('project-fields').querySelectorAll('[name]')];
-const formValues = () => Object.fromEntries(formInputs().filter((e) => !e.disabled && (e.type !== 'checkbox' || e.checked)).map((e) => [e.name, e.value]));
+const formValues = () => Object.fromEntries(formInputs().filter((e) => !e.disabled).map((e) => [e.name, e.value]));
 
 /**
  * The repositories a new project can use, asked for at once if this browser knows the access token.
@@ -1102,11 +1096,6 @@ const choiceHtml = (chosen, known) => `<fieldset><legend>Workflow</legend>${Obje
 /** Shows what is wrong next to the fields, and the rest above the buttons. */
 function showProblems(problems) {
   const inputs = formInputs();
-  if (problems.some((p) => p.field === 'confirmDefaultBranch')) {
-    $('confirm-branch').hidden = false;
-    // The agreement names the branch, so it can't count for another one.
-    $('f-confirmDefaultBranch').value = $('f-target.branch').value.trim();
-  }
   inputs.forEach((e) => {
     const found = problems.filter((p) => p.field === e.name);
     e.removeAttribute('aria-invalid');
@@ -1148,11 +1137,6 @@ async function openForm(id) {
   const fill = (values) => {
     $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.filter((f) => !(id && f.name === 'id')).map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name), offer && f.picker)).join('')}</fieldset>`).join('');
     $('project-problem').textContent = '';
-    ['target.repo', 'target.branch'].forEach((name) => $(`f-${name}`).addEventListener('input', () => {
-      if (!$('confirm-branch')) return;
-      $('confirm-branch').hidden = true;
-      $('f-confirmDefaultBranch').checked = false;
-    }));
     if (offer) {
       const draws = FORMS[workflow].flatMap((s) => s.fields).filter((f) => f.picker).map((f) => pickerOn($(`f-${f.name}`), offer));
       offer.draw = () => draws.forEach((draw) => draw());

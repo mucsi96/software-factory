@@ -248,10 +248,12 @@ To add one, press **Add project** on the [dashboard](#dashboard) and choose its 
 
 - **Rewrite** rebuilds the repository's application, as described above. It needs an ID (lowercase kebab-case), the
   repository, the product's name, title and summary, and the template repository. What you leave empty is filled in:
-  `rewrite` as the work branch, and the default branches of the repository and the template. The work branch can't be
-  the repository's default branch.
+  the default branches of the repository and the template. It works on the branch `rewrite`.
 - **Goal** delivers a larger goal in an existing repository. It needs an ID, the repository and the goal; see
-  [Goal projects](#goal-projects).
+  [Goal projects](#goal-projects). It works on the branch `factory/<id>`.
+
+The factory always chooses this work branch itself, and continues it if it already exists. It can't be the
+repository's default branch: a repository whose default branch has that name is rejected.
 
 Click the **Repository** field to choose from the repositories your GitHub login can push to, the one with the latest
 push first. Typing narrows the list by any part of `owner/name`; the arrow keys and Enter choose from it too. Archived
@@ -267,8 +269,10 @@ A new project waits: nothing is cloned and no agent runs until you press **Start
 `npm run factory -- resume --project <id>`). No restart is needed.
 
 **Edit project…** in the **⋯** menu of its page changes the texts, models and checkpoints at any time,
-from the project's next cycle on. The repositories and branches can change only until the first
-start, the ID and the workflow never. Settings equal to the shared default aren't stored, so they follow `factory.json`.
+from the project's next cycle on. The repository, a goal's base branch, and a rewrite's template and branch of
+the old application can change only until the first start, the ID and the workflow never. A project keeps its
+work branch, unless you choose another repository before the start: then the factory chooses it again. Settings
+equal to the shared default aren't stored, so they follow `factory.json`.
 
 You can also write `project.json` by hand, for what the form doesn't offer (budget, gates, prices, an old
 application in another repository). A project whose file you create yourself starts within seconds, without
@@ -305,8 +309,8 @@ with the reason on the dashboard, until you have corrected it.
 A goal project works in a repository that people already work on. You describe the goal in your own words: what
 people can do afterwards, what matters, what to leave out. The factory then:
 
-1. creates the work branch, `factory/<id>` unless you name another one, from the base branch (the default branch
-   unless you name another one);
+1. creates the work branch, `factory/<id>`, from the base branch (the default branch unless you name another one). A
+   branch of that name that already exists is continued;
 2. writes a **roadmap** of small changes, `openspec/roadmaps/<id>.md`, and waits for you at a checkpoint. Reorder, change or
    skip (`[-]`) its items on the work branch, then press **Resume**. Clear **Checkpoints** in the form to go on without waiting;
 3. delivers the items one by one, each as an OpenSpec change: a pull request with the plan, one per
@@ -332,9 +336,9 @@ edit that on the work branch.
 `AGENTS.md`, project skills and an OpenSpec configuration help, but aren't required. Without an
 OpenSpec configuration, the roadmap pull request adds one.
 
-**Working directly on the default branch** is possible: enter it as the work branch. The form then asks you to
-confirm it, because every pull request that passes its gates is merged there without you, and may be deployed. Such
-a project has no final pull request if that is its base branch too, and it can't [start over](#starting-over).
+**Projects added by an earlier version** keep their work branch, also when it is the repository's default branch.
+On the default branch, every pull request that passes its gates is merged without you, and may be deployed. Such a
+project has no final pull request if that is its base branch too, and it can't [start over](#starting-over).
 
 ### Upgrading from a version without projects
 
@@ -642,7 +646,7 @@ folder above every `.agents/skills/`, so they would replace the target's version
 
 ## Reusing it for another migration
 
-Add a rewrite project for the other repository, with its product, work branch and template repository, on the
+Add a rewrite project for the other repository, with its product and template repository, on the
 dashboard. Before you start it, adapt `gates/leak-terms.txt` (the old stack's names) and the parts that name
 learn-language: the examples in the skills.
 
