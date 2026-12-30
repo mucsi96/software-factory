@@ -134,8 +134,7 @@ repository `o/rules`, and the fake `opencode` with the new agent. "Rules" are th
 | | the others | existing tests |
 | Stack named in the roadmap | Stack of the boilerplate's skills | section "A new repository": the order goal, skills, simplest |
 | | the others | existing tests of that section |
-| What the first item delivers | Agent instructions taken over | section "A new repository": the rule for `AGENTS.md` |
-| | the others | existing tests |
+| Instructions of a boilerplate stay | Agent instructions taken over | section "A new repository": the rule for `AGENTS.md` |
 
 `src/agents.test.ts` compares the agents and gates with those of the workflows, so it uses the workflow with a boilerplate for a goal.
 

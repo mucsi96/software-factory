@@ -54,26 +54,10 @@ A roadmap that begins with the application SHALL name the chosen stack and the r
 - **THEN** the line begins with `Stack: React with Rust and Axum` and gives the skills as the reason
 - **AND** with the goal "Use Python and Django." it begins with `Stack: Python with Django`
 
-### Requirement: What the first item delivers
-The first implementation step of the item for the application SHALL deliver together: the application, a test of what it shows, a CI pipeline in place of the first check, and agent instructions. The pipeline SHALL build and test the application on every pull request, whatever its base branch and changed files. The agent instructions SHALL name the stack, the structure, and the commands to start, build, check and test. Instructions taken over from a boilerplate SHALL stay. The step SHALL NOT set up a deployment or publish anything.
+## ADDED Requirements
 
-#### Scenario: Application delivered
-- **WHEN** the first step of F01 `application` in `o/film-search` is merged
-- **THEN** the command in `AGENTS.md` starts the application, and it shows its name
-- **AND** `.github/workflows/check.yml` builds and tests it instead of looking for conflict markers, and ran on this pull request
-- **AND** `README.md` says how to start it, and the project context in `openspec/config.yaml` refers to `AGENTS.md` for the stack and the commands
-
-#### Scenario: Later pull request
-- **WHEN** the plan of F02, which changes only files in `openspec/`, is opened against `factory/film-search`
-- **THEN** the pipeline runs on it, so its `ci` gate has a result
-
-#### Scenario: Check left as it was
-- **WHEN** the first step adds the application but CI doesn't build or test it
-- **THEN** its review gate fails, and a fix session gets the finding
-
-#### Scenario: Deployment added
-- **WHEN** the step adds a job that deploys the application or publishes a package or an image
-- **THEN** its review gate fails, and a fix session gets the finding
+### Requirement: Instructions of a boilerplate stay
+The first implementation step of the item for the application SHALL add the stack, the structure and the commands to agent instructions that were taken over from a boilerplate. It SHALL keep what these say.
 
 #### Scenario: Agent instructions taken over
 - **WHEN** `AGENTS.md` has the sentence "Write comments only for what the code can't say" from the boilerplate, and the first step of F01 `application` is merged
