@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runInThisContext } from 'node:vm';
 import { readCheckpoints } from './checkpoints.ts';
 import type { Project } from './config.ts';
 import { loadFactory } from './config.ts';
@@ -383,6 +384,7 @@ const GITHUB: Record<string, { full_name?: string; default_branch?: string; arch
   'o/archived': { archived: true },
   'o/empty': { branches: [] },
   'o/renamed': { full_name: 'o/learn-language' },
+  'team/shop': {},
 };
 
 type Listed = { full_name: string; pushed_at: string | null; archived: boolean; permissions: { push: boolean } };
@@ -754,6 +756,82 @@ test('the dashboard answers other requests while GitHub is asked for the reposit
     hold(false);
     assert.deepEqual((await offered(await list)).map((r) => r.name), ['o/notes']);
   }));
+
+test('a repository taken after the list was loaded is rejected with the ID of its project', () =>
+  withGitHub({}, async ({ factory, token, call, lists, save }) => {
+    lists([listed('team/shop', '2026-12-15')]);
+    assert.deepEqual((await offered(await call('/api/repositories', asking(token)))).map((r) => r.name), ['team/shop']);
+    assert.equal((await save('/api/projects', { ...entered, id: 'shop', 'target.repo': 'team/shop' })).status, 200);
+    assert.deepEqual(await problemsOf(await save('/api/projects', { ...entered, id: 'late', 'target.repo': 'team/shop' })), { 'target.repo': 'already belongs to the project `shop`' });
+    assert.equal(existsSync(join(factory.projects, 'late')), false);
+  }));
+
+type Repository = { name: string; pushedAt: string | null };
+type Offer = { state: 'none' | 'loading' | 'ready'; repositories: Repository[] };
+type Keyed = { open: boolean; marked: number; chosen: boolean; used: boolean };
+/** The rules of the repository list, as the page runs them. */
+const { pickerView, pickerKey } = ((): { pickerView: (offer: Offer, typed: string) => { entries: Repository[]; notice: string }; pickerKey: (key: string, now: { open: boolean; marked: number; count: number }) => Keyed } => {
+  const page = readFileSync(join(import.meta.dirname, '../ui/index.html'), 'utf8');
+  const code = /<script id="picker-rules">(.*?)<\/script>/s.exec(page)?.[1];
+  assert.ok(code, 'ui/index.html has the rules in an element of their own');
+  return runInThisContext(`(() => { ${code}\nreturn { pickerView, pickerKey }; })()`);
+})();
+const offer = (...names: string[]): Offer => ({ state: 'ready', repositories: names.map((name) => ({ name, pushedAt: null })) });
+const shown = (from: Offer, typed: string): [string[], string] => {
+  const { entries, notice } = pickerView(from, typed);
+  return [entries.map((r) => r.name), notice];
+};
+/** Presses the keys one after the other in the list as it is once it was opened. */
+const press = (count: number, ...keys: string[]): Keyed =>
+  keys.reduce<Keyed>((now, key) => pickerKey(key, { ...now, count }), { open: true, marked: -1, chosen: false, used: false });
+
+test('the repository list shows everything for an empty field, and narrows by any part of the name', () => {
+  const four = offer('o/film-tracker', 'team/shop', 'o/old-films', 'o/notes');
+  const all = ['o/film-tracker', 'team/shop', 'o/old-films', 'o/notes'];
+  assert.deepEqual(shown(four, ''), [all, '']);
+  assert.deepEqual(shown(four, 'FILM'), [['o/film-tracker', 'o/old-films'], '']);
+  assert.deepEqual(shown(four, ' film '), [['o/film-tracker', 'o/old-films'], '']);
+  assert.deepEqual(shown(four, 'team/'), [['team/shop'], '']);
+  // Text removed, down to a space.
+  assert.deepEqual(shown(four, ' '), [all, '']);
+});
+
+test('the repository field says why no entry is shown', () => {
+  const [none, noMatch] = shown(offer('o/film-tracker', 'team/shop'), 'o/brand-new');
+  assert.deepEqual(none, []);
+  assert.match(noMatch, /^No repository on the list matches\. .*typed name can still be used/);
+
+  const loading: Offer = { state: 'loading', repositories: [] };
+  assert.match(shown(loading, '')[1], /being loaded/);
+  assert.match(shown(loading, 'film')[1], /being loaded/);
+  // Once they have arrived, what was typed meanwhile counts.
+  assert.deepEqual(shown(offer('o/film-tracker', 'team/shop'), 'film'), [['o/film-tracker'], '']);
+
+  for (const typed of ['', 'o/brand-new']) assert.match(shown(offer(), typed)[1], /^There is no repository to choose\. Type a name/);
+  // Without a list it is a plain text field.
+  assert.deepEqual(shown({ state: 'none', repositories: [] }, 'film'), [[], '']);
+});
+
+test('the arrow keys mark an entry of the repository list and stay at its ends; Enter chooses the marked one', () => {
+  assert.deepEqual(press(3, 'ArrowDown'), { open: true, marked: 0, chosen: false, used: true });
+  assert.deepEqual(press(3, 'ArrowDown', 'ArrowDown', 'Enter'), { open: false, marked: 1, chosen: true, used: true });
+  assert.deepEqual(press(3, 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown').marked, 2);
+  assert.equal(press(3, 'ArrowDown', 'ArrowDown', 'ArrowUp').marked, 0);
+  assert.equal(press(3, 'ArrowDown', 'ArrowUp', 'ArrowUp').marked, 0);
+  assert.equal(press(3, 'ArrowUp').marked, 2);
+});
+
+test('Enter without a marked repository submits the form, and Escape closes only an open list', () => {
+  // A key that wasn't used does what it does in every text field: Enter submits, Escape closes the form.
+  assert.deepEqual(press(1, 'Enter'), { open: false, marked: -1, chosen: false, used: false });
+  assert.deepEqual(press(2, 'ArrowDown', 'Escape'), { open: false, marked: -1, chosen: false, used: true });
+  assert.equal(press(2, 'Escape', 'Escape').used, false);
+  assert.deepEqual(press(2, 'Escape', 'ArrowDown'), { open: true, marked: 0, chosen: false, used: true });
+  assert.equal(press(2, 'a').used, false);
+  assert.equal(press(2, 'ArrowDown', 'ArrowLeft').marked, 0);
+  // Nothing is shown while there is no match, so no key is taken.
+  for (const key of ['ArrowDown', 'ArrowUp', 'Enter', 'Escape']) assert.equal(press(0, key).used, false, key);
+});
 
 test('the form of a new project starts with the shared defaults', () =>
   withDashboard({}, async ({ call }) => {

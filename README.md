@@ -254,6 +254,11 @@ To add one, press **Add project** on the [dashboard](#dashboard) and choose its 
 - **Goal** delivers a larger goal in an existing repository. It needs an ID, the repository and the goal; see
   [Goal projects](#goal-projects).
 
+Click the **Repository** field to choose from the repositories your GitHub login can push to, the one with the latest
+push first. Typing narrows the list by any part of `owner/name`; the arrow keys and Enter choose from it too. Archived
+repositories and those of other projects aren't listed. You can still type a name that isn't on the list. The list needs the
+[access token](#access-token) in this browser; without it, the field is a plain text field.
+
 The factory checks everything with its GitHub login before it saves: the repositories and branches must exist (the
 work branch doesn't have to), and the repository must allow pushes and belong to no other project.
 
