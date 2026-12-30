@@ -15,7 +15,7 @@ import { diskPauseOf } from './disk.ts';
 import { askForId } from './naming.ts';
 import type { Overview, ProjectSummary } from './overview.ts';
 import { readJournal } from './progress.ts';
-import { journalPause } from './state.ts';
+import { journalPause, saveState } from './state.ts';
 import { loadProject, projectPaths, saveProject } from './projects.ts';
 import { accessToken } from './token.ts';
 import { uiServer } from './ui.ts';
@@ -365,6 +365,19 @@ test('removing a project needs the token and its ID, and is refused while it is 
     assert.equal((await call('/api/projects/film-search/remove?confirm=film-search', changeWith(token))).status, 200);
   }, undefined, (id) => working.has(id));
 });
+
+test("a project's page gets the address of its repository, once that exists", () =>
+  withDashboard({ ...two, fresh: { ...goal, newRepository: true, target: { repo: 'o/fresh', branch: 'factory/fresh' } } as Project }, async ({ factory, call }) => {
+    const repoUrl = async (id: string) => ((await (await call(`/api/projects/${id}/state`)).json()) as { factory: { repoUrl: string | null } }).factory.repoUrl;
+    holdUntilStarted(projectPaths(factory, 'film-search'));
+    assert.deepEqual([await repoUrl('film-search'), await repoUrl('learn-language')], ['https://github.com/o/film-tracker', 'https://github.com/o/learn-language']);
+    const { state } = projectPaths(factory, 'fresh');
+    assert.equal(await repoUrl('fresh'), null);
+    saveState(state, { fixAttempts: {}, blocked: null, repository: 'creating' });
+    assert.equal(await repoUrl('fresh'), null);
+    saveState(state, { fixAttempts: {}, blocked: null, repository: 'created' });
+    assert.equal(await repoUrl('fresh'), 'https://github.com/o/fresh');
+  }));
 
 test('an edited project.json shows without a restart', () =>
   withDashboard(two, async ({ factory, call }) => {
@@ -1124,13 +1137,17 @@ test('a project is added at the limit on sessions, during the quota pause and wi
   }));
 
 type Repository = { name: string; pushedAt: string | null };
-type Offer = { state: 'loading' | 'ready' | 'locked' | 'outdated' | 'failed' | 'unreachable'; repositories: Repository[] };
+type Offer = { state: 'loading' | 'ready' | 'locked' | 'outdated' | 'failed' | 'unreachable'; repositories: Repository[]; canCreate?: boolean };
+type Entered = Record<string, string>;
 type Keyed = { open: boolean; marked: number; chosen: boolean; used: boolean };
 /** The rules of the repository list, as the page runs them. */
 type Rules = {
   pickerState: (status: number) => Offer['state'];
-  pickerView: (offer: Offer, typed: string) => { entries: Repository[]; notice: string; button: string };
+  pickerView: (offer: Offer, typed: string, creates?: boolean) => { entries: Repository[]; notice: string; button: string };
   pickerKey: (key: string, now: { open: boolean; marked: number; count: number }) => Keyed;
+  isNewRepository: (typed: string) => boolean;
+  sentValues: (workflow: string, values: Entered) => Entered;
+  movedAlong: (from: Entered, to: Entered) => Entered;
 };
 /** Runs one of the page's script elements that don't need the page, and returns what it defines under these names. */
 const scriptOf = <T>(element: string, ...names: (keyof T & string)[]): T => {
@@ -1139,10 +1156,16 @@ const scriptOf = <T>(element: string, ...names: (keyof T & string)[]): T => {
   assert.ok(code, `ui/index.html has an element ${element}`);
   return runInThisContext(`(() => { ${code}\nreturn { ${names.join(', ')} }; })()`);
 };
-const { pickerState, pickerView, pickerKey } = scriptOf<Rules>('picker-rules', 'pickerState', 'pickerView', 'pickerKey');
+const { pickerState, pickerView, pickerKey, isNewRepository, sentValues, movedAlong } = scriptOf<Rules>('picker-rules', 'pickerState', 'pickerView', 'pickerKey', 'isNewRepository', 'sentValues', 'movedAlong');
 const offer = (...names: string[]): Offer => ({ state: 'ready', repositories: names.map((name) => ({ name, pushedAt: null })) });
 const shown = (from: Offer, typed: string): [string[], string] => {
   const { entries, notice } = pickerView(from, typed);
+  return [entries.map((r) => r.name), notice];
+};
+const NEW = 'Create a new repository';
+/** The same for a goal, for which the factory can create the repository. */
+const shownForGoal = (from: Offer, typed: string): [string[], string] => {
+  const { entries, notice } = pickerView({ canCreate: true, ...from }, typed, true);
   return [entries.map((r) => r.name), notice];
 };
 /** Presses the keys one after the other in the list as it is once it was opened. */
@@ -1192,6 +1215,65 @@ test('the repository field says why there is no list, whatever is typed', () => 
   for (const from of [offer('o/film-tracker'), offer(), { state: 'loading', repositories: [] } satisfies Offer]) assert.equal(pickerView(from, '').button, '');
 });
 
+test("a goal's list begins with a new repository, which stays while its text contains what is typed", () => {
+  const two = offer('o/film-tracker', 'o/news');
+  assert.deepEqual(shownForGoal(two, ''), [[NEW, 'o/film-tracker', 'o/news'], '']);
+  assert.deepEqual(shownForGoal(two, 'new'), [[NEW, 'o/news'], '']);
+  assert.deepEqual(shownForGoal(two, ' NEW R'), [[NEW], '']);
+  assert.deepEqual(shownForGoal(two, 'film'), [['o/film-tracker'], '']);
+  assert.match(shownForGoal(two, 'o/brand')[1], /^No repository on the list matches/);
+  // Not on offer for a rewrite.
+  assert.deepEqual(shown(two, ''), [['o/film-tracker', 'o/news'], '']);
+  assert.deepEqual(shown({ ...two, canCreate: true }, 'new'), [['o/news'], '']);
+});
+
+test('without a list, a new repository is the only entry for a goal, and the field still says why', () => {
+  for (const state of ['loading', 'locked', 'outdated', 'failed', 'unreachable', 'ready'] as const) {
+    const from: Offer = { state, repositories: [], canCreate: true };
+    const forGoal = pickerView(from, '', true), forRewrite = pickerView(from, '');
+    assert.deepEqual([forGoal.entries.map((r) => r.name), forRewrite.entries], [[NEW], []], state);
+    assert.deepEqual([forGoal.notice, forGoal.button], [forRewrite.notice, forRewrite.button], state);
+    assert.ok(forGoal.notice || forGoal.button, state);
+    assert.deepEqual(pickerView(from, 'film', true).entries, [], state);
+  }
+});
+
+test('with a new repository chosen, the field says what will be created, or that the factory needs a restart for it', () => {
+  for (const state of ['loading', 'locked', 'outdated', 'failed', 'unreachable', 'ready'] as const) {
+    for (const typed of [NEW, ' create a new repository ']) {
+      const chosen = pickerView({ state, repositories: [], canCreate: true }, typed, true);
+      assert.match(chosen.notice, /private repository.* named like the project’s ID.* created when you start the project/, state);
+      assert.equal(chosen.button, '', state);
+      const older = pickerView({ state, repositories: [], canCreate: false }, typed, true);
+      assert.match(older.notice, /older than this page and needs a restart/, state);
+      assert.deepEqual(older.entries.map((r) => r.name), [NEW], state);
+    }
+  }
+  assert.doesNotMatch(shown(offer('o/notes'), NEW)[1], /created|restart/);
+});
+
+test('a new repository is sent as `new`, and only for a goal', () => {
+  assert.deepEqual([NEW, ` ${NEW.toUpperCase()} `, 'new', '', 'o/new', `${NEW} x`].map(isNewRepository), [true, true, false, false, false, false]);
+  const values = { 'target.repo': NEW, goal: NEW };
+  assert.deepEqual(sentValues('goal', values), { 'target.repo': 'new', goal: NEW });
+  assert.deepEqual(sentValues('rewrite', values), values);
+  assert.deepEqual(sentValues('goal', { 'target.repo': 'o/film-tracker', baseBranch: 'main' }), { 'target.repo': 'o/film-tracker', baseBranch: 'main' });
+});
+
+test('between the workflows the repository and the models move along, but not the choice of a new repository', () => {
+  const models = { 'models.author': 'x/a', 'models.implement': '', 'models.gate': 'x/g' };
+  const repo = (from: string, to?: string) => movedAlong({ ...models, 'target.repo': from }, to === undefined ? {} : { 'target.repo': to })['target.repo'];
+  assert.deepEqual(movedAlong({ ...models, 'target.repo': 'o/film-tracker', 'product.name': 'films' }, { 'models.author': 'x/old' }), { ...models, 'target.repo': 'o/film-tracker' });
+  // To a rewrite, also one that had a repository before.
+  assert.equal(repo(NEW), '');
+  assert.equal(repo(NEW, 'o/film-tracker'), '');
+  // Back to the goal.
+  assert.equal(repo('', NEW), NEW);
+  assert.equal(repo('o/notes', NEW), 'o/notes');
+  // Emptying the field counts for both.
+  assert.equal(repo('', 'o/film-tracker'), '');
+});
+
 test('the arrow keys mark an entry of the repository list and stay at its ends; Enter chooses the marked one', () => {
   assert.deepEqual(press(3, 'ArrowDown'), { open: true, marked: 0, chosen: false, used: true });
   assert.deepEqual(press(3, 'ArrowDown', 'ArrowDown', 'Enter'), { open: false, marked: 1, chosen: true, used: true });
@@ -1215,13 +1297,15 @@ test('Enter without a marked repository submits the form, and Escape closes only
 
 test('the form of a new project starts with the shared defaults', () =>
   withDashboard({}, async ({ call }) => {
-    const { values, goal: forGoal } = (await (await call('/api/defaults')).json()) as Record<'values' | 'goal', Record<string, string>>;
+    const { values, goal: forGoal, newRepository } = (await (await call('/api/defaults')).json()) as Record<'values' | 'goal', Record<string, string>> & { newRepository: boolean };
+    // What a page newer than the process looks for before it offers a new repository.
+    assert.equal(newRepository, true);
     assert.deepEqual([values.workflow, values['target.repo'], values['models.author'], values.pauseAfter], ['rewrite', '', '', '']);
     assert.deepEqual([forGoal.workflow, forGoal.goal, forGoal.baseBranch, forGoal.pauseAfter, 'product.name' in forGoal], ['goal', '', '', 'roadmap', false]);
   }));
 
 type FormRules = {
-  FORMS: Record<string, { fields: { name: string; dictate?: boolean }[] }[]>;
+  FORMS: Record<string, { fields: { name: string; dictate?: boolean; creates?: boolean; existing?: boolean }[] }[]>;
   problemElsewhere: (problem: { field: string; reason: string }) => string;
 };
 const { FORMS, problemElsewhere } = scriptOf<FormRules>('form-rules', 'FORMS', 'problemElsewhere');
@@ -1237,6 +1321,12 @@ test('the page asks for everything a new project needs, but not for an ID', () =
       assert.deepEqual(names.sort(), Object.keys(known).filter((name) => !['workflow', 'legacy.repo'].includes(name)).sort());
     }
   }));
+
+test('only a goal can have a new repository, and then no base branch is asked for', () => {
+  const marked = (mark: 'creates' | 'existing') => Object.entries(FORMS).flatMap(([workflow, sections]) => sections.flatMap((s) => s.fields).filter((f) => f[mark]).map((f) => [workflow, f.name]));
+  assert.deepEqual(marked('creates'), [['goal', 'target.repo']]);
+  assert.deepEqual(marked('existing'), [['goal', 'baseBranch']]);
+});
 
 test('a factory that still demands an ID needs a restart, says the form; other problems keep their reason', () => {
   const older = problemElsewhere({ field: 'id', reason: 'must be lowercase kebab-case, like `film-search`' });
