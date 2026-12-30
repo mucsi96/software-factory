@@ -560,7 +560,8 @@ see everything and pause and resume projects, so don't expose it publicly.
 #### Access token
 
 Changes that decide what the agents do (**Add project**, **Edit project…**, **Remove project…** and **Start over…**) need an access token. So does the
-list of the repositories your GitHub login can push to (`GET /api/repositories`), because it names private ones. `run` and `ui`
+list of the repositories your GitHub login can push to (`GET /api/repositories`), because it names private ones, and
+[dictation](#dictation) (`/api/dictation`), because it keeps this machine busy. `run` and `ui`
 print it in the terminal when they start; it is also in `work/dashboard-token`, readable only by you. The
 page asks for it at the first such change, or when you ask for the list at the **Repository** field, and the browser remembers it, also after a restart of the
 factory. To replace it, delete the file and restart: every browser then asks again. The commands below
@@ -568,6 +569,51 @@ don't need it.
 
 The dashboard uses plain HTTP, so the token stops casual access from the LAN, not someone who can read
 the network traffic. Agent sessions are denied access to the file.
+
+#### Dictation
+
+The factory can turn a recording into text with [Whisper](https://github.com/ggml-org/whisper.cpp), in the language that
+was spoken. It runs on this machine: neither the recording nor the text is sent to another service, no API key is needed, and
+the recording is deleted afterwards. For now it is a request to the dashboard without a button (see below).
+
+It is optional and needs, on the machine that runs the factory:
+
+- `ffmpeg` on the `PATH`;
+- `whisper-cli` of whisper.cpp v1.9.6 on the `PATH`;
+- two models in `work/whisper/`: `ggml-large-v3-turbo-q5_0.bin` (Whisper) and `ggml-silero-v6.2.0.bin` (finds the speech, because
+  Whisper invents words for silence).
+
+In the factory's directory, with `ffmpeg`, `git`, `cmake`, a C++ compiler and `curl` or `wget` installed:
+
+```bash
+git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp /tmp/whisper.cpp
+cmake -S /tmp/whisper.cpp -B /tmp/whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+cmake --build /tmp/whisper.cpp/build -j 8 --target whisper-cli
+mkdir -p ~/.local/bin work/whisper
+cp /tmp/whisper.cpp/build/bin/whisper-cli ~/.local/bin/     # or another directory on the PATH
+sh /tmp/whisper.cpp/models/download-ggml-model.sh large-v3-turbo-q5_0 "$PWD/work/whisper"
+sh /tmp/whisper.cpp/models/download-vad-model.sh silero-v6.2.0 "$PWD/work/whisper"
+```
+
+Then `/tmp/whisper.cpp` can be deleted: `-DBUILD_SHARED_LIBS=OFF` puts whisper.cpp's own libraries into the program. The factory
+needs no restart, unless the directory with `whisper-cli` wasn't on its `PATH` when it started.
+
+The models take 550 MB of disk. A transcription takes about 1 GB of memory and up to 8 threads while it runs, and nothing in between.
+Recordings are transcribed one at a time, outside the limit on parallel sessions. On an i7-13700T, 11 seconds of
+speech took 20 to 27 seconds and 3 minutes took 99. After 4 minutes a transcription is given up. A recording can have up to
+16 MB, and what comes after its first 200 seconds is ignored.
+
+To try it, ask what is missing, then send a recording in any format that `ffmpeg` reads. `<token>` is the access token:
+
+```bash
+curl -H 'x-factory: 1' -H 'x-factory-token: <token>' http://localhost:4545/api/dictation
+# {"missing":[]}
+curl -H 'x-factory: 1' -H 'x-factory-token: <token>' --data-binary @speech.wav http://localhost:4545/api/dictation
+# {"text":"Visitors can search the films by title."}
+```
+
+The text is empty if nothing was said. When a transcription fails, the answer is a sentence with the reason, and the factory's
+terminal has the details.
 
 ### Commands
 
@@ -611,6 +657,7 @@ src/quota.ts                  the shared subscription quota: what is charged alr
 src/ui.ts, ui/index.html      the dashboard
 src/editor.ts                 adding and editing projects on the dashboard, with the checks on GitHub
 src/naming.ts                 the ID of a new project: the question to the model, the check of its answer, a number if it is taken
+src/dictation.ts              dictation: what is missing for it, and a recording turned into text with Whisper
 src/remove.ts                 removing a project: history archived, clones deleted, GitHub untouched
 src/token.ts                  the access token for changes on the dashboard
 src/overview.ts               the overview: a summary per project, those that need the owner first, totals
