@@ -19,10 +19,11 @@ export const goalBlocker = ({ target: { repo, branch }, baseBranch }: GoalConfig
  * What a goal project created on GitHub. Branch names alone don't tell: earlier projects of the
  * repository, and its people, can use the same ones. But every branch of this project contains its
  * roadmap, and the roadmap lists the change the branch is named after. It is all read from GitHub,
- * so it is also found when the clone is gone.
+ * so it is also found when the clone is gone. Only the branch that takes over the boilerplate comes before
+ * the roadmap, but then the factory created the repository for this project.
  */
 export const goalUndo = (config: GoalConfig, paths: Paths): Undo => {
-  const { id, baseBranch, target: { repo, branch } } = config;
+  const { id, baseBranch, boilerplate, target: { repo, branch } } = config;
   const cwd = paths.work;
   const workflow = workflowOf(config);
   const roadmap = roadmapFile(id);
@@ -31,6 +32,7 @@ export const goalUndo = (config: GoalConfig, paths: Paths): Undo => {
   const created = ['factory/bootstrap-', 'openspec/']
     .flatMap((prefix) => branchesUnder(repo, prefix, cwd))
     .filter((name) => {
+      if (name === 'factory/bootstrap-boilerplate') return boilerplate !== undefined;
       const change = /^openspec\/(f\d+-[^/]+)\/.+$/.exec(name)?.[1];
       if (!change && name !== 'factory/bootstrap-roadmap') return false;
       const list = fileOn(repo, name, roadmap, cwd);

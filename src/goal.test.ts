@@ -92,7 +92,8 @@ const option = (name) => args[args.indexOf(name) + 1];
 const pr = prs.find((p) => String(p.number) === args[2]);
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, stdio: 'pipe' });
 const command = args.slice(0, 2).join(' ');
-if (command === 'repo clone') git(DIR, 'clone', '-q', hub, args[3]);
+if (command === 'repo clone' && !existsSync(hub)) { console.error('GraphQL: Not Found\n(repository)'); process.exit(1); }
+else if (command === 'repo clone') git(DIR, 'clone', '-q', hub, args[3]);
 else if (command === 'repo create') {
   const fail = (message) => { console.error(message); process.exit(1); };
   if (existsSync(DIR + '/refuse-create')) fail(readFileSync(DIR + '/refuse-create', 'utf8'));
@@ -166,11 +167,16 @@ const { DIR } = process.env;
 const args = process.argv.slice(2);
 const agent = args[args.indexOf('--agent') + 1];
 const prompt = args.at(-1);
-appendFileSync(DIR + '/sessions.jsonl', JSON.stringify({ agent, prompt }) + '\n');
+appendFileSync(DIR + '/sessions.jsonl', JSON.stringify({ agent, prompt, template: existsSync('.factory/template') }) + '\n');
 const run = (cmd, ...a) => execFileSync(cmd, a, { stdio: 'pipe' });
 const git = (...a) => run('git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a);
 const roadmap = '${ROADMAP}', name = /Change name: .([a-z0-9-]+)/.exec(prompt)?.[1], change = 'openspec/changes/' + name;
 const work = {
+  'factory-goal-boilerplate': ['factory/bootstrap-boilerplate', 'factory-bootstrap - boilerplate', () => {
+    cpSync('.factory/template/AGENTS.md.reference', 'AGENTS.md');
+    mkdirSync('openspec');
+    writeFileSync('openspec/config.yaml', 'schema: spec-driven\n');
+  }],
   'factory-goal-roadmap': ['factory/bootstrap-roadmap', 'factory-bootstrap - roadmap', () => {
     mkdirSync('openspec/roadmaps', { recursive: true });
     writeFileSync('openspec/config.yaml', 'schema: spec-driven\n');
@@ -201,7 +207,8 @@ if (work) {
   run('gh', 'pr', 'create', '--title', title, '--body', '', '--head', branch, '--base', '${WORK}');
 } else if (agent === 'factory-goal-fix') {
   cpSync('.factory/out/findings.md', DIR + '/findings.md');
-  writeFileSync(roadmap, '- [ ] **F01 \`application\` (new)** - The application starts.\n- [ ] **F02 \`film-search\` (new)** - Search films.\n');
+  if (prompt.includes('a boilerplate pull request')) appendFileSync('AGENTS.md', 'Fixed.\n');
+  else writeFileSync(roadmap, '- [ ] **F01 \`application\` (new)** - The application starts.\n- [ ] **F02 \`film-search\` (new)** - Search films.\n');
   git('commit', '-qam', 'fix');
   git('push', '-q', 'origin', 'HEAD');
 } else {
@@ -216,7 +223,8 @@ if (work) {
 
 type StoredPr = { number: number; title: string; body: string; headRefName: string; baseRefName: string; state: string; headRefOid?: string; isCrossRepository: boolean };
 
-type Session = { agent: string; prompt: string };
+/** `template`: whether the clone of a boilerplate was there. */
+type Session = { agent: string; prompt: string; template: boolean };
 
 test('a goal is delivered on its work branch: roadmap, checkpoint, plan, step and archive, each through its gates', { timeout: 120_000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-goal-'));
@@ -450,8 +458,8 @@ test('starting a goal over closes its pull requests and deletes its branches, an
     branch('openspec/f01-film-search/step-1.2', WORK);
     branch('search-films', WORK);
     // The owner's and an earlier project's, some with names or content like this project's.
-    const kept = ['factory/bootstrap-roadmap', 'factory/old', 'feature/idea', 'feature/x', 'main', 'openspec/add-dark-mode/plan', 'openspec/f01-film-search/old', 'openspec/f01-film-sort/plan', 'openspec/f02-films/plan', 'release/1'];
-    ['factory/bootstrap-roadmap', 'factory/old', 'feature/x', 'openspec/f01-film-search/old', 'openspec/f01-film-sort/plan'].forEach((b) => branch(b, 'main'));
+    const kept = ['factory/bootstrap-boilerplate', 'factory/bootstrap-roadmap', 'factory/old', 'feature/idea', 'feature/x', 'main', 'openspec/add-dark-mode/plan', 'openspec/f01-film-search/old', 'openspec/f01-film-sort/plan', 'openspec/f02-films/plan', 'release/1'];
+    ['factory/bootstrap-boilerplate', 'factory/bootstrap-roadmap', 'factory/old', 'feature/x', 'openspec/f01-film-search/old', 'openspec/f01-film-sort/plan'].forEach((b) => branch(b, 'main'));
     ['feature/idea', 'openspec/add-dark-mode/plan', 'openspec/f02-films/plan'].forEach((b) => branch(b, WORK));
 
     const own = [
@@ -538,7 +546,7 @@ type NewRepository = {
 };
 
 /** A goal whose repository `o/film-search` is still to be created on that "GitHub", and the real commands. */
-const withNewRepository = (fn: (d: NewRepository) => void): void => {
+const withNewRepository = (fn: (d: NewRepository) => void, settings: Pick<GoalConfig, 'boilerplate' | 'pauseAfter'> = {}): void => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-new-'));
   try {
     const hub = join(dir, 'hub/o/film-search.git');
@@ -549,10 +557,10 @@ const withNewRepository = (fn: (d: NewRepository) => void): void => {
     });
     ['gh', 'opencode', 'openspec'].forEach((name) => chmodSync(join(dir, 'bin', name), 0o755));
     ['gates', 'templates'].forEach((d) => cpSync(join(ROOT, d), join(dir, d), { recursive: true }));
-    const settings = JSON.parse(readFileSync(join(ROOT, 'factory.json'), 'utf8')) as object;
-    writeFileSync(join(dir, 'factory.json'), JSON.stringify({ ...settings, minFreeDiskGb: 0 }));
+    const shared = JSON.parse(readFileSync(join(ROOT, 'factory.json'), 'utf8')) as object;
+    writeFileSync(join(dir, 'factory.json'), JSON.stringify({ ...shared, minFreeDiskGb: 0 }));
     const factory = loadFactory(join(dir, 'factory.json'));
-    saveProject(factory, 'film-search', { workflow: 'goal', newRepository: true, target: { repo: 'o/film-search', branch: WORK }, goal: 'Visitors find films.', baseBranch: 'main' });
+    saveProject(factory, 'film-search', { workflow: 'goal', newRepository: true, target: { repo: 'o/film-search', branch: WORK }, goal: 'Visitors find films.', baseBranch: 'main', ...settings });
     const paths = projectPaths(factory, 'film-search');
     const env = { ...process.env, DIR: dir, REPO: 'o/film-search', GIT_CONFIG_GLOBAL: join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH}` };
     const cli = (...command: string[]): void => {
@@ -716,3 +724,117 @@ test('a repository that was there before is never used; once it is renamed, its 
     assert.deepEqual([hubState().commits, calls(/^repo create o\/film-search/), git(films, 'rev-parse', 'main')], [1, 1, before.main]);
     assert.deepEqual(git(films, 'branch', '--format=%(refname:short)').split('\n'), before.branches);
   }));
+
+/** What the sessions and gates of a repository with the boilerplate `o/rules` are told in addition. */
+const BOILERPLATE = /taken over from the boilerplate `o\/rules`\. Once they are in this repository, follow them\. The section "A boilerplate" of the `goal-delivery` skill applies too\./;
+
+/** The boilerplate `o/rules` on that "GitHub". */
+const withRules = (dir: string) => {
+  const [hub, seed] = [join(dir, 'hub/o/rules.git'), join(dir, 'rules')];
+  [hub, seed].forEach((d) => mkdirSync(d, { recursive: true }));
+  git(hub, 'init', '-q', '--bare', '-b', 'main');
+  git(seed, 'init', '-q', '-b', 'main');
+  const push = (instructions: string): void => {
+    put(seed, { 'AGENTS.md': instructions, 'CLAUDE.md': '@AGENTS.md\n', 'src/films.ts': 'films' });
+    git(seed, 'add', '-A');
+    git(seed, 'commit', '-qm', 'rules');
+    git(seed, 'push', '-q', hub, 'main');
+  };
+  push('Write few comments.\n');
+  return { hub, push };
+};
+
+test('a new repository takes over its boilerplate before the roadmap, through its gates, and needs it no more afterwards', { timeout: 180_000 }, () =>
+  withNewRepository(({ dir, paths, hub, cli, once, events, calls, sessions }) => {
+    const rules = withRules(dir);
+    const refs = (at: string): string => git(at, 'for-each-ref', '--format=%(refname) %(objectname)');
+    const before = refs(rules.hub);
+
+    assert.equal(once(), 'continue');
+    const [pr] = JSON.parse(readFileSync(join(dir, 'prs.json'), 'utf8')) as StoredPr[];
+    assert.deepEqual([pr.title, pr.headRefName, pr.baseRefName], ['factory-bootstrap - boilerplate', 'factory/bootstrap-boilerplate', WORK]);
+    assert.match(sessions()[0].prompt, /^Run the bootstrap stage `boilerplate`\. Take over .* of the boilerplate `o\/rules`, which is cloned in `\.factory\/template\/`/);
+    // Its own instructions don't instruct the session, and nothing gets from it to GitHub.
+    assert.deepEqual(['AGENTS.md', 'CLAUDE.md', 'AGENTS.md.reference', 'CLAUDE.md.reference', 'src/films.ts'].map((f) => existsSync(join(paths.template, f))), [false, false, true, true, true]);
+    assert.equal(git(paths.template, 'remote'), '');
+    assert.throws(() => git(paths.template, 'push'), /No configured push destination/);
+    assert.throws(() => git(paths.template, 'push', 'origin', 'main'));
+
+    // A finding of its gate reaches a fix session, and then it passes.
+    const issue = 'The rule "Test in the browser" is missing.';
+    writeFileSync(join(dir, 'fail-gate.json'), JSON.stringify({ agent: 'factory-goal-plan-gate', issue }));
+    assert.deepEqual([once(), events('merged').length], ['continue', 0]);
+    assert.ok(readFileSync(join(dir, 'findings.md'), 'utf8').includes(issue));
+    assert.deepEqual([once(), events('merged').length], ['continue', 1]);
+    assert.deepEqual(events('gate-finished').map((e) => [e.gate, e.pass]), [
+      ['ci', true], ['openspec-validate', true], ['plan', false],
+      ['ci', true], ['openspec-validate', true], ['plan', true], ['comments', true],
+    ]);
+    assert.equal(git(hub, 'show', `${WORK}:AGENTS.md`), 'Write few comments.\nFixed.');
+
+    assert.equal(once(), 'held');
+    assert.match(String(events('held')[0].reason), /^Checkpoint after the boilerplate: .* taken over from o\/rules are on the work branch/);
+    assert.equal(existsSync(paths.template), false);
+
+    // Deleted by its owner, it is missed by nobody: the roadmap and the first item follow.
+    const gone = join(dir, 'gone.git');
+    renameSync(rules.hub, gone);
+    cli('resume');
+    assert.deepEqual([once(), once(), once()], ['continue', 'continue', 'held']);
+    cli('resume');
+    assert.deepEqual(Array.from({ length: 7 }, once), [...Array.from({ length: 6 }, () => 'continue'), 'done']);
+    assert.deepEqual(sessions().map((s) => [s.agent, s.template]), [
+      ['factory-goal-boilerplate', true], ['factory-goal-plan-gate', true], ['factory-goal-fix', true], ['factory-goal-plan-gate', true],
+      ['factory-goal-roadmap', false], ['factory-goal-plan-gate', false],
+      ['factory-goal-plan', false], ['factory-goal-plan-gate', false],
+      ['factory-goal-implement', false], ['factory-goal-review-gate', false], ['factory-goal-acceptance-gate', false],
+      ['factory-goal-archive', false],
+    ]);
+    sessions().forEach(({ agent, prompt }) => [NEW_REPOSITORY, BOILERPLATE].forEach((told) => assert.match(prompt, told, agent)));
+    assert.deepEqual(events('cycle-error'), []);
+    // Cloned once, and otherwise not even asked about.
+    assert.deepEqual([refs(gone), calls(/^repo clone o\/rules /), calls(/o\/rules/)], [before, 1, 1]);
+  }, { boilerplate: 'o/rules', pauseAfter: ['boilerplate', 'roadmap'] }));
+
+test("a boilerplate that can't be cloned pauses the project with the reason, until it can or the setting is gone", { timeout: 120_000 }, () => {
+  const paused = ({ dir, paths, once, events, calls }: NewRepository): void => {
+    const reason = "The boilerplate o/rules can't be cloned: GraphQL: Not Found (repository) - To go on without a boilerplate, remove `boilerplate` from the project's project.json.";
+    // Tried again, it has nothing new to say.
+    [1, 2].forEach((tries) => {
+      assert.equal(once(), 'blocked');
+      assert.equal(calls(/^repo clone o\/rules /), tries);
+      assert.deepEqual(events('paused').map((e) => e.reason), [reason]);
+      assert.deepEqual(phaseOf(process.pid, false, null, readJournal(paths, Infinity)), { phase: 'paused', reason });
+    });
+    assert.deepEqual([calls(/^issue/), readFileSync(join(dir, 'sessions.jsonl'), 'utf8'), loadState(paths.state).blocked, events('cycle-error')], [0, '', null, []]);
+  };
+  withNewRepository((d) => {
+    paused(d);
+    withRules(d.dir);
+    assert.equal(d.once(), 'continue');
+    assert.deepEqual(d.sessions().map((s) => s.agent), ['factory-goal-boilerplate']);
+  }, { boilerplate: 'o/rules' });
+  withNewRepository((d) => {
+    paused(d);
+    const file = join(d.paths.work, 'project.json');
+    const { boilerplate: _boilerplate, ...project } = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify(project));
+    assert.equal(d.once(), 'continue');
+    assert.deepEqual(d.sessions().map((s) => s.agent), ['factory-goal-roadmap']);
+  }, { boilerplate: 'o/rules' });
+});
+
+test('started over, a new repository takes over the newest state of its boilerplate', { timeout: 60_000 }, () =>
+  withNewRepository(({ dir, paths, hub, cli, once, events, sessions, hubState }) => {
+    const rules = withRules(dir);
+    assert.equal(once(), 'continue');
+    assert.deepEqual(hubState().branches, ['factory/bootstrap-boilerplate', WORK, 'main']);
+    rules.push('Write no comments.\n');
+
+    cli('reset', '--confirm', WORK);
+    assert.deepEqual([hubState().branches, existsSync(paths.template)], [['main'], false]);
+    assert.equal(once(), 'continue');
+    assert.deepEqual(sessions().map((s) => s.agent), ['factory-goal-boilerplate', 'factory-goal-boilerplate']);
+    assert.equal(git(hub, 'show', 'factory/bootstrap-boilerplate:AGENTS.md'), 'Write no comments.');
+    assert.deepEqual(events('cycle-error'), []);
+  }, { boilerplate: 'o/rules' }));

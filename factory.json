@@ -82,6 +82,12 @@
       ]
     },
     "goal": {
+      "boilerplate": [
+        "ci",
+        "openspec-validate",
+        "plan",
+        "comments"
+      ],
       "roadmap": [
         "ci",
         "plan",

@@ -8,8 +8,8 @@ import { workflowOf } from './workflows.ts';
 /**
  * Holds let the owner stop the factory between sessions, adjust skills, instructions or the
  * backlog, and resume. A hold is either a configured checkpoint (after the scaffold has installed
- * the project skills, after the backlog is written, after a backlog item is archived) or a manual
- * pause. Only `pause` and `resume` (CLI or dashboard) write this file; the factory only reads it,
+ * the project skills, after a boilerplate is taken over, after the backlog is written, after a
+ * backlog item is archived) or a manual pause. Only `pause` and `resume` (CLI or dashboard) write this file; the factory only reads it,
  * so they never race with the running factory's own state file.
  */
 type Checkpoints = {
@@ -46,9 +46,11 @@ const describeCheckpoint = (id: string, config: Config): string =>
     ? 'Checkpoint after the scaffold: the project skills, AGENTS.md and openspec/config.yaml are on the migration branch. Adjust them (and the factory instructions) now.'
     : id === 'inventory'
       ? 'Checkpoint after the inventory: the backlog (openspec/backlog.md) is on the migration branch.'
-      : id === 'roadmap'
-        ? `Checkpoint after the roadmap: the items (${workflowOf(config).backlog}) are on the work branch. Reorder, change or skip them ([-]) there now.${config.workflow === 'goal' && config.newRepository ? ' A stack that the roadmap names (`Stack:`) can be changed there too.' : ''}`
-        : `Checkpoint after backlog item ${id}: it is archived.`;
+      : id === 'boilerplate'
+        ? `Checkpoint after the boilerplate: the skills, the agent instructions and openspec/config.yaml${config.workflow === 'goal' && config.boilerplate ? ` taken over from ${config.boilerplate}` : ''} are on the work branch. Adjust them there now.`
+        : id === 'roadmap'
+          ? `Checkpoint after the roadmap: the items (${workflowOf(config).backlog}) are on the work branch. Reorder, change or skip them ([-]) there now.${config.workflow === 'goal' && config.newRepository ? ' A stack that the roadmap names (`Stack:`) can be changed there too.' : ''}`
+          : `Checkpoint after backlog item ${id}: it is archived.`;
 
 /** What the factory waits for before its next session, if anything: a manual pause or the first reached, unresumed checkpoint. */
 export const currentHold = (config: Config, paths: Paths, progress: Progress | null): Hold | null => {

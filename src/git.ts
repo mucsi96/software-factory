@@ -7,12 +7,14 @@ const KEEP_IN_CHECKOUT = ['/BACKLOG-SOURCES.md'];
 
 const isClone = (dir: string): boolean => existsSync(join(dir, '.git'));
 
+const partialOf = (dir: string): string => `${dir}.partial`;
+
 /**
  * Clones into a directory next to `dir` and renames it when complete, so an interrupted clone is
  * never taken for a usable one. Whatever is left at `dir` without a repository is replaced.
  */
 const clone = async (repo: string, dir: string): Promise<void> => {
-  const partial = `${dir}.partial`;
+  const partial = partialOf(dir);
   rmSync(partial, { recursive: true, force: true });
   mkdirSync(dirname(dir), { recursive: true });
   await mustAsync('gh', ['repo', 'clone', repo, partial, '--', '--quiet'], dirname(dir));
@@ -98,6 +100,22 @@ export const prepareWorkspace = async (
   }
   mkdirSync(paths.out, { recursive: true });
 };
+
+/**
+ * Clones the boilerplate of a goal, if it isn't there yet. It isn't updated afterwards, so its gates see what the author saw.
+ * Without a remote, nothing in it reaches GitHub.
+ */
+export const prepareTemplate = async (repo: string, dir: string, beforeClone: () => unknown): Promise<void> => {
+  if (!isClone(dir)) {
+    await beforeClone();
+    await clone(repo, dir);
+  }
+  // Also after an interruption right behind the clone. A fork's clone has two.
+  must('git', ['remote'], dir).split('\n').filter(Boolean).forEach((remote) => must('git', ['remote', 'remove', remote], dir));
+  hideInstructions(dir);
+};
+
+export const removeTemplate = (dir: string): void => [dir, partialOf(dir)].forEach((d) => rmSync(d, { recursive: true, force: true }));
 
 const KEEP_ON_START = ['LICENSE'];
 

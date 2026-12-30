@@ -153,6 +153,14 @@ test('every invalid field of a project is rejected by name', () => {
   assert.deepEqual(rejected({ ...rewrite, newRepository: true }), ['newRepository']);
   assert.deepEqual(rejected({ ...goal, newRepository: true, baseBranch: 'develop' }), ['baseBranch']);
   assert.deepEqual(rejected({ ...goal, newRepository: true, baseBranch: '-f' }), ['baseBranch']);
+  // Only a new repository can take over a boilerplate.
+  const fresh = { ...goal, newRepository: true };
+  assert.deepEqual(rejected({ ...fresh, boilerplate: 'team/rules' }), []);
+  ['', ' ', 'rules', '/home/me/rules', 'https://github.com/team/rules', '--upload-pack=x/y', null, 7, {}].forEach((boilerplate) => assert.deepEqual(rejected({ ...fresh, boilerplate }), ['boilerplate'], String(boilerplate)));
+  assert.deepEqual(rejected({ ...goal, boilerplate: 'team/rules' }), ['boilerplate']);
+  assert.deepEqual(rejected({ ...rewrite, boilerplate: 'team/rules' }), ['boilerplate']);
+  assert.deepEqual(rejected({ ...fresh, boilerplate: 'team/rules', pauseAfter: ['boilerplate', 'roadmap', 'F01'] }), []);
+  assert.deepEqual(rejected({ ...rewrite, pauseAfter: ['boilerplate'] }), ['pauseAfter']);
   // A checkpoint of the other workflow would never be reached.
   assert.deepEqual(rejected({ ...goal, pauseAfter: ['roadmap', 'F01'] }), []);
   assert.deepEqual(rejected({ ...goal, pauseAfter: ['scaffold'] }), ['pauseAfter']);
