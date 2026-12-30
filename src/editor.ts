@@ -15,15 +15,11 @@ export type Values = Record<string, string>;
 
 const MODELS = ['author', 'implement', 'gate'] as const;
 
-/** The owner's agreement to working on the default branch: the name of that branch. It is asked for, not stored. */
-const CONFIRMATION = 'confirmDefaultBranch';
-
 type Workflow = Config['workflow'];
 
 const valuesOf = (workflow: Workflow, config: Defaults & Partial<Omit<RewriteConfig, 'workflow'> & Omit<GoalConfig, 'workflow'>>): Values => ({
   workflow,
   'target.repo': config.target?.repo ?? '',
-  'target.branch': config.target?.branch ?? '',
   ...(workflow === 'goal'
     ? { goal: config.goal ?? '', baseBranch: config.baseBranch ?? '' }
     : {
@@ -41,8 +37,8 @@ const valuesOf = (workflow: Workflow, config: Defaults & Partial<Omit<RewriteCon
 
 /** What decides where the project works. The clones and the work branch are made from it, so it is fixed after the start. */
 const FIXED: Record<Workflow, string[]> = {
-  rewrite: ['workflow', 'target.repo', 'target.branch', 'legacy.repo', 'legacy.ref', 'template.repo', 'template.ref'],
-  goal: ['workflow', 'target.repo', 'target.branch', 'baseBranch'],
+  rewrite: ['workflow', 'target.repo', 'legacy.repo', 'legacy.ref', 'template.repo', 'template.ref'],
+  goal: ['workflow', 'target.repo', 'baseBranch'],
 };
 
 /** The form's starting point for a new project of this workflow. */
@@ -60,13 +56,13 @@ const tidy = (field: string, value: string): string => (field === 'goal' ? value
 
 const fill = (base: Values, given: Values): Values => ({ ...base, ...Object.fromEntries(Object.entries(given).map(([field, value]) => [field, tidy(field, value)])) });
 
-/** The project the values describe. A setting equal to the shared default isn't stored, so it follows the default. */
-const projectOf = (factory: Factory, v: Values, existing: Partial<Project>): Project => {
+/** The project the values describe, on this work branch. A setting equal to the shared default isn't stored, so it follows the default. */
+const projectOf = (factory: Factory, v: Values, workBranch: string, existing: Partial<Project>): Project => {
   const defaults = defaultsOf(factory, v.workflow as Workflow);
   const { models: _models, pauseAfter: _pauseAfter, ...kept } = existing;
   const models = Object.fromEntries(MODELS.map((role) => [role, v[`models.${role}`] || null] as const).filter(([role, model]) => model !== defaults.models[role]));
   const pauseAfter = v.pauseAfter.split(/[\s,]+/).filter(Boolean);
-  const target = { repo: v['target.repo'], branch: v['target.branch'] };
+  const target = { repo: v['target.repo'], branch: workBranch };
   return {
     ...kept,
     ...(v.workflow === 'goal'
@@ -83,19 +79,19 @@ const projectOf = (factory: Factory, v: Values, existing: Partial<Project>): Pro
   };
 };
 
-/** Fills in the repositories and branches that were left empty, and checks them all on GitHub. Problems found without asking it come along. */
-const settle = (factory: Factory, id: string, { [CONFIRMATION]: confirmed, ...given }: Values, existing: Partial<Project>): { project: Project; problems: Problem[] } => {
+/**
+ * Fills in the repositories and branches that were left empty, and checks them all on GitHub. Problems found without asking it come along.
+ * The project stays on the work branch `kept`; without one, the factory chooses it.
+ */
+const settle = (factory: Factory, id: string, given: Values, existing: Partial<Project>, kept?: string): { project: Project; problems: Problem[] } => {
   const isGoal = given.workflow === 'goal';
-  const v: Values = {
-    ...given,
-    'target.branch': given['target.branch'] || (isGoal ? `factory/${id}` : 'rewrite'),
-    ...(isGoal ? {} : { 'legacy.repo': given['legacy.repo'] || given['target.repo'] }),
-  };
+  const workBranch = kept ?? (isGoal ? `factory/${id}` : 'rewrite');
+  const v: Values = { ...given, ...(isGoal ? {} : { 'legacy.repo': given['legacy.repo'] || given['target.repo'] }) };
   // What is wrong with a value that was filled in from another field is said at that field.
-  const derived = new Set([...(!isGoal && !given['legacy.repo'] ? ['legacy.repo'] : []), ...(isGoal && !given['target.branch'] ? ['target.branch'] : [])]);
+  const derived = new Set(['target.branch', ...(!isGoal && !given['legacy.repo'] ? ['legacy.repo'] : [])]);
   // Branches still missing here are the default branches, known only after asking GitHub.
   const refs = Object.fromEntries((isGoal ? ['baseBranch'] : ['legacy.ref', 'template.ref']).map((field) => [field, v[field] || 'main']));
-  const known = projectProblems(id, projectOf(factory, { ...v, ...refs }, existing));
+  const known = projectProblems(id, projectOf(factory, { ...v, ...refs }, workBranch, existing));
   const problems = known.filter((p) => !derived.has(p.field));
   const wrong = new Set(known.map((p) => p.field));
 
@@ -125,28 +121,22 @@ const settle = (factory: Factory, id: string, { [CONFIRMATION]: confirmed, ...gi
     if (other) problems.push({ field: 'target.repo', reason: `already belongs to the project \`${other}\`` });
     if (target.archived) problems.push({ field: 'target.repo', reason: 'is archived, so nothing can be pushed to it' });
     else if (!target.permissions?.push) problems.push({ field: 'target.repo', reason: "can't be used: the factory's GitHub login has no push access to it" });
-    if (v['target.branch'] === target.default_branch) {
-      // A rewrite empties its branch, and starting over deletes it.
-      if (!isGoal) problems.push({ field: 'target.branch', reason: `can't be the repository's default branch, \`${target.default_branch}\`` });
-      else if (confirmed !== target.default_branch) {
-        problems.push({
-          field: CONFIRMATION,
-          reason: `must be confirmed: \`${target.default_branch}\` is the default branch of \`${target.full_name}\`, so every pull request that passes its gates is merged into it without you, and may be deployed`,
-        });
-      }
+    // Everything is merged into the work branch without the owner, and a rewrite empties it. Only a goal that already works there may go on.
+    if (workBranch === target.default_branch && !(isGoal && kept)) {
+      problems.push({ field: 'target.repo', reason: `can't be used: its default branch is \`${workBranch}\`, the branch the factory would work on` });
     }
   }
   if (isGoal) branch('baseBranch', target);
   else {
     const legacy = repository('legacy.repo');
     branch('legacy.ref', legacy);
-    if (target && legacy?.full_name === target.full_name && v['legacy.ref'] === v['target.branch'] && v['target.branch'] !== target.default_branch) {
-      problems.push({ field: 'target.branch', reason: "can't be the legacy application's branch" });
+    if (target && legacy?.full_name === target.full_name && v['legacy.ref'] === workBranch && workBranch !== target.default_branch) {
+      problems.push({ field: 'legacy.ref', reason: `can't be \`${workBranch}\`: the new application is built on that branch` });
     }
     branch('template.ref', repository('template.repo'));
   }
 
-  const project = projectOf(factory, v, existing);
+  const project = projectOf(factory, v, workBranch, existing);
   // Again, because GitHub's answers are checked by the same rules.
   return { project, problems: problems.length ? problems : projectProblems(id, project) };
 };
@@ -156,7 +146,7 @@ const isWorkflow = (value: string): value is Workflow => Object.hasOwn(FIXED, va
 /** Values the form of this workflow doesn't have. */
 const refused = (given: Values, known: Values): Problem[] =>
   Object.keys(given)
-    .filter((field) => field !== 'id' && !Object.hasOwn(known, field) && !(known.workflow === 'goal' && field === CONFIRMATION))
+    .filter((field) => field !== 'id' && !Object.hasOwn(known, field))
     .map((field) => ({ field, reason: "can't be set here" }));
 
 /** Creates a project that waits for the owner to start it. Returns what is wrong with it, if anything; then nothing is saved. */
@@ -192,12 +182,14 @@ export const editProject = (factory: Factory, id: string, given: Values): Proble
   if (!started) {
     // The form doesn't show the old application's repository: when it is the project's own, it moves along.
     if (current.workflow === 'rewrite' && given['legacy.repo'] === undefined && current['legacy.repo'] === current['target.repo']) values['legacy.repo'] = '';
-    const { project, problems } = settle(factory, id, values, existing);
+    // In another repository, the stored branch could be the default branch or somebody's own.
+    const sameRepo = values['target.repo'].toLowerCase() === current['target.repo'].toLowerCase();
+    const { project, problems } = settle(factory, id, values, existing, sameRepo ? existing.target.branch : undefined);
     if (!problems.length) saveProject(factory, id, project);
     return problems;
   }
   const moved = fixed.filter((field) => values[field] !== current[field]);
-  const project = projectOf(factory, { ...values, ...Object.fromEntries(fixed.map((field) => [field, current[field]])) }, existing);
+  const project = projectOf(factory, { ...values, ...Object.fromEntries(fixed.map((field) => [field, current[field]])) }, existing.target.branch, existing);
   const problems = [...moved.map((field) => ({ field, reason: "can't be changed after the project has been started" })), ...projectProblems(id, project)];
   if (!problems.length) saveProject(factory, id, project);
   return problems;
