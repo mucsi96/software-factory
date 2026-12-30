@@ -318,11 +318,19 @@ whom your GitHub login can create repositories, and the base branch `main`:
 
 When the project starts for the first time, the factory creates the **private** repository with one commit on `main`: a `README.md`, and
 `.github/workflows/check.yml`, a check that runs on every pull request and fails if a file has the markers of an unresolved merge
-conflict. The project's own build and tests are to replace it. Then the project continues like any goal project, and its page links the repository.
+conflict. The first item of the roadmap replaces it with the project's own build and tests. Then the project continues like any goal project, and its page links the repository.
 
 There is no application yet, so the roadmap begins with one: its first item, `application`, delivers the smallest application that starts and shows
 its name, with its build, tests and CI. The features of the goal follow. If `main` has an application by the
 time you [start over](#starting-over), the new roadmap has no such item.
+
+The first step of that item delivers in one pull request:
+
+- the application and a test of what it shows;
+- its pipeline, in `.github/workflows/check.yml` in place of the first check. It builds and tests the application on every pull request;
+- `AGENTS.md`, which tells the later sessions the stack, the structure and the commands to start, build, check and test, and a `README.md` that says how to start it.
+
+The gates check that the pipeline really built and tested the application, and that the commands work. **No deployment is set up**, and nothing is published.
 
 The roadmap names the **stack** in one line above its items, for example
 `Stack: TypeScript on Node 24 with SQLite and Playwright, because the search needs one small server and Node is installed here.`
@@ -333,8 +341,8 @@ The roadmap names the **stack** in one line above its items, for example
   that checkpoint the factory goes on at once, so say it in the goal.
 - The toolchain of a stack that you name must be installed on this machine. Otherwise the first step can't pass its gates, and the project is blocked with the reason.
 
-The checks of a private repository use the Actions minutes of your GitHub account. This first one takes seconds per run, but GitHub
-counts every job as at least one minute.
+The checks of a private repository use the Actions minutes of your GitHub account. The first check takes seconds per run, but GitHub
+counts every job as at least one minute. The pipeline that replaces it builds and tests the application on every pull request, so it uses more.
 
 `gh` needs the scopes `repo` and `workflow` for this. `gh auth status` lists the ones it has; `gh auth refresh -s workflow` adds the second one.
 
