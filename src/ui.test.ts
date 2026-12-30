@@ -385,8 +385,14 @@ const GITHUB: Record<string, { full_name?: string; default_branch?: string; arch
   'o/renamed': { full_name: 'o/learn-language' },
 };
 
-/** The dashboard with a `gh` that answers from GITHUB and records what it was asked. `status: 500` stands for an outage. */
-const withGitHub = (projects: Record<string, Project>, fn: (d: Parameters<Parameters<typeof withDashboard>[1]>[0] & { save: (path: string, values: unknown) => Promise<Response>; asked: () => string[]; outage: () => void }) => Promise<void>) =>
+type Listed = { full_name: string; pushed_at: string | null; archived: boolean; permissions: { push: boolean } };
+const listed = (full_name: string, pushed: string | null, rest: Partial<Listed> = {}): Listed => ({ full_name, pushed_at: pushed && `${pushed}T10:00:00Z`, archived: false, permissions: { push: true }, ...rest });
+
+/**
+ * The dashboard with a `gh` that answers from GITHUB and records what it was asked. `outage` makes it fail until `outage(false)`.
+ * `lists` sets the login's repositories, of which `gh` gives the first 100 unless it is asked for all pages. `hold` makes it wait until `hold(false)`.
+ */
+const withGitHub = (projects: Record<string, Project>, fn: (d: Parameters<Parameters<typeof withDashboard>[1]>[0] & { save: (path: string, values: unknown) => Promise<Response>; asked: () => string[]; outage: (on?: boolean) => void; lists: (repositories: Listed[]) => void; hold: (on?: boolean) => void }) => Promise<void>) =>
   withDashboard(projects, async (d) => {
     const { dir } = d.factory;
     const answers = join(dir, 'github');
@@ -398,12 +404,17 @@ const withGitHub = (projects: Record<string, Project>, fn: (d: Parameters<Parame
       put(`repos/${repo}`, { full_name, default_branch, archived, permissions: { push } });
       branches.forEach((b) => put(`repos/${full_name}/git/ref/heads/${b}`, { ref: `refs/heads/${b}` }));
     });
+    const flag = (name: string) => (on = true) => (on ? writeFileSync(join(dir, name), '') : rmSync(join(dir, name)));
+    const pages = 'user/repos?sort=pushed&direction=desc&per_page=100';
     mkdirSync(join(dir, 'bin'));
     writeFileSync(
       join(dir, 'bin/gh'),
       `#!/bin/bash
 echo "$*" >> '${dir}/asked'
 [ ! -e '${dir}/outage' ] || { echo 'gh: Server Error (HTTP 500)' >&2; exit 1; }
+for _ in {1..200}; do [ -e '${dir}/hold' ] || break; sleep 0.05; done
+[ "$*" = 'api ${pages} --paginate' ] && exec cat '${dir}/repositories'
+[ "$*" = 'api ${pages}' ] && exec cat '${dir}/first-page'
 [ "$1" = api ] && [ $# = 2 ] && [ -f "${answers}/$2.json" ] && exec cat "${answers}/$2.json"
 echo 'gh: Not Found (HTTP 404)' >&2; exit 1
 `,
@@ -416,7 +427,12 @@ echo 'gh: Not Found (HTTP 404)' >&2; exit 1
         ...d,
         save: (path, values) => d.call(path, { ...changeWith(d.token), body: JSON.stringify(values) }),
         asked: () => (existsSync(join(dir, 'asked')) ? readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n') : []),
-        outage: () => writeFileSync(join(dir, 'outage'), ''),
+        outage: flag('outage'),
+        hold: flag('hold'),
+        lists: (repositories) => {
+          writeFileSync(join(dir, 'repositories'), JSON.stringify(repositories));
+          writeFileSync(join(dir, 'first-page'), JSON.stringify(repositories.slice(0, 100)));
+        },
       });
     } finally {
       process.env.PATH = before;
@@ -663,6 +679,80 @@ test('a started goal project keeps its repository and branches; its goal can cha
     assert.equal((await save(path, { ...editor.values, goal: 'Search films.\nAnd series.', 'models.gate': 'x/gate' })).status, 200);
     assert.deepEqual(projectJson(factory, 'film-search'), { ...before, goal: 'Search films.\nAnd series.', models: { gate: 'x/gate' } });
     assert.deepEqual(asked(), []);
+  }));
+
+const asking = (token: string) => ({ headers: { 'x-factory': '1', 'x-factory-token': token } });
+const offered = async (r: Response): Promise<{ name: string; pushedAt: string | null }[]> => {
+  assert.equal(r.status, 200, await r.clone().text());
+  return ((await r.json()) as { repositories: { name: string; pushedAt: string | null }[] }).repositories;
+};
+
+test('the repositories offered are those the login can push to, latest push first', () =>
+  withGitHub({}, async ({ token, call, lists }) => {
+    // GitHub's order is off, and one comes twice, as after a push between two pages.
+    lists([listed('o/empty', null), listed('o/notes', '2026-12-01'), listed('o/film-tracker', '2026-12-29'), listed('team/shop', '2026-12-15'), listed('o/notes', '2026-12-01')]);
+    assert.deepEqual(await offered(await call('/api/repositories', asking(token))), [
+      { name: 'o/film-tracker', pushedAt: '2026-12-29T10:00:00Z' },
+      { name: 'team/shop', pushedAt: '2026-12-15T10:00:00Z' },
+      { name: 'o/notes', pushedAt: '2026-12-01T10:00:00Z' },
+      { name: 'o/empty', pushedAt: null },
+    ]);
+  }));
+
+test('read-only and archived repositories and those of projects are not offered', () =>
+  withGitHub({ 'learn-language': { ...rewrite, target: { repo: 'O/Learn-Language', branch: 'rewrite' } } as Project }, async ({ token, call, lists }) => {
+    const unusable = [listed('o/read-only', '2026-12-29', { permissions: { push: false } }), listed('o/archived', '2026-12-28', { archived: true }), listed('o/learn-language', '2026-12-27')];
+    lists([...unusable, listed('o/notes', '2026-12-01')]);
+    assert.deepEqual((await offered(await call('/api/repositories', asking(token)))).map((r) => r.name), ['o/notes']);
+    lists(unusable);
+    assert.deepEqual(await offered(await call('/api/repositories', asking(token))), []);
+  }));
+
+test('all repositories are offered, also when GitHub needs several pages for them', () =>
+  withGitHub({}, async ({ token, call, lists }) => {
+    const names = Array.from({ length: 223 }, (_, i) => `o/app-${i}`);
+    lists(names.map((name) => listed(name, '2026-12-01')));
+    assert.deepEqual((await offered(await call('/api/repositories', asking(token)))).map((r) => r.name), names);
+  }));
+
+test('repositories are not named without the token, and GitHub is not asked', () =>
+  withGitHub({}, async ({ token, call, lists, asked }) => {
+    lists([listed('team/shop', '2026-12-15')]);
+    for (const [init, status] of [[{ headers: { 'x-factory': '1' } }, 401], [asking('wrong'), 401], [{ headers: { 'x-factory-token': token } }, 403]] as const) {
+      const r = await call('/api/repositories', init);
+      assert.equal(r.status, status);
+      const answer = await r.text();
+      assert.doesNotMatch(answer, /team|shop/);
+      if (status === 401) assert.match(answer, /^This needs the access token/);
+    }
+    assert.deepEqual(asked(), []);
+  }));
+
+test("while GitHub can't be asked for the repositories, the reply says so without details; afterwards the list is back", () =>
+  withGitHub({}, async ({ factory, token, call, lists, outage }) => {
+    lists([listed('o/notes', '2026-12-01')]);
+    outage();
+    const r = await call('/api/repositories', asking(token));
+    assert.equal(r.status, 500);
+    const answer = await r.text();
+    assert.match(answer, /GitHub can't be asked/);
+    assert.equal(answer.includes(factory.dir), false);
+    outage(false);
+    assert.deepEqual((await offered(await call('/api/repositories', asking(token)))).map((x) => x.name), ['o/notes']);
+  }));
+
+test('the dashboard answers other requests while GitHub is asked for the repositories', () =>
+  withGitHub(two, async ({ token, call, lists, hold, asked }) => {
+    lists([listed('o/notes', '2026-12-01')]);
+    hold();
+    const done: string[] = [];
+    const list = call('/api/repositories', asking(token)).then((r) => (done.push('list'), r));
+    for (let i = 0; i < 500 && !asked().length; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(asked().length, 1);
+    assert.equal((await call('/api/projects')).status, 200);
+    assert.deepEqual(done, []);
+    hold(false);
+    assert.deepEqual((await offered(await list)).map((r) => r.name), ['o/notes']);
   }));
 
 test('the form of a new project starts with the shared defaults', () =>
