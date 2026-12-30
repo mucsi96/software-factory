@@ -52,23 +52,33 @@
   dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; } dialog .buttons button { padding: 6px 14px; }
   dialog button[type="submit"], button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
   dialog button:disabled { opacity: .6; }
-  #project-dialog { width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; }
+  #project-dialog { width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; scroll-padding-bottom: 70px; }
   #project-form { padding: 18px 20px 0; }
   #project-form fieldset { border: 0; border-top: 1px solid var(--line); margin: 16px 0 0; padding: 14px 0 0; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
   #project-form legend { float: left; grid-column: 1 / -1; padding: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
   #project-form .full { grid-column: 1 / -1; }
   #project-form textarea { width: 100%; background: #0b0d11; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 13px/1.45 system-ui, sans-serif; resize: vertical; }
-  #project-form input[type="time"] { color-scheme: dark; }
   #project-form input:disabled { color: var(--muted); background: none; }
   #project-form [aria-invalid="true"] { border-color: var(--bad); }
   #project-form small { display: block; color: var(--muted); margin-top: 4px; }
-  #project-form .problem { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; } #project-form #project-problem { margin: 0; }
+  #project-form .problem { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; } #project-form .buttons p { margin: 0; }
+  #project-form [inert] { opacity: .6; }
   #project-form .buttons { position: sticky; bottom: -1px; z-index: 1; align-items: center; margin: 16px -20px 0; padding: 12px 20px; background: var(--panel); border-top: 1px solid var(--line); }
   #project-form .choice { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-weight: 400; cursor: pointer; }
   #project-form .choice b { display: block; } #project-form .choice:has(:checked) { border-color: #1f6feb; background: #1f6feb1a; } #project-form .choice:has(:disabled) { opacity: .6; cursor: default; }
   #project-form .choice input { width: auto; flex: none; margin: 3px 0 0; accent-color: #1f6feb; }
-  #project-form .confirm .choice { border-color: var(--bad); }
-  @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } }
+  .picker { position: relative; }
+  .picker [role="listbox"] { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 1; max-height: 280px; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0008; }
+  .picker [role="option"] { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 10px; border-radius: 6px; font: 13px var(--mono); overflow-wrap: anywhere; cursor: pointer; }
+  .picker [role="option"]:hover { background: #ffffff12; } .picker [role="option"][aria-selected="true"] { background: #1f6feb4d; }
+  .picker .creates { font-family: system-ui, sans-serif; font-weight: 600; }
+  #project-form .picker small { flex: none; margin: 0; font: 12px system-ui, sans-serif; }
+  #project-form .notice { margin: 4px 0 0; font-size: 13px; } #project-form .notice:empty { margin: 0; } .notice button { padding: 6px 10px; text-align: left; cursor: pointer; }
+  .dictation { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; font-size: 13px; }
+  .dictation button { flex: none; padding: 6px 10px; cursor: pointer; } .dictation button[aria-disabled="true"] { opacity: .6; cursor: default; }
+  .dictation button.recording { border-color: var(--bad); } .dictation .time { font-variant-numeric: tabular-nums; } .dictation .time:empty { display: none; }
+  .dictation [role="status"] { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; } .dictation .bad { color: var(--bad); }
+  @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } .picker [role="option"], .notice button, .dictation button { padding: 12px 10px; } #project-form .buttons { flex-wrap: wrap; } #project-form .buttons .spacer:has(:not(:empty)) { flex-basis: 100%; } }
   .muted { color: var(--muted); }
   details.log > summary { cursor: pointer; margin: 0; list-style: none; display: flex; align-items: center; gap: 8px; }
   details.log > summary::before { content: '▸'; transition: transform .15s; }
@@ -256,7 +266,7 @@
   <div class="project-only menu">
     <button id="menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-items" aria-label="More actions" title="More actions">⋯</button>
     <div id="menu-items" role="menu" aria-labelledby="menu" hidden>
-      <button id="edit-project" role="menuitem" data-edit-project>Edit project…<small>Texts, models, schedule and checkpoints</small></button>
+      <button id="edit-project" role="menuitem" data-edit-project>Edit project…<small>Texts, models and checkpoints</small></button>
       <button id="start-over" role="menuitem" class="danger">Start over…<small>Close the factory's PRs, delete its branches, archive its history</small></button>
       <button role="menuitem" class="danger" data-remove-project>Remove project…<small>Archive its history, delete its clones. GitHub stays as it is</small></button>
     </div>
@@ -338,7 +348,7 @@
 <dialog id="token-dialog" aria-labelledby="token-title">
   <form id="token-form">
     <h2 id="token-title">Access token needed</h2>
-    <p>This change needs the token the factory prints in its terminal when it starts. It is also in <code>work/dashboard-token</code>. This browser then remembers it.</p>
+    <p>This needs the token the factory prints in its terminal when it starts. It is also in <code>work/dashboard-token</code>. This browser then remembers it.</p>
     <label for="token">Access token</label>
     <input id="token" type="password" required autocomplete="off" spellcheck="false" aria-describedby="token-problem">
     <p id="token-problem" class="problem" role="alert" hidden>That token is wrong. Copy it again from the terminal.</p>
@@ -352,11 +362,190 @@
     <div id="project-workflow"></div>
     <div id="project-fields"></div>
     <div class="buttons">
-      <p id="project-problem" class="problem spacer" role="alert"></p>
+      <div class="spacer"><p id="project-problem" class="problem" role="alert"></p><p id="project-progress" class="muted" role="status"></p></div>
       <button type="button" id="project-cancel">Cancel</button><button type="submit" id="project-save"></button>
     </div>
   </form>
 </dialog>
+<script id="picker-rules">
+/* The rules of the list of repositories, without the page: src/ui.test.ts runs this element. */
+
+/** What the HTTP status of the reply to the request for the list means for it. */
+function pickerState(status) {
+  return { 200: 'ready', 401: 'locked', 404: 'outdated' }[status] ?? 'failed';
+}
+
+/** The choice of a repository that the factory creates. In the field it is this text, in requests `new`. */
+const NEW_REPOSITORY = 'Create a new repository';
+const isNewRepository = (typed) => typed.trim().toLowerCase() === NEW_REPOSITORY.toLowerCase();
+
+/**
+ * What the field shows for the typed text: the matching entries, and what there is to say. A `button` stands in place of the notice.
+ * `creates`: whether a new repository is on offer. `canCreate`: whether the running factory knows how to create one.
+ */
+function pickerView({ state, repositories, canCreate }, typed, creates = false) {
+  const part = typed.trim().toLowerCase();
+  const entries = [...(creates ? [{ name: NEW_REPOSITORY, creates }] : []), ...repositories].filter((r) => r.name.toLowerCase().includes(part));
+  if (creates && isNewRepository(typed)) {
+    const notice = canCreate
+      ? 'A private repository on GitHub, named like the project’s ID, is created when you start the project.'
+      : 'The running factory is older than this page and needs a restart before it can create a repository.';
+    return { entries, notice, button: '' };
+  }
+  const missing = {
+    loading: 'The repositories are being loaded…',
+    locked: '',
+    outdated: 'The list of repositories needs a restart of the factory. The name can be typed as owner/name.',
+    failed: 'GitHub can’t be asked for the repositories. The name can be typed as owner/name; a click on the field tries again.',
+    unreachable: 'The factory can’t be reached for the repositories. A click on the field tries again.',
+  };
+  const notice = state in missing ? missing[state]
+    : !repositories.length ? 'There is no repository to choose. Type a name as owner/name.'
+    : entries.length ? ''
+    : 'No repository on the list matches. The typed name can still be used; it is checked when you save.';
+  return { entries, notice, button: state === 'locked' ? 'Enter the access token to choose from a list' : '' };
+}
+
+/** What a key does to the list with `count` matches. `marked` is -1 without a marked entry. A key that isn't `used` keeps its usual effect. */
+function pickerKey(key, { open, marked, count }) {
+  const unused = { open, marked, chosen: false, used: false };
+  if (key === 'Enter') return open && count && marked >= 0 ? { open: false, marked, chosen: true, used: true } : { ...unused, open: false };
+  if (!count) return unused;
+  if (key === 'Escape') return open ? { open: false, marked: -1, chosen: false, used: true } : unused;
+  const mark = (to) => ({ open: true, marked: to, chosen: false, used: true });
+  if (key === 'ArrowDown') return mark(open ? Math.min(marked + 1, count - 1) : 0);
+  if (key === 'ArrowUp') return mark(open && marked >= 0 ? Math.max(marked - 1, 0) : count - 1);
+  return unused;
+}
+
+/** The entered values as a request has them. */
+function sentValues(workflow, values) {
+  return workflow === 'goal' && isNewRepository(values['target.repo']) ? { ...values, 'target.repo': 'new' } : values;
+}
+
+/** What both workflows have in common, for the change from one to the other, for which `to` was entered before. A new repository is only for a goal, so it stays there. */
+function movedAlong(from, to) {
+  const models = Object.fromEntries(['models.author', 'models.implement', 'models.gate'].map((name) => [name, from[name]]));
+  const repo = isNewRepository(from['target.repo']) ? '' : from['target.repo'];
+  const kept = to['target.repo'] ?? '';
+  return { ...models, 'target.repo': !repo.trim() && isNewRepository(kept) ? kept : repo };
+}
+</script>
+<script id="dictation-rules">
+/* The rules of dictating, without the page: src/ui.test.ts runs this element. `…` in a message marks what is shown as code. */
+const LONGEST_RECORDING = 3 * 60_000;
+const DICTATION = {
+  starting: 'Starting. If the browser asks, allow the microphone.',
+  recording: 'Recording… It ends after 3 minutes.',
+  transcribing: 'The recording is being transcribed…',
+  added: 'The text was added.',
+  longest: 'A recording ends after 3 minutes. Press “Dictate” to continue.',
+  nothing: 'Nothing was understood. Press “Dictate” to try again.',
+  noToken: 'Dictating needs the access token.',
+  unreachable: 'The factory can’t be reached. What you typed is still here.',
+  unfinished: 'Not saved: the dictation has to be finished first.',
+};
+
+/** The text with what was `said` inserted at the cursor `at`, set off from the words around it, and the cursor after it. */
+function insertSpoken(text, at, said) {
+  const before = text.slice(0, at), after = text.slice(at);
+  const start = before + (/\S$/.test(before) ? ' ' : '') + said;
+  return { text: start + (/^[^\s.,;:!?)]/.test(after) ? ' ' : '') + after, cursor: start.length };
+}
+
+/** How long a recording runs, like 0:05. */
+function recordingTime(ms) {
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** Why a page can't even ask for the microphone, or '' if it can. `secure`: the browser trusts the page's address. */
+function noRecorder({ secure, able, host }) {
+  // An IPv6 address has brackets only in a URL.
+  if (!secure) return `Browsers allow the microphone only on \`localhost\` or over HTTPS. On the machine with this browser, run \`ssh -L 4545:localhost:4545 ${host.replace(/[[\]]/g, '')}\`, then open \`http://localhost:4545\` there.`;
+  return able ? '' : 'This browser can’t record. Try a current version of Chrome, Firefox or Safari.';
+}
+
+/** Why the browser gave no microphone, from the name and message of its error. */
+function noMicrophone({ name, message }) {
+  return {
+    NotAllowedError: 'The browser doesn’t allow the microphone for this page. Its site settings can change that.',
+    NotFoundError: 'No microphone was found.',
+  }[name] ?? `The microphone can’t be used: ${message || name}`;
+}
+
+/** What the form says when the factory's machine isn't ready for dictation. */
+function notInstalled(missing) {
+  return `Dictation isn’t set up on the factory’s machine. Missing: ${missing.map((name) => `\`${name}\``).join(', ')}. The README’s section “Dictation” explains the installation.`;
+}
+
+/** What the form says about a reply that is no success. */
+function dictationRefused(status, reason) {
+  return status === 404 ? 'The running factory is older than this page and needs a restart before you can dictate.' : reason;
+}
+</script>
+<script id="form-rules">
+/* The form of a project, without the page: src/ui.test.ts runs this element. The names are the fields of its project.json. */
+const WORKFLOWS = {
+  rewrite: { name: 'Rewrite', what: 'Rebuilds the application of the repository on the stack of a template, on an empty branch.' },
+  goal: { name: 'Goal', what: 'Delivers a larger goal as a series of small changes, in an existing repository with its own stack and rules, or in a new one.' },
+};
+const REPO = { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.', picker: 'repositories' };
+const settings = (checkpoints) => ({ title: 'Settings', fields: [
+  { name: 'pauseAfter', label: 'Checkpoints', placeholder: 'none', full: true, hint: checkpoints },
+  { name: 'models.author', label: 'Model for planning', placeholder: 'OpenCode’s default' },
+  { name: 'models.implement', label: 'Model for implementing', placeholder: 'OpenCode’s default' },
+  { name: 'models.gate', label: 'Model for the gates', placeholder: 'OpenCode’s default', full: true },
+] });
+/** `picker`: which list of the offered repositories the field has. */
+const FORMS = {
+  rewrite: [
+    { title: 'Project', fields: [
+      REPO,
+      { name: 'legacy.ref', label: 'Branch of the old application', placeholder: 'the default branch', hint: 'The requirements are read from it.' },
+    ] },
+    { title: 'New application', fields: [
+      { name: 'product.name', label: 'Name', placeholder: 'my-app', hint: 'As used in the code.' },
+      { name: 'product.title', label: 'Title', placeholder: 'My App', hint: 'As users see it.' },
+      { name: 'product.summary', label: 'Summary', placeholder: 'a personal web app for …', area: 3, hint: 'What it is, in business terms. The agents that build it know the product only from this and the specs.' },
+      { name: 'template.repo', label: 'Template repository', placeholder: 'owner/name', hint: 'Its stack, skills and pipeline are taken over.' },
+      { name: 'template.ref', label: 'Template branch', placeholder: 'the default branch' },
+    ] },
+    settings('Where it waits for you: scaffold, inventory or backlog items like F01, separated by commas.'),
+  ],
+  goal: [
+    { title: 'Project', fields: [
+      { ...REPO, creates: true },
+      // `existing`: not asked for a new repository.
+      { name: 'baseBranch', existing: true, label: 'Base branch', placeholder: 'the default branch', hint: 'When the goal is reached, a pull request to it waits for you.' },
+      // `created`: only asked for a new repository.
+      { name: 'boilerplate', created: true, label: 'Boilerplate', placeholder: 'none', hint: 'Optional. A repository whose skills, OpenSpec workflow, agent instructions and tech stack the new one takes over.', picker: 'boilerplates' },
+    ] },
+    { title: 'Goal', fields: [
+      { name: 'goal', label: 'What should be reached', placeholder: 'Visitors can search the films by title, genre and year. …', area: 8, dictate: true, hint: 'In your own words: what people can do afterwards, what matters, what to leave out. The factory turns it into a roadmap of small changes.' },
+    ] },
+    settings('Where it waits for you: roadmap or roadmap items like F01, separated by commas.'),
+  ],
+};
+
+/** Whether the form asks for the field. `creates`: a new repository is chosen. `created`: the repository in the form is a new one, which a project being edited can already have. */
+function isAsked(field, { creates, created }) {
+  return !(field.existing && creates) && !(field.created && !created);
+}
+
+/** What stands below a field. One that isn't `known` to the running factory can't be filled in. */
+function hintOf({ hint = '' }, { fixed, known }) {
+  if (!known) return 'The running factory is older than this page and needs a restart before this can be filled in.';
+  return fixed ? 'Fixed since the project was started.' : hint;
+}
+
+/** What the form says about a problem with something it has no field for. Only a factory process older than this page still demands an ID. */
+function problemElsewhere({ field, reason }) {
+  return field === 'id'
+    ? 'The running factory is older than this page and needs a restart: press Ctrl+C in its terminal, then start it with npm run factory -- run. After that, press “Add project” again; what you entered stays here.'
+    : `${field} ${reason}.`;
+}
+</script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -365,6 +554,7 @@ const pct = (n) => Math.round(n * 100) + '%';
 const label = (w) => w.replace('five_hour', '5 hours').replace('seven_day', 'week').replaceAll('_', ' ');
 const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const when = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const day = (iso) => new Date(iso).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
 const dur = (ms) => { const m = Math.floor(ms / 60000), h = Math.floor(m / 60); return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : m >= 60 ? `${h}h ${m % 60}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; };
 const tokens = (t) => t ? `${((t.input + t.cacheWrite) / 1e6).toFixed(2)}M in · ${((t.output + t.reasoning) / 1e6).toFixed(2)}M out · ${(t.cacheRead / 1e6).toFixed(2)}M cached` : '';
 
@@ -372,6 +562,7 @@ const tokens = (t) => t ? `${((t.input + t.cacheWrite) / 1e6).toFixed(2)}M in ·
 const STAGES = {
   scaffold: { ico: '🏗️', name: 'Scaffold', sub: 'walking skeleton' },
   inventory: { ico: '📋', name: 'Inventory', sub: 'the backlog' },
+  boilerplate: { ico: '🧩', name: 'Boilerplate', sub: 'skills, rules and tech stack' },
   roadmap: { ico: '🗺️', name: 'Roadmap', sub: 'the goal in small changes' },
   requirements: { ico: '📜', name: 'Requirements', sub: 'proposal + specs' },
   design: { ico: '📐', name: 'Design', sub: 'design + tasks' },
@@ -412,18 +603,18 @@ function askToken(wrong) {
   });
 }
 
-/** Sends a change that needs the access token, asking for it until it is right. Null when the owner cancels. */
-async function change(path, values) {
+/** Sends a change, or another request that needs the access token, asking for the token until it is right. Null when `ask` gives none, as when the owner cancels. `body`: what is sent if it isn't JSON. */
+async function change(path, values, { method = 'POST', ask = askToken, body = values && JSON.stringify(values) } = {}) {
   let token = localStorage.getItem(TOKEN_KEY) ?? '';
   for (let asked = false; ; asked = true) {
     // Encoded, because a header can't hold every character that can be typed; a real token stays as it is.
-    const r = await fetch(path, { method: 'POST', headers: { 'x-factory': '1', 'x-factory-token': encodeURIComponent(token) }, body: values && JSON.stringify(values) });
+    const r = await fetch(path, { method, headers: { 'x-factory': '1', 'x-factory-token': encodeURIComponent(token) }, body });
     if (r.status !== 401) {
       if (token) localStorage.setItem(TOKEN_KEY, token);
       return r;
     }
     localStorage.removeItem(TOKEN_KEY);
-    token = await askToken(asked);
+    token = await ask(asked);
     if (token === null) return null;
   }
 }
@@ -434,7 +625,7 @@ const RESTART = `<h2>Restart the factory</h2>
   <p class="muted">It continues where it was. This page notices the restart by itself.</p>`;
 
 const NO_PROJECTS = `<h2>No projects yet</h2>
-  <p>A project is one GitHub repository the factory works on by itself. It plans the work as a list of small changes and delivers them one by one as pull requests, each merged only after its gates pass. The factory uses its own clone, never yours.</p>
+  <p>A project is one GitHub repository the factory works on by itself. It plans the work as a list of small changes and delivers them one by one as pull requests, each merged only after its gates pass. The factory uses its own clone, never yours. For a new goal, it can create the repository too.</p>
   <p>A new project waits until you start it.</p>
   <p><button class="primary" data-add-project>Add project</button></p>`;
 
@@ -743,7 +934,11 @@ async function refreshProject() {
   const f = s.factory;
   $('phase').className = 'project-only pill ' + f.phase;
   $('phase').textContent = f.phase;
-  $('where').innerHTML = `<b>${esc(project)}</b> · ${esc(f.repo)} · <code>${esc(f.branch)}</code>${f.legacy ? ` ← requirements from <code>${esc(f.legacy)}</code>` : ''}${f.pid ? ` · pid ${f.pid}` : ''}`;
+  // An older process sends no address.
+  const repo = f.repoUrl ? `<a href="${esc(f.repoUrl)}" target="_blank">${esc(f.repo)}</a>` : `${esc(f.repo)}${f.repoUrl === null ? ' (not created yet)' : ''}`;
+  const where = `<b>${esc(project)}</b> · ${repo} · <code>${esc(f.branch)}</code>${f.legacy ? ` ← requirements from <code>${esc(f.legacy)}</code>` : ''}${f.pid ? ` · pid ${f.pid}` : ''}`;
+  // Unchanged, it stays in place, so the link keeps the keyboard focus.
+  if ($('where').dataset.html !== where) $('where').innerHTML = $('where').dataset.html = where;
   document.title = (f.phase === 'blocked' ? '⛔ BLOCKED · ' : f.phase === 'held' ? '✋ HELD · ' : f.phase === 'paused' ? '⏸ ' : '') + `${project} · Software factory`;
   announce(project, f.phase, f.phase === 'blocked' ? f.blocked?.reason : f.hold?.reason);
   $('pause').hidden = !f.pid || Boolean(f.hold);
@@ -760,6 +955,7 @@ async function refreshProject() {
   } else if (f.hold?.unstarted) {
     banner.className = 'banner held';
     banner.innerHTML = `<h3>✋ Not started yet</h3>
+      ${f.repoUrl === null ? `<p>Starting it creates the private repository <b>${esc(f.repo)}</b> on GitHub${f.boilerplate ? `. It takes over the skills, the OpenSpec workflow, the agent instructions and the tech stack of <b>${esc(f.boilerplate)}</b>` : ''}.</p>` : ''}
       <p>The factory clones nothing and starts no agent until you start this project. From then on, its repositories and branches are fixed.${f.pid ? '' : ' The factory is not running: starting only records it, run <code>npm run factory -- run</code> too.'}</p>
       <button id="resume" class="primary">Start</button> <button data-edit-project>Edit…</button>`;
     banner.hidden = false;
@@ -775,7 +971,7 @@ async function refreshProject() {
     $('resume').onclick = () => act('resume');
   } else if (f.phase === 'paused') {
     banner.className = 'banner paused';
-    banner.innerHTML = `<h3>⏸ Paused${f.until ? ` until ${when(f.until)}` : ''}</h3><p>${esc(f.reason)}</p>${f.until ? '' : '<p class="muted">The factory checks every minute and continues by itself.</p>'}`;
+    banner.innerHTML = `<h3>⏸ Paused${f.until ? ` until ${when(f.until)}` : ''}</h3><p>${esc(f.reason)}</p>${f.until ? '' : '<p class="muted">The factory tries again by itself and continues when it can.</p>'}`;
     banner.hidden = false;
   } else if (f.final) {
     banner.className = 'banner done';
@@ -888,65 +1084,250 @@ $('menu').addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(); 
 document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) toggleMenu(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('menu-items').hidden) { toggleMenu(false); $('menu').focus(); } });
 
-/* ---------- The form of a project. The names are the fields of its project.json. ---------- */
-const WORKFLOWS = {
-  rewrite: { name: 'Rewrite', what: 'Rebuilds the application of the repository on the stack of a template, on an empty branch.' },
-  goal: { name: 'Goal', what: 'Delivers a larger goal in an existing repository, with its own stack and rules, as a series of small changes.' },
-};
-const ID = { name: 'id', label: 'ID', placeholder: 'my-app', hint: 'Lowercase words joined by hyphens. Can’t be changed later.' };
-const REPO = { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.' };
-const settings = (checkpoints) => ({ title: 'Settings', fields: [
-  { name: 'pauseAfter', label: 'Checkpoints', placeholder: 'none', full: true, hint: checkpoints },
-  { name: 'models.author', label: 'Model for planning', placeholder: 'OpenCode’s default' },
-  { name: 'models.implement', label: 'Model for implementing', placeholder: 'OpenCode’s default' },
-  { name: 'models.gate', label: 'Model for the gates', placeholder: 'OpenCode’s default', full: true },
-  { name: 'schedule.windowStart', label: 'Works from', time: true, hint: 'Leave both empty to work at any time.' },
-  { name: 'schedule.windowEnd', label: 'Works until', time: true },
-] });
-const FORMS = {
-  rewrite: [
-    { title: 'Project', fields: [
-      ID,
-      REPO,
-      { name: 'target.branch', label: 'Work branch', placeholder: 'rewrite', hint: 'Everything is merged here. An existing branch is continued.' },
-      { name: 'legacy.ref', label: 'Branch of the old application', placeholder: 'the default branch', hint: 'The requirements are read from it.' },
-    ] },
-    { title: 'New application', fields: [
-      { name: 'product.name', label: 'Name', placeholder: 'my-app', hint: 'As used in the code.' },
-      { name: 'product.title', label: 'Title', placeholder: 'My App', hint: 'As users see it.' },
-      { name: 'product.summary', label: 'Summary', placeholder: 'a personal web app for …', area: 3, hint: 'What it is, in business terms. The agents that build it know the product only from this and the specs.' },
-      { name: 'template.repo', label: 'Template repository', placeholder: 'owner/name', hint: 'Its stack, skills and pipeline are taken over.' },
-      { name: 'template.ref', label: 'Template branch', placeholder: 'the default branch' },
-    ] },
-    settings('Where it waits for you: scaffold, inventory or backlog items like F01, separated by commas.'),
-  ],
-  goal: [
-    { title: 'Project', fields: [
-      { ...ID, placeholder: 'film-search' },
-      REPO,
-      { name: 'target.branch', label: 'Work branch', placeholder: 'factory/<ID>', hint: 'Everything is merged here. Created from the base branch if it doesn’t exist.' },
-      { name: 'baseBranch', label: 'Base branch', placeholder: 'the default branch', hint: 'When the goal is reached, a pull request to it waits for you.' },
-      { name: 'confirmDefaultBranch', label: 'Work directly on this branch', confirm: true },
-    ] },
-    { title: 'Goal', fields: [
-      { name: 'goal', label: 'What should be reached', placeholder: 'Visitors can search the films by title, genre and year. …', area: 8, hint: 'In your own words: what people can do afterwards, what matters, what to leave out. The factory turns it into a roadmap of small changes.' },
-    ] },
-    settings('Where it waits for you: roadmap or roadmap items like F01, separated by commas.'),
-  ],
-};
-const fieldHtml = (f, value, fixed) => {
+/* ---------- The form of a project ---------- */
+const fieldHtml = (f, value, { fixed, known, picker }) => {
   const id = `f-${f.name}`;
-  // Shown only once the factory has found that the work branch is the default branch.
-  if (f.confirm) return `<div id="confirm-branch" class="full confirm" hidden><label class="choice" for="${id}"><input id="${id}" name="${f.name}" type="checkbox" aria-describedby="${id}-problem"><span><b>${f.label}</b></span></label><p id="${id}-problem" class="problem" hidden></p></div>`;
-  const attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem" ${fixed ? 'disabled' : ''}`;
+  const attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem${picker ? ` ${id}-notice` : ''}" ${fixed || !known ? 'disabled' : ''}`;
   const text = `placeholder="${esc(f.placeholder ?? '')}" autocomplete="off" spellcheck="false" autocapitalize="off"`;
-  const hint = fixed ? 'Fixed since the project was started.' : f.hint;
+  const input = f.area ? `<textarea ${attrs} rows="${f.area}" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>` : `<input ${attrs} type="text" ${text} value="${esc(value)}">`;
   return `<div class="${f.area || f.full ? 'full' : ''}"><label for="${id}">${f.label}</label>${
-    f.area ? `<textarea ${attrs} rows="${f.area}" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>` : `<input ${attrs} ${f.time ? 'type="time"' : `type="text" ${text}`} value="${esc(value)}">`
-  }<p id="${id}-problem" class="problem" hidden></p><small id="${id}-hint">${hint ?? ''}</small></div>`;
+    // The list opens below the notice, so it never covers the button there. Not in the tab order, which a list that scrolls would join by itself.
+    picker ? `<div class="picker">${input}<ul id="${id}-list" role="listbox" aria-label="Repositories" tabindex="-1" hidden></ul><p id="${id}-notice" class="notice muted" role="status"></p></div>` : input
+  }${
+    // The time is outside the status, so that screen readers don't read every second.
+    f.dictate ? `<div class="dictation"><button type="button" id="${id}-dictate"></button><span id="${id}-time" class="time"></span><span id="${id}-dictation" role="status"></span></div>` : ''
+  }<p id="${id}-problem" class="problem" hidden></p><small id="${id}-hint">${hintOf(f, { fixed, known })}</small></div>`;
 };
 const formInputs = () => [...$('project-fields').querySelectorAll('[name]')];
-const formValues = () => Object.fromEntries(formInputs().filter((e) => !e.disabled && (e.type !== 'checkbox' || e.checked)).map((e) => [e.name, e.value]));
+const entered = (inputs = formInputs()) => Object.fromEntries(inputs.map((e) => [e.name, e.value]));
+/** What is sent: a disabled field can't be changed or isn't asked for. */
+const formValues = () => entered(formInputs().filter((e) => !e.disabled));
+
+/**
+ * The repositories a new project can use, and those that can be a boilerplate, asked for at once if this browser knows the access token.
+ * `load` tries again while there is no list; only with `mayAsk` it opens the token dialog. Every change calls `draw`.
+ * `canCreate`: whether the running factory can create a new one.
+ */
+function offerRepositories(canCreate) {
+  const offer = { state: 'locked', repositories: [], boilerplates: [], canCreate, draw: () => {} };
+  let busy = false;
+  const become = (state, { repositories = [], boilerplates = [] } = {}) => { Object.assign(offer, { state, repositories, boilerplates }); offer.draw(); };
+  offer.load = async (mayAsk = false) => {
+    if (busy || offer.state === 'ready' || !(mayAsk || localStorage.getItem(TOKEN_KEY))) return;
+    busy = true;
+    become('loading');
+    const ask = async (wrong) => {
+      become('locked');
+      const given = mayAsk ? await askToken(wrong) : null;
+      if (given !== null) become('loading');
+      return given;
+    };
+    try {
+      const r = await change('/api/repositories', undefined, { method: 'GET', ask });
+      if (r) become(pickerState(r.status), r.ok ? await r.json() : {});
+    } catch (e) {
+      console.warn(e);
+      become('unreachable');
+    } finally {
+      busy = false;
+    }
+  };
+  offer.load();
+  return offer;
+}
+
+/** Lets a text field choose from one of the offered lists, and with `creates` a new repository. Returns what draws it again after the offer or the text has changed. */
+function pickerOn(input, offer, { picker, creates }) {
+  const list = $(`${input.id}-list`), notice = $(`${input.id}-notice`);
+  let open = false, marked = -1, entries = [], away = false;
+  const draw = () => {
+    const view = pickerView({ ...offer, repositories: offer[picker] }, input.value, creates);
+    entries = view.entries;
+    const html = entries.map((r, i) => `<li id="${list.id}-${i}" role="option" ${r.creates ? 'class="creates"' : ''}><span>${esc(r.name)}</span>${r.creates ? '' : `<small>${r.pushedAt ? day(r.pushedAt) : 'no push yet'}</small>`}</li>`).join('');
+    const visible = open && entries.length > 0;
+    const opens = visible && list.hidden, fresh = opens || list.dataset.html !== html;
+    if (list.dataset.html !== html) list.innerHTML = list.dataset.html = html;
+    list.hidden = !visible;
+    if (fresh) list.scrollTop = 0;
+    // On a phone, the form's buttons would cover a part of it.
+    if (opens) list.scrollIntoView({ block: 'nearest' });
+    [...list.children].forEach((e, i) => e.setAttribute('aria-selected', String(visible && i === marked)));
+    const current = visible ? list.children[marked] : undefined;
+    current?.scrollIntoView({ block: 'nearest' });
+    // A plain text field for screen readers too, when there can be no list.
+    const aria = !creates && !['loading', 'ready'].includes(offer.state) ? {} : { role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': list.id, 'aria-expanded': String(visible), 'aria-activedescendant': current?.id };
+    ['role', 'aria-autocomplete', 'aria-controls', 'aria-expanded', 'aria-activedescendant'].forEach((a) => aria[a] === undefined ? input.removeAttribute(a) : input.setAttribute(a, aria[a]));
+    const says = view.button ? `<button type="button">${esc(view.button)}</button>` : esc(view.notice);
+    if (notice.dataset.html !== says) notice.innerHTML = notice.dataset.html = says;
+  };
+  const show = (now, mark = -1) => { open = now; marked = mark; draw(); };
+  const choose = (i) => {
+    input.value = entries[i].name;
+    // As if typed, for what else listens. That opens the list, so it is closed afterwards.
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    show(false);
+  };
+  input.addEventListener('input', () => show(true));
+  input.addEventListener('click', () => {
+    if (!open) show(true);
+    offer.load();
+  });
+  input.addEventListener('focus', () => {
+    // Not when the window comes back, or while saving: then the form sets the focus, and the list would cover the reason.
+    if (!away && !$('project-save').disabled) {
+      show(true);
+      offer.load();
+    }
+    away = false;
+  });
+  input.addEventListener('blur', () => {
+    // Still the active element when the whole window loses the focus.
+    away = document.activeElement === input;
+    if (!away) show(false);
+  });
+  input.addEventListener('keydown', (e) => {
+    const next = pickerKey(e.key, { open, marked, count: entries.length });
+    if (next.used) e.preventDefault();
+    if (next.chosen) choose(next.marked);
+    else if (next.open !== open || next.marked !== marked) show(next.open, next.marked);
+  });
+  notice.addEventListener('click', (e) => {
+    if (!e.target.closest('button')) return;
+    offer.load(true);
+    // The button goes away. The token dialog gives the focus back to the field, where the list then opens.
+    input.focus();
+  });
+  // Pressing keeps the focus in the field; leaving it would close the list before the click.
+  list.addEventListener('mousedown', (e) => e.preventDefault());
+  list.addEventListener('click', (e) => {
+    const entry = e.target.closest('[role="option"]');
+    if (entry) choose([...list.children].indexOf(entry));
+  });
+  draw();
+  return draw;
+}
+
+/** Records from the microphone until `run.stop` is called, the longest time is over or the microphone is gone. `tick` gets the time since the start. */
+function record(stream, run, tick) {
+  return new Promise((resolve) => {
+    const recorder = new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
+    const parts = [];
+    let longest = false;
+    recorder.ondataavailable = (e) => parts.push(e.data);
+    recorder.onstop = () => {
+      // Not called yet if the microphone is gone.
+      run.stop?.();
+      resolve({ recording: new Blob(parts, { type: recorder.mimeType }), longest });
+    };
+    recorder.start();
+    const start = performance.now();
+    const timer = setInterval(() => {
+      const ms = performance.now() - start;
+      longest = ms >= LONGEST_RECORDING;
+      if (longest) run.stop();
+      else tick(ms);
+    }, 200);
+    run.stop = () => {
+      run.stop = null;
+      clearInterval(timer);
+      if (recorder.state !== 'inactive') recorder.stop();
+      stream.getTracks().forEach((track) => track.stop());
+    };
+    tick(0);
+  });
+}
+
+/** Lets what is said be added to a text area. `changed` is told when a dictation starts and ends. */
+function dictationOn(input, changed) {
+  const button = $(`${input.id}-dictate`), time = $(`${input.id}-time`), status = $(`${input.id}-dictation`);
+  /** The dictation from the press of the button until its text or a reason is shown. It has `stop` only while it records. */
+  let current = null;
+  const draw = (message = '', bad = false) => {
+    const recording = Boolean(current?.stop);
+    button.innerHTML = recording ? '<span aria-hidden="true">■</span> Stop' : '<span aria-hidden="true">🎤</span> Dictate';
+    button.classList.toggle('recording', recording);
+    button.setAttribute('aria-disabled', String(Boolean(current) && !recording));
+    if (!recording) time.textContent = '';
+    status.classList.toggle('bad', bad);
+    status.innerHTML = esc(message).replace(/`([^`]*)`/g, '<code>$1</code>');
+  };
+
+  /** Goes through a dictation. Returns what was said, or the `problem` that ended it; nothing once it is abandoned. */
+  const dictate = async (run) => {
+    // The form may be closed by the time the factory answers.
+    const ask = (wrong) => (run.abandoned ? null : askToken(wrong));
+    // Every reason is found before the owner speaks.
+    const unable = noRecorder({ secure: isSecureContext, able: Boolean(navigator.mediaDevices && window.MediaRecorder), host: location.hostname });
+    if (unable) return { problem: unable };
+    const ready = await change('/api/dictation', undefined, { method: 'GET', ask });
+    if (!ready) return { problem: DICTATION.noToken };
+    if (!ready.ok) return { problem: dictationRefused(ready.status, await ready.text()) };
+    const { missing } = await ready.json();
+    if (missing.length) return { problem: notInstalled(missing) };
+    if (run.abandoned) return {};
+
+    let stream, recorded;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (run.abandoned) return {};
+      const recording = record(stream, run, (ms) => { time.textContent = recordingTime(ms); });
+      draw(DICTATION.recording);
+      recorded = await recording;
+    } catch (e) {
+      return { problem: noMicrophone(e) };
+    } finally {
+      stream?.getTracks().forEach((track) => track.stop());
+    }
+    if (run.abandoned) return {};
+
+    draw(DICTATION.transcribing);
+    const r = await change('/api/dictation', undefined, { body: recorded.recording, ask });
+    if (!r) return { problem: DICTATION.noToken };
+    if (!r.ok) return { problem: dictationRefused(r.status, await r.text()) };
+    const { text } = await r.json();
+    return text ? { said: text, longest: recorded.longest } : { problem: DICTATION.nothing };
+  };
+
+  const start = async () => {
+    const run = current = { abandoned: false, stop: null };
+    changed(true);
+    draw(DICTATION.starting);
+    const { said, longest, problem } = await dictate(run).catch((e) => {
+      console.warn(e);
+      return { problem: DICTATION.unreachable };
+    });
+    if (run.abandoned) return;
+    current = null;
+    changed(false);
+    if (problem) return draw(problem, true);
+    const { text, cursor } = insertSpoken(input.value, input.selectionEnd, said);
+    input.value = text;
+    input.setSelectionRange(cursor, cursor);
+    if (cursor === text.length) input.scrollTop = input.scrollHeight;
+    // As if typed, for what else listens.
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    draw(longest ? DICTATION.longest : DICTATION.added);
+  };
+  button.addEventListener('click', () => {
+    if (current) current.stop?.();
+    // While saving, the form is about to close.
+    else if (!$('project-save').disabled) start();
+  });
+  // Browsers begin at the start, but what is said first continues the text.
+  input.setSelectionRange(input.value.length, input.value.length);
+  draw();
+  return {
+    active: () => current !== null,
+    /** Discards the dictation, because the form is closed. */
+    abandon: () => {
+      if (!current) return;
+      current.abandoned = true;
+      current.stop?.();
+      current = null;
+      changed(false);
+    },
+  };
+}
 
 /** The choice of the workflow, for a new project. A factory process older than this page knows only rewrites. */
 const choiceHtml = (chosen, known) => `<fieldset><legend>Workflow</legend>${Object.entries(WORKFLOWS).map(([id, w]) =>
@@ -955,11 +1336,6 @@ const choiceHtml = (chosen, known) => `<fieldset><legend>Workflow</legend>${Obje
 /** Shows what is wrong next to the fields, and the rest above the buttons. */
 function showProblems(problems) {
   const inputs = formInputs();
-  if (problems.some((p) => p.field === 'confirmDefaultBranch')) {
-    $('confirm-branch').hidden = false;
-    // The agreement names the branch, so it can't count for another one.
-    $('f-confirmDefaultBranch').value = $('f-target.branch').value.trim();
-  }
   inputs.forEach((e) => {
     const found = problems.filter((p) => p.field === e.name);
     e.removeAttribute('aria-invalid');
@@ -968,7 +1344,7 @@ function showProblems(problems) {
     // Reasons mark names like in Markdown, for the terminal.
     $(`${e.id}-problem`).textContent = found.map((p) => p.reason.replace(/`([^`]*)`/g, '“$1”')).map((r) => r[0].toUpperCase() + r.slice(1) + '.').join(' ');
   });
-  const elsewhere = problems.filter((p) => !inputs.some((e) => e.name === p.field)).map((p) => `${p.field} ${p.reason}.`);
+  const elsewhere = problems.filter((p) => !inputs.some((e) => e.name === p.field)).map(problemElsewhere);
   $('project-problem').textContent = [problems.length > elsewhere.length ? 'Not saved: see the marked fields.' : '', ...elsewhere].filter(Boolean).join(' ');
   inputs.find((e) => e.getAttribute('aria-invalid'))?.focus();
 }
@@ -979,53 +1355,96 @@ async function openForm(id) {
   const asked = await fetch('/api/defaults');
   if (asked.status === 404) return alert(RESTART);
   if (!asked.ok) return alert(`Could not open the form: ${await asked.text()}`);
-  const { values: rewrite, goal } = await asked.json();
+  const { values: rewrite, goal, newRepository = false } = await asked.json();
   const defaults = goal ? { rewrite, goal } : { rewrite };
   const r = id ? await fetch(`/api/projects/${id}/config`) : null;
   if (r && !r.ok) return alert(goal ? `Could not open the form: ${await r.text()}` : RESTART);
-  const { values: stored, fixed = [] } = r ? await r.json() : { values: null };
+  const { values: stored, fixed = [], newRepository: isNew = false } = r ? await r.json() : { values: null };
   let workflow = stored?.workflow ?? 'rewrite';
   const dialog = $('project-dialog');
   $('project-title').textContent = id ? `Edit ${id}` : 'Add a project';
   $('project-intro').textContent = id
     ? 'Changes count from the project’s next cycle. A running agent session finishes as it began.'
-    : 'One GitHub repository the factory works on by itself. The project waits until you start it.';
+    : 'One GitHub repository the factory works on by itself. It gets a short ID, written by AI, and waits until you start it.';
   $('project-save').textContent = id ? 'Save' : 'Add project';
   $('project-save').disabled = false;
   $('project-workflow').innerHTML = id ? '' : choiceHtml(workflow, Object.keys(defaults));
+  const offer = !id || (isNew && !fixed.includes('boilerplate')) ? offerRepositories(newRepository) : null;
+  /** How the running factory lets a field be used. When editing, the list for the repository would miss the project's own. */
+  const usable = (f, values) => {
+    const known = Object.hasOwn(values, f.name), isFixed = fixed.includes(f.name);
+    return { known, fixed: isFixed, picker: Boolean(offer && f.picker) && known && !isFixed && !(id && f.picker === 'repositories') };
+  };
+  let dictation = null;
+  /** Asks only for what the repository in the field needs. When editing, it is a new one only while it is still the project's own. */
+  const showNeeded = () => {
+    const values = stored ?? defaults[workflow];
+    const repo = $('f-target.repo').value;
+    const creates = !id && workflow === 'goal' && isNewRepository(repo);
+    const created = creates || (isNew && repo.trim().toLowerCase() === stored['target.repo'].toLowerCase());
+    FORMS[workflow].flatMap((s) => s.fields).filter((f) => f.existing || f.created).forEach((f) => {
+      const input = $(`f-${f.name}`), { known, fixed: isFixed } = usable(f, values);
+      const asked = isAsked(f, { creates, created });
+      input.closest('fieldset > div').hidden = !asked;
+      input.disabled = !asked || !known || isFixed;
+    });
+  };
+  $('project-fields').oninput = showNeeded;
   const fill = (values) => {
-    $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.filter((f) => !(id && f.name === 'id')).map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name))).join('')}</fieldset>`).join('');
+    $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.map((f) => fieldHtml(f, values[f.name] ?? '', usable(f, values))).join('')}</fieldset>`).join('');
     $('project-problem').textContent = '';
-    ['target.repo', 'target.branch'].forEach((name) => $(`f-${name}`).addEventListener('input', () => {
-      if (!$('confirm-branch')) return;
-      $('confirm-branch').hidden = true;
-      $('f-confirmDefaultBranch').checked = false;
-    }));
+    if (offer) {
+      const draws = FORMS[workflow].flatMap((s) => s.fields).filter((f) => usable(f, values).picker).map((f) => pickerOn($(`f-${f.name}`), offer, f));
+      offer.draw = () => draws.forEach((draw) => draw());
+    }
+    const spoken = FORMS[workflow].flatMap((s) => s.fields).find((f) => f.dictate);
+    dictation = spoken ? dictationOn($(`f-${spoken.name}`), (active) => {
+      // The other workflow has no such text area.
+      $('project-workflow').inert = active;
+      if (!active && $('project-problem').textContent === DICTATION.unfinished) $('project-problem').textContent = '';
+    }) : null;
   };
   fill(stored ?? defaults[workflow]);
-  let before = JSON.stringify(formValues());
-  /** What was typed for each workflow, so that looking at the other one loses nothing. */
-  const typed = {};
+  showNeeded();
+  /** Each workflow's form as it was opened, and what was typed there, so that looking at the other one loses nothing. */
+  const opened = { [workflow]: JSON.stringify(entered()) }, typed = {};
   $('project-workflow').onchange = (e) => {
-    const now = formValues();
-    const untouched = JSON.stringify(now) === before;
-    typed[workflow] = now;
+    const now = typed[workflow] = entered();
     workflow = e.target.value;
-    fill({ ...defaults[workflow], ...typed[workflow] });
-    if (untouched) before = JSON.stringify(formValues());
-    // What both have in common moves along.
-    ['id', 'target.repo', 'models.author', 'models.implement', 'models.gate', 'schedule.windowStart', 'schedule.windowEnd'].forEach((name) => { $(`f-${name}`).value = now[name]; });
+    fill(defaults[workflow]);
+    opened[workflow] ??= JSON.stringify(entered());
+    const values = { ...entered(), ...typed[workflow], ...movedAlong(now, typed[workflow] ?? {}) };
+    formInputs().forEach((input) => { input.value = values[input.name]; });
+    offer?.draw();
+    showNeeded();
   };
-  const mayClose = () => JSON.stringify(formValues()) === before || confirm('Discard what you entered?');
-  dialog.oncancel = (e) => { if (e.target === dialog && !mayClose()) e.preventDefault(); };
+  /** While a new project is added, the form can be neither changed nor closed: closing it would suggest that nothing is saved. */
+  const lock = (on) => {
+    ['project-workflow', 'project-fields'].forEach((part) => { $(part).inert = on; });
+    $('project-cancel').disabled = on;
+    // A second Escape would close it whatever `oncancel` says.
+    if (on) dialog.setAttribute('closedby', 'none');
+    else dialog.removeAttribute('closedby');
+    $('project-progress').textContent = on ? 'Checking the project and generating its ID…' : '';
+  };
+  const untouched = () => Object.entries({ ...typed, [workflow]: entered() }).every(([w, values]) => JSON.stringify(values) === opened[w]);
+  const mayClose = () => (untouched() && !dictation?.active()) || confirm('Discard what you entered?');
+  dialog.oncancel = (e) => { if (e.target === dialog && ($('project-cancel').disabled || !mayClose())) e.preventDefault(); };
   $('project-cancel').onclick = () => { if (mayClose()) dialog.close(); };
+  dialog.onclose = () => dictation?.abandon();
   $('project-form').onsubmit = async (e) => {
     e.preventDefault();
     if ($('project-save').disabled) return;
+    if (dictation?.active()) {
+      $('project-problem').textContent = DICTATION.unfinished;
+      return;
+    }
     $('project-save').disabled = true;
     $('project-problem').textContent = '';
+    if (!id) lock(true);
     try {
-      const saved = await change(id ? `/api/projects/${id}/config` : '/api/projects', id ? formValues() : { workflow, ...formValues() });
+      // Unlocked before anything is shown, because a locked field can't get the focus.
+      const saved = await change(id ? `/api/projects/${id}/config` : '/api/projects', id ? formValues() : { workflow, ...sentValues(workflow, formValues()) }).finally(() => lock(false));
       if (!saved) $('project-problem').textContent = 'No access token given; nothing was saved.';
       else if (saved.status === 422) showProblems((await saved.json()).problems);
       else if (!saved.ok) $('project-problem').textContent = `Not saved: ${await saved.text()}`;
@@ -1039,9 +1458,13 @@ async function openForm(id) {
       $('project-problem').textContent = `Not saved: the factory can't be reached (${error.message}).`;
     } finally {
       $('project-save').disabled = false;
+      // The lock took the focus away. From here, Enter tries again.
+      if (!id && dialog.open && !dialog.contains(document.activeElement)) $('project-save').focus();
     }
   };
   dialog.showModal();
+  // The focus scrolls to the cursor, but a long goal is read from its start.
+  formInputs().forEach((e) => { e.scrollTop = 0; });
 }
 document.addEventListener('click', (e) => {
   const add = e.target.closest('[data-add-project]');

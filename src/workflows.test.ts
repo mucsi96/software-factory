@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Config, PrKind } from './config.ts';
+import type { Config, GoalConfig, PrKind } from './config.ts';
 import { pipelineOf } from './pipeline.ts';
 import { nextItemId } from './backlog.ts';
 import { prKind } from './pr.ts';
@@ -184,6 +184,25 @@ Object.entries(goalStates).forEach(([state, { files, next: expected, says = [] }
   }),
 );
 
+test('goal: with a boilerplate the first stage takes it over, once, and leaves an OpenSpec configuration', () => {
+  const workflow = goalWorkflow('film-search', 'team/rules');
+  const created = { 'README.md': 'x', '.github/workflows/check.yml': 'x' };
+  assert.equal(nextStage(GOAL, tree(created))?.stage.id, 'roadmap');
+  const next = nextStage(workflow, tree(created));
+  assert.deepEqual([next?.stage.id, next?.stage.kind, next?.pr], ['boilerplate', 'boilerplate', 'factory-bootstrap - boilerplate']);
+  assert.match(next?.prompt ?? '', /the agent instructions and the tech stack of the boilerplate `team\/rules`.*`\.factory\/template\/`.*"A boilerplate" of the `goal-delivery` skill.*titled `factory-bootstrap - boilerplate`/);
+  assert.equal(kindOf(workflow, 'factory-bootstrap - boilerplate'), 'boilerplate');
+  assert.equal(kindOf(GOAL, 'factory-bootstrap - boilerplate'), null);
+  // Whatever else was taken over; the items still begin with the first ID.
+  ['openspec/config.yaml', 'openspec/config.yml'].forEach((file) => {
+    const roadmap = nextStage(workflow, tree({ ...created, [file]: 'x' }));
+    assert.equal(roadmap?.stage.id, 'roadmap');
+    assert.match(roadmap?.prompt ?? '', /from F01 on/);
+    assert.doesNotMatch(roadmap?.prompt ?? '', /no OpenSpec configuration/);
+  });
+  assert.equal(nextStage(workflow, tree({ ...created, 'AGENTS.md': 'x', '.agents/skills/testing/SKILL.md': 'x' }))?.stage.id, 'boilerplate');
+});
+
 test('item IDs continue after every list and change of the repository', () => {
   assert.equal(nextItemId(tree({})), 'F01');
   assert.equal(nextItemId(tree(earlier)), 'F08');
@@ -214,6 +233,20 @@ test('goal: every session and gate gets the goal, the work branch, and that the 
   const rewrite = { workflow: 'rewrite', target: { repo: 'o/r', branch: 'rewrite' } } as Config;
   assert.match(sessionRules(rewrite), /^All work happens on the branch `rewrite`\. .* any other branch\.$/);
   assert.deepEqual(gateRules(rewrite), []);
+});
+
+test('goal: only in a repository that the factory created are sessions and gates told that it began without an application', () => {
+  const goal = { id: 'film-search', workflow: 'goal', target: { repo: 'o/film-search', branch: 'factory/film-search' }, goal: 'Find films.', baseBranch: 'main' } as GoalConfig;
+  const paragraph = /\n\nThe factory created this repository for the project, so it began without an application\. The section "A new repository" of the `goal-delivery` skill applies too\.(\n\n|$)/;
+  const told = (config: Config): string[] => [sessionRules(config), gateRules(config).join('\n')];
+  told({ ...goal, newRepository: true }).forEach((rules) => assert.match(rules, paragraph));
+  told({ ...goal, newRepository: true }).forEach((rules) => assert.doesNotMatch(rules, /boilerplate/));
+  told({ ...goal, newRepository: true, boilerplate: 'team/rules' }).forEach((rules) => {
+    assert.match(rules, paragraph);
+    assert.match(rules, /\n\nIts skills, OpenSpec workflow and agent instructions are taken over from the boilerplate `team\/rules`, and its tech stack is taken over too, if it has an application and the goal names no other stack\. Once they are in this repository, follow them\. The section "A boilerplate" of the `goal-delivery` skill applies too\.(\n\n|$)/);
+  });
+  const rewrite = { workflow: 'rewrite', target: { repo: 'o/r', branch: 'rewrite' } } as Config;
+  [goal, rewrite].flatMap(told).forEach((rules) => assert.doesNotMatch(rules, /created this repository|A new repository/));
 });
 
 test('progress is read from the pushed branch, with the bootstrap stages and the list of the workflow', () => {

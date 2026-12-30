@@ -3,11 +3,11 @@ import { dirname, join, resolve } from 'node:path';
 import type { Price } from './costs.ts';
 
 /**
- * scaffold and inventory (rewrite) and roadmap (goal) are the bootstrap PRs; requirements (proposal
+ * scaffold and inventory (rewrite), boilerplate and roadmap (goal) are the bootstrap PRs; requirements (proposal
  * and specs, rewrite only), plan (design and tasks; all planning artifacts for a goal), step and
  * archive are the PRs of each item.
  */
-export type PrKind = 'scaffold' | 'inventory' | 'roadmap' | 'requirements' | 'plan' | 'step' | 'archive';
+export type PrKind = 'scaffold' | 'inventory' | 'boilerplate' | 'roadmap' | 'requirements' | 'plan' | 'step' | 'archive';
 
 type RepoRef = { repo: string; ref: string };
 
@@ -32,10 +32,9 @@ type SharedConfig = {
     maxFixAttempts: number;
     maxAgentRetries: number;
   };
-  schedule: { windowStart: string; windowEnd: string } | null;
   /**
    * Checkpoints after which the factory stops and waits for `resume` (dashboard button or CLI):
-   * a bootstrap stage (`scaffold`, `inventory`; `roadmap` for a goal) or an item ID (paused after that item is archived).
+   * a bootstrap stage (`scaffold`, `inventory`; `boilerplate`, `roadmap` for a goal) or an item ID (paused after that item is archived).
    */
   pauseAfter?: string[];
   ci: { timeoutMinutes: number; pollSeconds: number; noChecksGraceMinutes: number };
@@ -57,6 +56,10 @@ export type GoalConfig = SharedConfig & {
   workflow: 'goal';
   goal: string;
   baseBranch: string;
+  /** The factory creates `target.repo` at the first start. It stays after that. */
+  newRepository?: true;
+  /** The repository (`owner/name`) whose skills, OpenSpec workflow and agent instructions the new one takes over. Only with `newRepository`. */
+  boilerplate?: string;
 };
 
 export type Config = RewriteConfig | GoalConfig;
@@ -109,6 +112,7 @@ export type Paths = {
   legacy: string;
   /** Where the legacy checkout is kept while legacy-blind sessions run (outside the target). */
   legacySealed: string;
+  /** The clone of a rewrite's template, or of a goal's boilerplate until that is taken over. */
   template: string;
   out: string;
   logs: string;
@@ -121,8 +125,9 @@ export type Paths = {
 };
 
 export const loadFactory = (file: string): Factory => {
-  const { workDir, maxParallelSessions = 2, minFreeDiskGb = 10, name: _name, product, legacy, template, target, ...defaults } = JSON.parse(readFileSync(file, 'utf8')) as SharedDefaults &
-    FormerProject & { workDir: string; maxParallelSessions?: number; minFreeDiskGb?: number; name?: string };
+  // `name` and `schedule` are settings of earlier versions.
+  const { workDir, maxParallelSessions = 2, minFreeDiskGb = 10, name: _name, schedule: _schedule, product, legacy, template, target, ...defaults } = JSON.parse(readFileSync(file, 'utf8')) as SharedDefaults &
+    FormerProject & { workDir: string; maxParallelSessions?: number; minFreeDiskGb?: number; name?: string; schedule?: unknown };
   // With less than one, every session would wait forever.
   if (!Number.isInteger(maxParallelSessions) || maxParallelSessions < 1) {
     throw new Error(`maxParallelSessions in ${file} must be a whole number of at least 1.`);

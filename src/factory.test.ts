@@ -74,6 +74,7 @@ test('reads tasks in order with their done state', () => {
 test('classifies only factory pull requests', () => {
   assert.equal(prKind('factory-bootstrap - scaffold'), 'scaffold');
   assert.equal(prKind('factory-bootstrap - inventory'), 'inventory');
+  assert.equal(prKind('factory-bootstrap - boilerplate'), 'boilerplate');
   assert.equal(prKind('factory-bootstrap - roadmap'), 'roadmap');
   assert.equal(prKind('f02-card-review-grading - requirements'), 'requirements');
   assert.equal(prKind('f02-card-review-grading - plan'), 'plan');
@@ -231,6 +232,31 @@ test('holds: a manual pause first, then the first reached checkpoint that was no
   assert.equal(resume({} as Config, p), 'pause');
   assert.equal(currentHold({} as Config, p, null), null);
   assert.deepEqual(readCheckpoints(p).resumed, { scaffold: 'x' });
+});
+
+test("the checkpoint after the roadmap says that the stack can be changed only in the factory's new repository", () => {
+  const p = { checkpoints: join(mkdtempSync(join(tmpdir(), 'factory-hold-')), 'checkpoints.json') } as Paths;
+  const goal = { id: 'film-search', workflow: 'goal', pauseAfter: ['roadmap'] } as Config;
+  const progress: Progress = { bootstrap: [{ id: 'roadmap', done: true }], items: [], current: null };
+  const message = 'Checkpoint after the roadmap: the items (openspec/roadmaps/film-search.md) are on the work branch. Reorder, change or skip them ([-]) there now.';
+  assert.deepEqual(currentHold(goal, p, progress), { id: 'roadmap', reason: message });
+  assert.deepEqual(currentHold({ ...goal, newRepository: true } as Config, p, progress), {
+    id: 'roadmap',
+    reason: `${message} A stack that the roadmap names (\`Stack:\`) can be changed there too.`,
+  });
+});
+
+test('the checkpoint after the boilerplate says what can be adjusted now, and comes before the one after the roadmap', () => {
+  const p = { checkpoints: join(mkdtempSync(join(tmpdir(), 'factory-hold-')), 'checkpoints.json') } as Paths;
+  const goal = { id: 'film-search', workflow: 'goal', newRepository: true, boilerplate: 'team/rules', pauseAfter: ['boilerplate', 'roadmap'] } as Config;
+  const progress = (boilerplate: boolean, roadmap: boolean): Progress => ({ bootstrap: [{ id: 'boilerplate', done: boilerplate }, { id: 'roadmap', done: roadmap }], items: [], current: null });
+  assert.equal(currentHold(goal, p, progress(false, false)), null);
+  assert.deepEqual(currentHold(goal, p, progress(true, false)), {
+    id: 'boilerplate',
+    reason: 'Checkpoint after the boilerplate: the skills, the agent instructions, openspec/config.yaml and, if there is one, the application taken over from team/rules are on the work branch. Adjust them there now.',
+  });
+  writeFileSync(p.checkpoints, JSON.stringify({ resumed: { boilerplate: 'x' } }));
+  assert.deepEqual([currentHold(goal, p, progress(true, false)), currentHold(goal, p, progress(true, true))?.id], [null, 'roadmap']);
 });
 
 test('the legacy checkout is in the workspace only while legacy-aware sessions run', () => {

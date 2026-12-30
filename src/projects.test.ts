@@ -21,7 +21,6 @@ const defaults = {
   models: { author: 'm/opus', implement: 'm/opus', gate: 'm/opus' },
   opencode: { archiveSessions: true },
   budget: { sessionTimeoutMinutes: 90, maxFixAttempts: 3, maxAgentRetries: 2, blockedPollMinutes: 5, errorRetryMinutes: 60, pauseAtQuota: { five_hour: 0.95, seven_day: 0.9 } },
-  schedule: null,
   pauseAfter: { rewrite: ['scaffold'], goal: ['roadmap'] },
   ci: { timeoutMinutes: 75, pollSeconds: 30, noChecksGraceMinutes: 5 },
   gates: { rewrite: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] }, goal: { roadmap: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] } },
@@ -94,7 +93,7 @@ test('a project gets the shared defaults, and overrides them key by key', () => 
   const plain = loadProject(factory, 'plain').config;
   assert.deepEqual(plain, { id: 'plain', ...defaults, gates: defaults.gates.rewrite, pauseAfter: ['scaffold'], ...rewrite });
 
-  saveProject(factory, 'film-search', { ...goal, budget: { maxFixAttempts: 1, pauseAtQuota: { seven_day: 0.5 } }, pauseAfter: [], schedule: { windowStart: '22:00', windowEnd: '07:00' } });
+  saveProject(factory, 'film-search', { ...goal, budget: { maxFixAttempts: 1, pauseAtQuota: { seven_day: 0.5 } }, pauseAfter: [] });
   const { config } = loadProject(factory, 'film-search');
   assert.deepEqual(config.budget, { ...defaults.budget, maxFixAttempts: 1, pauseAtQuota: { five_hour: 0.95, seven_day: 0.5 } });
   assert.deepEqual(config.pauseAfter, []);
@@ -103,11 +102,23 @@ test('a project gets the shared defaults, and overrides them key by key', () => 
   saveProject(factory, 'film-search', { ...goal, gates: { step: ['ci'] } });
   assert.deepEqual(loadProject(factory, 'film-search').config.gates, { ...defaults.gates.goal, step: ['ci'] });
   assert.deepEqual(loadProject(factory, 'film-search').config.pauseAfter, ['roadmap']);
-  assert.deepEqual(config.schedule, { windowStart: '22:00', windowEnd: '07:00' });
   assert.deepEqual(config.models, defaults.models);
   // The rewrite still described in factory.json is no default for other projects.
   assert.equal('product' in config || 'legacy' in config || 'template' in config || 'name' in config, false);
   assert.deepEqual(projectIds(factory), ['film-search', 'plain']);
+});
+
+test('a schedule of an earlier version has no effect, whatever it contains', () => {
+  const night = { windowStart: '22:00', windowEnd: '07:00' };
+  const { factory } = factoryIn({ ...former, schedule: night });
+  assert.deepEqual(factory.defaults, defaults);
+
+  saveProject(factory, 'film-search', goal);
+  const { config } = loadProject(factory, 'film-search');
+  for (const schedule of [night, { windowStart: '25:00' }, null, 'at night']) {
+    writeFileSync(join(factory.projects, 'film-search/project.json'), JSON.stringify({ ...goal, schedule }));
+    assert.deepEqual(loadProject(factory, 'film-search').config, config, JSON.stringify(schedule));
+  }
 });
 
 test('every invalid field of a project is rejected by name', () => {
@@ -136,6 +147,20 @@ test('every invalid field of a project is rejected by name', () => {
   assert.deepEqual(rejected({ workflow: 'goal', goal: ' ' }), ['target.repo', 'target.branch', 'goal', 'baseBranch']);
   assert.deepEqual(rejected({ ...rewrite, legacy: { ...former.legacy, repo: '/tmp/x' }, template: { ...former.template, repo: 'x' } }), ['legacy.repo', 'template.repo']);
   assert.deepEqual(rejected({ ...goal, legacy: former.legacy, bugdet: {} }), ['legacy', 'bugdet']);
+  // Only a goal can have its repository created, which then starts with `main`.
+  assert.deepEqual(rejected({ ...goal, newRepository: true }), []);
+  [false, 'true', null, {}].forEach((newRepository) => assert.deepEqual(rejected({ ...goal, newRepository }), ['newRepository'], String(newRepository)));
+  assert.deepEqual(rejected({ ...rewrite, newRepository: true }), ['newRepository']);
+  assert.deepEqual(rejected({ ...goal, newRepository: true, baseBranch: 'develop' }), ['baseBranch']);
+  assert.deepEqual(rejected({ ...goal, newRepository: true, baseBranch: '-f' }), ['baseBranch']);
+  // Only a new repository can take over a boilerplate.
+  const fresh = { ...goal, newRepository: true };
+  assert.deepEqual(rejected({ ...fresh, boilerplate: 'team/rules' }), []);
+  ['', ' ', 'rules', '/home/me/rules', 'https://github.com/team/rules', '--upload-pack=x/y', null, 7, {}].forEach((boilerplate) => assert.deepEqual(rejected({ ...fresh, boilerplate }), ['boilerplate'], String(boilerplate)));
+  assert.deepEqual(rejected({ ...goal, boilerplate: 'team/rules' }), ['boilerplate']);
+  assert.deepEqual(rejected({ ...rewrite, boilerplate: 'team/rules' }), ['boilerplate']);
+  assert.deepEqual(rejected({ ...fresh, boilerplate: 'team/rules', pauseAfter: ['boilerplate', 'roadmap', 'F01'] }), []);
+  assert.deepEqual(rejected({ ...rewrite, pauseAfter: ['boilerplate'] }), ['pauseAfter']);
   // A checkpoint of the other workflow would never be reached.
   assert.deepEqual(rejected({ ...goal, pauseAfter: ['roadmap', 'F01'] }), []);
   assert.deepEqual(rejected({ ...goal, pauseAfter: ['scaffold'] }), ['pauseAfter']);

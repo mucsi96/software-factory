@@ -1,5 +1,5 @@
 import { FACTORY_MARKER } from './comments.ts';
-import { must, run, sleep } from './sh.ts';
+import { must, mustAsync, run, sleep } from './sh.ts';
 
 export type Pr = {
   number: number;
@@ -57,11 +57,25 @@ const lookUp = (path: string, cwd: string, options: readonly string[] = []): str
   throw new Error(`GitHub can't be asked about ${path}: ${(r.stderr || r.stdout).trim()}`);
 };
 
+/** The name of the factory's GitHub login. */
+export const login = (cwd: string): string => {
+  const found = lookUp('user', cwd);
+  if (found === null) throw new Error("GitHub doesn't know the factory's login");
+  return (JSON.parse(found) as { login: string }).login;
+};
+
 export type RepoInfo = { full_name: string; default_branch: string; archived: boolean; permissions?: { push: boolean } };
 
 export const repoInfo = (repo: string, cwd: string): RepoInfo | null => {
   const found = lookUp(`repos/${repo}`, cwd);
   return found === null ? null : (JSON.parse(found) as RepoInfo);
+};
+
+/** Every repository the factory's login has access to, latest push first. Asked without blocking, because it takes seconds. */
+export const ownRepos = async (cwd: string): Promise<(RepoInfo & { pushed_at: string | null })[]> => {
+  const found = JSON.parse(await mustAsync('gh', ['api', 'user/repos?sort=pushed&direction=desc&per_page=100', '--paginate'], cwd)) as (RepoInfo & { pushed_at: string | null })[];
+  // A push between two pages moves the repositories, so one can come twice or in the wrong place.
+  return [...new Map(found.map((r) => [r.full_name, r])).values()].sort((a, b) => Date.parse(b.pushed_at ?? '1970-01-01') - Date.parse(a.pushed_at ?? '1970-01-01'));
 };
 
 export const hasBranch = (repo: string, branch: string, cwd: string): boolean => lookUp(`repos/${repo}/git/ref/heads/${branch}`, cwd) !== null;
@@ -75,6 +89,10 @@ export const fileOn = (repo: string, branch: string, file: string, cwd: string):
   const found = lookUp(`repos/${repo}/contents/${file}?ref=${encodeURIComponent(branch)}`, cwd);
   return found === null ? null : Buffer.from((JSON.parse(found) as { content: string }).content, 'base64').toString('utf8');
 };
+
+/** The names in a directory on a branch; none if it isn't there. */
+export const namesIn = (repo: string, branch: string, directory: string, cwd: string): string[] =>
+  (JSON.parse(lookUp(`repos/${repo}/contents/${directory}?ref=${encodeURIComponent(branch)}`, cwd) ?? '[]') as { name: string }[]).map(({ name }) => name);
 
 export type Check = { name: string; bucket: 'pass' | 'fail' | 'pending' | 'skipping' | 'cancel'; link?: string };
 

@@ -6,18 +6,19 @@ import { bottlenecksOf } from './bottlenecks.ts';
 import type { Config, Factory, Paths } from './config.ts';
 import type { CostEntry } from './costs.ts';
 import { groupCosts, lastReadings, measureSession, readLedger, sumQuota } from './costs.ts';
+import { missingForDictation, transcribe } from './dictation.ts';
 import type { Check } from './github.ts';
-import { openPrs, prChecks } from './github.ts';
+import { openPrs, ownRepos, prChecks } from './github.ts';
 import { pipelineOf } from './pipeline.ts';
 import { parseEvent } from './opencode.ts';
 import type { Summary } from './overview.ts';
 import { WORK_EVENTS, overviewOf, phaseOf, summaryOf } from './overview.ts';
 import { lockedPid, readJournal, readProgress } from './progress.ts';
-import type { Problem } from './projects.ts';
-import { loadProject, projectIds } from './projects.ts';
+import { loadProject, projectIds, projectOfRepo } from './projects.ts';
+import { isToBeCreated } from './repository.ts';
 import { loadState } from './state.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
-import type { Values } from './editor.ts';
+import type { Saved, Values } from './editor.ts';
 import { addProject, editProject, editorOf, newValues } from './editor.ts';
 import { removalPlan, removeProject } from './remove.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
@@ -101,20 +102,28 @@ const NOT_FOUND = text(404, 'Not found');
 const NEEDS_TOKEN = new Set(['reset', 'config', 'remove']);
 
 const MAX_BODY = 64 * 1024;
+/** The longest recording the page makes, 3 minutes, is smaller at any usual bit rate. */
+const MAX_RECORDING = 16 * 1024 * 1024;
 
-/** The form's values in a request, or the reply to a request that has none. */
-const readValues = async (req: IncomingMessage): Promise<Values | Reply> => {
+/** The body of a request, or null if it has more than `limit` bytes. */
+const readBody = async (req: IncomingMessage, limit: number): Promise<Buffer | null> => {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length;
     // The rest is still read, because the browser takes the answer only after it has sent everything.
-    if (size <= MAX_BODY) chunks.push(chunk);
+    if (size <= limit) chunks.push(chunk);
   }
-  if (size > MAX_BODY) return text(413, 'Too long');
+  return size > limit ? null : Buffer.concat(chunks);
+};
+
+/** The form's values in a request, or the reply to a request that has none. */
+const readValues = async (req: IncomingMessage): Promise<Values | Reply> => {
+  const body = await readBody(req, MAX_BODY);
+  if (!body) return text(413, 'Too long');
   const invalid = text(400, 'The request must be a JSON object of texts.');
   try {
-    const values: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const values: unknown = JSON.parse(body.toString('utf8'));
     const usable = typeof values === 'object' && values !== null && !Array.isArray(values) && Object.values(values).every((v) => typeof v === 'string');
     return usable ? (values as Values) : invalid;
   } catch {
@@ -125,7 +134,7 @@ const readValues = async (req: IncomingMessage): Promise<Values | Reply> => {
 const isReply = (v: Values | Reply): v is Reply => typeof v.status === 'number';
 
 /** Problems with single fields, which the form shows next to them. */
-const verdict = (id: string, problems: Problem[]): Reply => (problems.length ? { ...json({ problems }), status: 422 } : json({ id }));
+const verdict = ({ id, problems }: Saved): Reply => (problems.length ? { ...json({ problems }), status: 422 } : json({ id }));
 
 /** Answers the requests below /api/projects/<id>/. */
 type Answer = (method: string | undefined, action: string, query: URLSearchParams) => Reply;
@@ -159,7 +168,10 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
     const ledger = readLedger(paths.costs);
     const finished = new Set(ledger.map((e) => e.sessionID));
     const journal = readJournal(paths, 300);
-    const { blocked, final = null } = loadState(paths.state);
+    const stored = loadState(paths.state);
+    const { blocked, final = null } = stored;
+    /** Null while the factory still has to create the repository. */
+    const repoUrl = config.workflow === 'goal' && isToBeCreated(config, stored) ? null : `https://github.com/${config.target.repo}`;
     const pid = worked ? lockedPid(paths) : null;
     const hold = currentHold(config, paths, progress());
     const newest = logFiles(paths).at(-1);
@@ -170,11 +182,11 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
     // The log of a session that was killed looks unfinished, but a project in the queue or in a pause runs none.
     const activeRunning = unfinished && !pipeline.queuedSince && phase.phase !== 'paused';
     const agent = activeRunning && newest ? agentOf(newest) : null;
-    return { config, ledger, journal, blocked, final, pid, hold, newest, newestSession, activeRunning, agent, pipeline, phase, progress: progress() };
+    return { config, ledger, journal, blocked, final, repoUrl, pid, hold, newest, newestSession, activeRunning, agent, pipeline, phase, progress: progress() };
   };
 
   const state = () => {
-    const { ledger, journal, blocked, final, pid, hold, newest, newestSession, activeRunning, pipeline, phase } = look();
+    const { ledger, journal, blocked, final, repoUrl, pid, hold, newest, newestSession, activeRunning, pipeline, phase } = look();
     const context = [...journal].reverse().find((e) => WORK_EVENTS.has(e.event)) ?? null;
     const ciGate = pipeline.gates.find((g) => g.id === 'ci');
     // CI is looked up only while the PR is at the gates: that's when the factory waits for it.
@@ -185,6 +197,7 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
         workflow: config.workflow,
         stages: { bootstrap: workflow.bootstrap.map(slimStage), item: workflow.item.map(slimStage) },
         repo: config.target.repo,
+        repoUrl,
         branch: config.target.branch,
         legacy: config.workflow === 'rewrite' ? config.legacy.ref : null,
         pid,
@@ -193,6 +206,7 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
         hold,
         final: phase.phase === 'done' ? final : null,
         base: config.workflow === 'goal' ? config.baseBranch : null,
+        boilerplate: config.workflow === 'goal' ? (config.boilerplate ?? null) : null,
         maxFixAttempts: config.budget.maxFixAttempts,
         blockedPollMinutes: config.budget.blockedPollMinutes,
         errorRetryMinutes: config.budget.errorRetryMinutes,
@@ -312,23 +326,23 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
     }
   };
 
-  /** Why a request may not change anything, if it may not. */
+  /** Why a request isn't answered, if it may not change anything or needs the token. */
   const refusal = (req: IncomingMessage, needsToken: boolean): Reply | null => {
     // A custom header can't be sent cross-origin without a preflight this server never answers,
     // so other websites open in the browser can't change anything.
     if (req.headers['x-factory'] !== '1') return text(403, 'Forbidden');
     return needsToken && !isToken(req.headers['x-factory-token'], token)
-      ? text(401, 'This change needs the access token that the factory prints in its terminal when it starts.')
+      ? text(401, 'This needs the access token that the factory prints in its terminal when it starts.')
       : null;
   };
 
   /** Saves the form's values with `save`, which returns what is wrong with them. */
-  const configure = async (req: IncomingMessage, save: (values: Values) => { id: string; problems: Problem[] }): Promise<Reply> => {
+  const configure = async (req: IncomingMessage, save: (values: Values) => Saved | Promise<Saved>): Promise<Reply> => {
     const values = await readValues(req);
     if (isReply(values)) return values;
-    const { id, problems } = save(values);
+    const { id, problems } = await save(values);
     if (!problems.length) console.log(`[${id}] configuration saved from the dashboard`);
-    return verdict(id, problems);
+    return verdict({ id, problems });
   };
 
   const remove = async (id: string, confirm: string): Promise<Reply> => {
@@ -339,12 +353,39 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
     return json(removal);
   };
 
+  /** The repositories a new project can use, and those that can be the boilerplate of a new one: all, because it is only read. Latest push first. */
+  const repositories = async (): Promise<Reply> => {
+    try {
+      const all = await ownRepos(factory.dir);
+      const usable = all.filter((r) => r.permissions?.push && !r.archived && !projectOfRepo(factory, r.full_name, ''));
+      const entries = (repos: typeof all) => repos.map((r) => ({ name: r.full_name, pushedAt: r.pushed_at }));
+      return json({ repositories: entries(usable), boilerplates: entries(all) });
+    } catch (e) {
+      // The details contain paths and nothing the owner needs in the form.
+      console.warn(`[ui] ${e instanceof Error ? e.message : String(e)}`);
+      return text(500, "GitHub can't be asked for the repositories.");
+    }
+  };
+
+  /** What was said in the recording that a request sends. */
+  const dictate = async (req: IncomingMessage): Promise<Reply> => {
+    const recording = await readBody(req, MAX_RECORDING);
+    if (!recording) return text(413, 'The recording is too long.');
+    const transcription = await transcribe(factory, recording);
+    return 'failed' in transcription ? text(500, transcription.failed) : json(transcription);
+  };
+
   const answer = (req: IncomingMessage): Reply | Promise<Reply> => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/') return { status: 200, type: 'text/html; charset=utf-8', body: readFileSync(join(factory.dir, 'ui/index.html'), 'utf8') };
-    if (url.pathname === '/api/defaults') return json({ values: newValues(factory, 'rewrite'), goal: newValues(factory, 'goal') });
+    if (url.pathname === '/api/defaults') return json({ values: newValues(factory, 'rewrite'), goal: newValues(factory, 'goal'), newRepository: true });
+    // Needs the token although it changes nothing, because it names private repositories.
+    if (url.pathname === '/api/repositories') return refusal(req, true) ?? repositories();
+    if (url.pathname === '/api/dictation') {
+      return refusal(req, true) ?? (req.method === 'POST' ? dictate(req) : missingForDictation(factory).then((missing) => json({ missing })));
+    }
     if (url.pathname === '/api/projects' && req.method === 'POST') {
-      return refusal(req, true) ?? configure(req, (values) => ({ id: (values.id ?? '').trim(), problems: addProject(factory, values) }));
+      return refusal(req, true) ?? configure(req, (values) => addProject(factory, values));
     }
     if (url.pathname === '/api/projects') return json(overviewOf(projectIds(factory).map(overviewEntry), runningTime(factoryRuntime(factory), lockedPid(factory))));
     const [, id, action] = /^\/api\/projects\/([^/]+)\/([^/]+)$/.exec(url.pathname) ?? [];

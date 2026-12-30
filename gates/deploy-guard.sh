@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gate: nothing the factory merges may deploy. Any workflow that can reach Azure, Kubernetes or
 # production storage must be switched off by the repository variable DEPLOY_ENABLED, which only the
-# owner sets, at cutover.
+# owner sets, when the factory's work is done.
 # Usage: deploy-guard.sh <target-repo> <base-ref>
 set -euo pipefail
 target="$1"
@@ -21,7 +21,7 @@ done
 repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
 if [ "$(gh variable get DEPLOY_ENABLED --repo "$repo" 2>/dev/null || true)" = "true" ]; then
   echo "FAIL: DEPLOY_ENABLED is true on $repo. The factory never merges into a repository that deploys;"
-  echo "      the migration is in cutover, so stop the factory."
+  echo "      unset the variable until its work here is done, or stop the factory."
   fail=1
 fi
 

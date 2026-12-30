@@ -25,7 +25,6 @@
       "seven_day": 0.9
     }
   },
-  "schedule": null,
   "pauseAfter": {
     "rewrite": [
       "scaffold"
@@ -83,6 +82,14 @@
       ]
     },
     "goal": {
+      "boilerplate": [
+        "ci",
+        "openspec-validate",
+        "deploy-guard",
+        "plan",
+        "acceptance",
+        "comments"
+      ],
       "roadmap": [
         "ci",
         "plan",

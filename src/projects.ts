@@ -10,7 +10,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 type Check = (value: string) => string | null;
 
 // IDs, repositories and refs become paths and command arguments, so they are held to strict patterns.
-const isId: Check = (v) => (/^[a-z0-9]+(-[a-z0-9]+)*$/.test(v) ? null : 'must be lowercase kebab-case, like `film-search`');
+export const isId: Check = (v) => (/^[a-z0-9]+(-[a-z0-9]+)*$/.test(v) ? null : 'must be lowercase kebab-case, like `film-search`');
 
 const isRepo: Check = (v) =>
   /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(v) && !/\/\.{1,2}$|\.git$/.test(v) ? null : 'must be a GitHub repository in the format `owner/name`';
@@ -37,37 +37,48 @@ const FIELDS: Record<Config['workflow'], Record<string, Check>> = {
   goal: { 'target.repo': isRepo, 'target.branch': isRef, goal: isText, baseBranch: isRef },
 };
 
-const OVERRIDES = ['models', 'pricing', 'quota', 'opencode', 'budget', 'schedule', 'pauseAfter', 'ci', 'gates'];
+const OVERRIDES = ['models', 'pricing', 'quota', 'opencode', 'budget', 'pauseAfter', 'ci', 'gates'];
 
 const valueAt = (value: unknown, field: string): unknown =>
   field.split('.').reduce<unknown>((v, key) => (isObject(v) && Object.hasOwn(v, key) ? v[key] : undefined), value);
 
 const isModel: Check = (v) => (/^[^\s-]\S*\/\S+$/.test(v) ? null : 'must be a model in the format `provider/model`, like `claude-agent/opus`');
 
-const isTime: Check = (v) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(v) ? null : 'must be a time like `22:00`');
-
 /** The checkpoints a project can name besides its items: the bootstrap stages of its workflow. */
-const CHECKPOINTS: Record<Config['workflow'], string[]> = { rewrite: ['scaffold', 'inventory'], goal: ['roadmap'] };
+const CHECKPOINTS: Record<Config['workflow'], string[]> = { rewrite: ['scaffold', 'inventory'], goal: ['boilerplate', 'roadmap'] };
 
 /** Problems of the settings that can be changed on the dashboard and would otherwise fail only in a session. */
 const overrideProblems = (project: Record<string, unknown>, workflow: Config['workflow']): Problem[] => {
-  const { models, schedule, pauseAfter } = project;
-  const checked = (parent: string, keys: string[], check: Check, required: boolean): Problem[] =>
+  const { models, pauseAfter } = project;
+  const checked = (parent: string, keys: string[], check: Check): Problem[] =>
     keys.flatMap((key) => {
       const value = valueAt(project, `${parent}.${key}`);
-      if (!required && (value === undefined || value === null)) return [];
+      if (value === undefined || value === null) return [];
       const reason = typeof value !== 'string' || !value ? 'is missing' : check(value);
       return reason ? [{ field: `${parent}.${key}`, reason }] : [];
     });
-  const window = isObject(schedule) ? checked('schedule', ['windowStart', 'windowEnd'], isTime, true) : [];
   const stages = CHECKPOINTS[workflow];
   const unknown = Array.isArray(pauseAfter) ? pauseAfter.filter((id) => !stages.includes(String(id)) && !/^F\d+$/.test(String(id))) : [];
   return [
-    ...(models === undefined ? [] : checked('models', ['author', 'implement', 'gate'], isModel, false)),
-    ...window,
-    ...(isObject(schedule) && !window.length && schedule.windowStart === schedule.windowEnd ? [{ field: 'schedule.windowEnd', reason: 'must differ from the start' }] : []),
+    ...(models === undefined ? [] : checked('models', ['author', 'implement', 'gate'], isModel)),
     ...(unknown.length ? [{ field: 'pauseAfter', reason: `can only name ${stages.map((id) => `\`${id}\``).join(', ')} and backlog items like \`F01\`, not ${unknown.map((id) => `\`${String(id)}\``).join(', ')}` }] : []),
   ];
+};
+
+const newRepositoryProblems = ({ newRepository, baseBranch }: Record<string, unknown>): Problem[] => {
+  if (newRepository === undefined) return [];
+  if (newRepository !== true) return [{ field: 'newRepository', reason: 'can only be `true`; leave it out for a repository that exists' }];
+  // A missing or malformed one is reported already.
+  return typeof baseBranch === 'string' && baseBranch.trim() && !isRef(baseBranch) && baseBranch !== 'main'
+    ? [{ field: 'baseBranch', reason: 'must be `main`: a new repository starts with that branch' }]
+    : [];
+};
+
+const boilerplateProblems = ({ boilerplate, newRepository }: Record<string, unknown>): Problem[] => {
+  if (boilerplate === undefined) return [];
+  const reason = typeof boilerplate !== 'string' || !boilerplate.trim() ? 'is empty; leave it out for a repository without one' : isRepo(boilerplate);
+  if (reason) return [{ field: 'boilerplate', reason }];
+  return newRepository === undefined ? [{ field: 'boilerplate', reason: "can't be used: only a new repository (`newRepository`) can have one" }] : [];
 };
 
 /** Everything wrong with a project, without asking GitHub; empty when it can be used. */
@@ -79,7 +90,7 @@ export const projectProblems = (id: string, project: unknown): Problem[] => {
     return [...problems, { field: 'workflow', reason: 'must be `rewrite` or `goal`' }];
   }
   const fields = FIELDS[workflow];
-  const known = new Set(['workflow', ...Object.keys(fields).map((f) => f.split('.')[0]), ...OVERRIDES]);
+  const known = new Set(['workflow', ...Object.keys(fields).map((f) => f.split('.')[0]), ...(workflow === 'goal' ? ['newRepository', 'boilerplate'] : []), ...OVERRIDES]);
   return [
     ...problems,
     ...Object.entries(fields).flatMap(([field, check]) => {
@@ -87,6 +98,7 @@ export const projectProblems = (id: string, project: unknown): Problem[] => {
       const reason = typeof value !== 'string' || !value.trim() ? 'is missing' : check(value);
       return reason ? [{ field, reason }] : [];
     }),
+    ...(workflow === 'goal' ? [...newRepositoryProblems(project), ...boilerplateProblems(project)] : []),
     ...overrideProblems(project, workflow),
     ...Object.keys(project)
       .filter((key) => !known.has(key))
@@ -157,8 +169,13 @@ export const selectProjects = (factory: Factory, wanted: string | undefined, rea
   return ids;
 };
 
-/** The content of project.json as it is, without the defaults. */
-export const readProject = (factory: Factory, id: string): unknown => JSON.parse(readFileSync(projectFile(factory, id), 'utf8'));
+/** The content of project.json without the defaults, and without the `schedule` that earlier versions had. */
+export const readProject = (factory: Factory, id: string): unknown => {
+  const content: unknown = JSON.parse(readFileSync(projectFile(factory, id), 'utf8'));
+  if (!isObject(content)) return content;
+  const { schedule: _schedule, ...project } = content;
+  return project;
+};
 
 /** The other project that works on this repository, if any. GitHub ignores case in names. */
 export const projectOfRepo = (factory: Factory, repo: string, except: string): string | null =>

@@ -150,6 +150,9 @@ npm run factory -- costs    # totals, current quota, then by agent, stage, backl
 PR shows the cost and quota used by its backlog item so far, and the factory totals. The ledger is
 plain JSONL, so you can load it into a spreadsheet. Keep a copy if you delete `work/`.
 
+The session that writes a new project's ID is the first run in that project's ledger (agent `factory-project-id`), before
+the project is started. If no project was saved, its cost is only in OpenCode's own history.
+
 ## The information firewall
 
 The new application must not be a translation of the old one: no Java-shaped Rust, no Angular-shaped
@@ -209,8 +212,7 @@ in), `podman`, `git`, plus the target stack's toolchains (Rust, Node) for the ag
 git clone https://github.com/mucsi96/software-factory && cd software-factory
 npm install            # only TypeScript, for `npm run typecheck`
 
-# 1. Review factory.json, the defaults for all projects: models per role, budget, schedule window,
-#    checkpoints, gates.
+# 1. Review factory.json, the defaults for all projects: models per role, budget, checkpoints, gates.
 
 # 2. npm run factory -- run   (see "Run" below), then add a project on the dashboard
 #    (see "Several projects" below). For a rewrite, the product's name, title and summary are all the
@@ -247,26 +249,165 @@ request at a time. While one project waits for CI, another one's agent works.
 
 To add one, press **Add project** on the [dashboard](#dashboard) and choose its workflow:
 
-- **Rewrite** rebuilds the repository's application, as described above. It needs an ID (lowercase kebab-case), the
-  repository, the product's name, title and summary, and the template repository. What you leave empty is filled in:
-  `rewrite` as the work branch, and the default branches of the repository and the template. The work branch can't be
-  the repository's default branch.
-- **Goal** delivers a larger goal in an existing repository. It needs an ID, the repository and the goal; see
-  [Goal projects](#goal-projects).
+- **Rewrite** rebuilds the repository's application, as described above. It needs the repository, the product's
+  name, title and summary, and the template repository. What you leave empty is filled in:
+  the default branches of the repository and the template. It works on the branch `rewrite`.
+- **Goal** delivers a larger goal in an existing repository, or in [a new one](#a-new-repository) that the factory creates. It
+  needs the repository and the goal; see [Goal projects](#goal-projects). It works on the branch `factory/<id>`.
+
+The project's **ID** is written by AI. When you press **Add project**, the project's planning model (**Model for planning**
+in the form, or OpenCode's default model) proposes a short one, like `film-search`: from the goal, or from the product's
+name, title and summary for a rewrite. It gets only these texts and no tools. The form stays locked until the project
+is saved, usually for some seconds.
+
+- An ID that is taken gets a number: `film-search-2`. Taken are the IDs of other projects and, for a goal, also the names of
+  the repository's `factory/…` branches and of the roadmaps on the base branch. For a goal with a new repository, it is instead the
+  names of your GitHub login's repositories, because the new one is named like the ID.
+- If the model can't be asked, doesn't answer within 60 seconds or answers something else than a short name, nothing is
+  saved. The form shows the reason and keeps what you typed; press **Add project** again, or choose another model.
+- The ID can't be changed, also when the goal changes later. If you don't like it, remove the project before its start and
+  add it again.
+
+The factory always chooses the work branch itself. A rewrite continues the branch `rewrite` if it already exists; a new
+goal project never continues an existing branch, because its ID is a new name. A repository whose default branch is
+`rewrite` is rejected for a rewrite.
+
+Click the **Repository** field to choose from the repositories your GitHub login can push to, the one with the latest
+push first. Typing narrows the list by any part of `owner/name`; the arrow keys and Enter choose from it too. Archived
+repositories and those of other projects aren't listed. For a goal, the first choice is **Create a new repository**. It opens
+the field **Boilerplate**, for a repository whose [way of working and tech stack](#a-boilerplate) the new one takes over. You can
+still type a name that isn't on the list. The list needs the [access token](#access-token) in this browser. Without it, the
+field is a plain text field with a button to enter the token; a goal can still get a new repository.
+When GitHub can't be asked or the running factory is older than the page, the field says so and takes a typed name; the
+next click on it tries again.
+
+The **Boilerplate** field works the same way, but its list has more: every repository your GitHub login has access to, also archived ones, those it
+can only read and those of other projects, because a boilerplate is only read.
 
 The factory checks everything with its GitHub login before it saves: the repositories and branches must exist (the
-work branch doesn't have to), and the repository must allow pushes and belong to no other project.
+work branch doesn't have to, nor a repository that the factory is to create), and the repository must allow pushes and
+belong to no other project.
 
 A new project waits: nothing is cloned and no agent runs until you press **Start** on its page (or run
 `npm run factory -- resume --project <id>`). No restart is needed.
 
-**Edit project…** in the **⋯** menu of its page changes the texts, models, schedule and checkpoints at any
-time, from the project's next cycle on. The repositories and branches can change only until the first
-start, the ID and the workflow never. Settings equal to the shared default aren't stored, so they follow `factory.json`.
+**Edit project…** in the **⋯** menu of its page changes the texts, models and checkpoints at any time,
+from the project's next cycle on. The repository, a goal's base branch and boilerplate, and a rewrite's template and branch of
+the old application can change only until the first start, the ID and the workflow never. A project keeps its
+work branch, unless you choose another repository before the start: then the factory chooses it again. Settings
+equal to the shared default aren't stored, so they follow `factory.json`.
 
 You can also write `project.json` by hand, for what the form doesn't offer (budget, gates, prices, an old
 application in another repository). A project whose file you create yourself starts within seconds, without
 waiting, and without the checks on GitHub.
+
+#### A new repository
+
+A goal can also start without a repository: choose **Create a new repository** in the **Repository** field. The repository will belong to
+your GitHub login, be named like the project's ID and have the base branch `main`, so the form doesn't ask for one. Adding the project creates nothing
+on GitHub. Until you start it, its page says that the repository is not created yet, and with **Edit…** you can still enter an existing one instead, or change its [boilerplate](#a-boilerplate).
+
+For another name or owner, write `project.json` by hand with `"newRepository": true`, the name the repository is to have, below an owner for
+whom your GitHub login can create repositories, and the base branch `main`:
+
+```json
+{
+  "workflow": "goal",
+  "newRepository": true,
+  "target": { "repo": "mucsi96/film-search", "branch": "factory/film-search" },
+  "goal": "Visitors find a film by a part of its title.",
+  "baseBranch": "main"
+}
+```
+
+When the project starts for the first time, the factory creates the **private** repository with one commit on `main`: a `README.md`, and
+`.github/workflows/check.yml`, a check that runs on every pull request and fails if a file has the markers of an unresolved merge
+conflict. The project's own build and tests replace it: those of the boilerplate's application, or else of the first item of the roadmap. Then the project continues like any goal project, and its page links the repository.
+
+Unless an application comes from a [boilerplate](#a-boilerplate), there is none yet, so the roadmap begins with one: its first item, `application`, delivers the smallest application that starts and shows
+its name, with its build, tests and CI. The features of the goal follow. If `main` has an application by the
+time you [start over](#starting-over), the new roadmap has no such item.
+
+The first step of that item delivers in one pull request:
+
+- the application and a test of what it shows;
+- its pipeline, in `.github/workflows/check.yml` in place of the first check. It builds and tests the application on every pull request;
+- `AGENTS.md`, which tells the later sessions the stack, the structure and the commands to start, build, check and test, and a `README.md` that says how to start it.
+
+The gates check that the pipeline really built and tested the application, and that the commands work. **No deployment is set up**, and nothing is published.
+
+The roadmap names the **stack** in one line above its items, for example
+`Stack: TypeScript on Node 24 with SQLite and Playwright, because the search needs one small server and Node is installed here.`
+
+- To decide it yourself, say it in the goal ("Use Python and Django."). Otherwise it is the one that the skills of a [boilerplate](#a-boilerplate) describe.
+  Without either, the factory chooses one that it can build and test on this machine and in GitHub Actions, without paid services or secrets.
+- To change it, edit that line on the work branch while the project waits at the checkpoint after the roadmap, then press **Resume**. Without
+  that checkpoint the factory goes on at once, so say it in the goal.
+- The toolchain of a stack that you, these skills or the boilerplate's application bring must be installed on this machine. Otherwise the first pull request with the application can't pass its gates, and the project is blocked with the reason.
+
+The checks of a private repository use the Actions minutes of your GitHub account. The first check takes seconds per run, but GitHub
+counts every job as at least one minute. The pipeline that replaces it builds and tests the application on every pull request, so it uses more.
+
+`gh` needs the scopes `repo` and `workflow` for this. `gh auth status` lists the ones it has; `gh auth refresh -s workflow` adds the second one.
+
+##### A boilerplate
+
+The new repository can take over the way of working and the tech stack of a repository you already have. Choose it in the field **Boilerplate**, which the form shows
+while a new repository is chosen. It is optional. Until the project's first start, **Edit…** can change or empty it; entering an existing repository
+instead of the new one drops it. In a `project.json` written by hand, it stands next to `"newRepository": true`:
+
+```json
+  "boilerplate": "mucsi96/film-tracker",
+```
+
+Your GitHub login must be able to read it, and it needs at least one commit. Then the project begins with one more stage: a session opens the pull request
+`factory-bootstrap - boilerplate`, and the roadmap is written once that is merged. It takes over, from the default branch and adapted to the new project:
+
+- the **project skills**, and the files that install further ones;
+- the **OpenSpec workflow**: `openspec/config.yaml` with its rules, guidance and lifecycle. Its description of the product is written anew. Without
+  such a file, the new repository gets a basic one;
+- the **agent instructions**: the conventions in `AGENTS.md` and `CLAUDE.md`, without what they say about the product. The structure, the stack and the
+  commands stay as far as they are true for the new repository;
+- the **application**, as the smallest one that starts and shows the new project's name, on the same stack, whatever that is: its structure, build, dependencies,
+  test setup, scripts and CI, and what every feature needs, such as the layout, the sign-in and the database connection. The roadmap then has no item that sets one up.
+
+Its specs, changes and roadmaps, the features of its application with their screens, tables, jobs and tests, its README and license, settings of agent tools (`opencode.json`, `.claude/settings.json`, hooks,
+agents, commands) and secrets stay behind, and so does a skill named like one of the factory's. If the boilerplate belongs to another owner than the new repository, its license comes along with the code, as `LICENSE.boilerplate`.
+
+**No application is taken over** if the boilerplate has none (a library or a collection of rules is none), or if the goal names another stack, also for a part
+of it. The pull request says so. The first check then stays, and the roadmap begins with the item `application`, as in any new repository.
+
+**Tests and CI.** The boilerplate's workflows replace the first check. They run on pull requests to any branch and need no secret; a job that does is adapted or left out, and
+the pull request says so. If the boilerplate has no test, one is added that looks for the project's name; if it has no CI, a workflow that builds and tests the application.
+
+**Deployment is switched off.** Jobs that deploy or publish come along, but run only while the repository variable `DEPLOY_ENABLED` is `true`, which the factory
+never sets. Their images, packages and hosts are named after the new repository or are variables, so they can't reach the boilerplate's. To switch
+deployment on when the project is done, set the variables and secrets that `AGENTS.md` lists, then `gh variable set DEPLOY_ENABLED --body true --repo <owner/name>`. While it is
+`true`, the pull request that takes over a boilerplate fails its gates. The later ones aren't checked for it.
+
+If no application is taken over and the goal names no stack, the roadmap takes the one that these skills describe. The line `Stack:` in the roadmap wins over a skill. So if you
+[change it](#a-new-repository) there, delete the skills that no longer fit in the same commit: the factory keeps them, and later sessions would still read
+them. The first step of `application` then adds the stack, the structure and the commands to the `AGENTS.md` that was taken over, and keeps what it says.
+
+The gates of this pull request are CI, the OpenSpec validation, the check that nothing deploys (`deploy-guard`), an agent that compares it with the boilerplate, one that starts, builds, checks and tests
+the application with the commands in `AGENTS.md`, and the review comments. The stack's toolchain must be installed on this machine for that; otherwise the project is blocked with the reason. To
+look at the result yourself before the roadmap is written, add the [checkpoint](#checkpoints-pausing-and-intervening) `boilerplate`.
+
+The boilerplate itself is only read. The factory clones it for this stage and deletes the clone afterwards, so later changes to it, or its
+deletion, don't matter to the project. To take over another one after the start, change the setting and [start over](#starting-over).
+
+If the boilerplate can't be cloned, the project is shown as paused with GitHub's answer, and the factory tries again every
+`blockedPollMinutes` (5). Correct its name or the access to it, or remove `boilerplate` from `project.json` to go on without one: the
+project then continues with the roadmap.
+
+##### If it can't be created, and when it is deleted
+
+If the repository can't be created, the project is shown as paused with the reason. The factory tries again every
+`blockedPollMinutes` (5) and continues where it stopped, without creating a second one. It never uses a repository with
+this name that was there before: rename or delete that one, or remove the project and add it again with another name.
+
+[Starting over](#starting-over) and removing the project keep the repository. Starting over continues with it; after a removal,
+delete it on GitHub if you don't need it. One that you delete while the project exists isn't created again. Leave `newRepository` in the file.
 
 **Remove project…** in the same menu asks you to type the project's ID, then:
 
@@ -289,6 +430,9 @@ The projects share:
 - the **subscription quota**: when a window reaches its limit, all of them wait;
 - the **disk**: each clone with its build caches can take tens of GB. See `minFreeDiskGb` below.
 
+The short session that writes a new project's ID is outside these limits: it starts at once and doesn't count, so you
+can add a project at any time.
+
 Nothing else is shared. A project that is blocked, held, paused, failing or done doesn't stop the others,
 and its issue is opened in its own repository. Git and GitHub commands run one at a time in the factory's
 process, so they can delay other projects by seconds. A project whose `project.json` can't be used waits,
@@ -296,13 +440,14 @@ with the reason on the dashboard, until you have corrected it.
 
 ### Goal projects
 
-A goal project works in a repository that people already work on. You describe the goal in your own words: what
-people can do afterwards, what matters, what to leave out. The factory then:
+A goal project works in a repository that people already work on, or in [a new one](#a-new-repository) that the factory creates. You
+describe the goal in your own words: what people can do afterwards, what matters, what to leave out. You can also say it: the button **Dictate** below the text area turns
+speech into text, once [Whisper is installed](#dictation). The factory then:
 
-1. creates the work branch, `factory/<id>` unless you name another one, from the base branch (the default branch
-   unless you name another one);
+1. creates the work branch, `factory/<id>`, from the base branch (the default branch unless you name another one);
 2. writes a **roadmap** of small changes, `openspec/roadmaps/<id>.md`, and waits for you at a checkpoint. Reorder, change or
-   skip (`[-]`) its items on the work branch, then press **Resume**. Clear **Checkpoints** in the form to go on without waiting;
+   skip (`[-]`) its items on the work branch, then press **Resume**. Clear **Checkpoints** in the form to go on without waiting. In a
+   new repository without an application from a [boilerplate](#a-boilerplate), the first item sets one up, and you can change its [stack](#a-new-repository) there too;
 3. delivers the items one by one, each as an OpenSpec change: a pull request with the plan, one per
    implementation step, and one that archives the change. Each merges into the work branch after its gates pass;
 4. opens a **final pull request** to the base branch and leaves it to you.
@@ -312,11 +457,11 @@ wait for a person, which branch to use or who merges, the project's settings win
 information firewall don't apply. Changing the goal later affects the sessions from then on, but not a roadmap that is already merged:
 edit that on the work branch.
 
-**What the repository needs:**
+**What the repository needs** (in one that the factory creates, all but the last two are given at the beginning):
 
 - **CI on pull requests to the work branch.** A workflow limited to `main` (`pull_request: branches: [main]`) doesn't run there, and
   a pull request without checks fails its `ci` gate. If the repository has no CI, override the gate lists (`gates`) in `project.json`.
-- **No deployment from the work branch or from pull requests.** Goal projects have no `deploy-guard` gate.
+- **No deployment from the work branch or from pull requests.** Goal projects have no `deploy-guard` gate, except for the pull request that takes over a [boilerplate](#a-boilerplate).
 - **Merge commits allowed**, and no required approvals on the work branch: the factory merges with your GitHub login.
 - **Issues turned on**, because the factory opens one when it is blocked.
 - **Tests that can run twice on this machine.** Fixed ports, or fixed names of containers and databases, collide with
@@ -326,9 +471,9 @@ edit that on the work branch.
 `AGENTS.md`, project skills and an OpenSpec configuration help, but aren't required. Without an
 OpenSpec configuration, the roadmap pull request adds one.
 
-**Working directly on the default branch** is possible: enter it as the work branch. The form then asks you to
-confirm it, because every pull request that passes its gates is merged there without you, and may be deployed. Such
-a project has no final pull request if that is its base branch too, and it can't [start over](#starting-over).
+**Projects added by an earlier version** keep their work branch, also when it is the repository's default branch.
+On the default branch, every pull request that passes its gates is merged without you, and may be deployed. Such a
+project has no final pull request if that is its base branch too, and it can't [start over](#starting-over).
 
 ### Upgrading from a version without projects
 
@@ -394,8 +539,6 @@ It doesn't exit to wait for something. Except for the quota and the disk, only t
 - **Disk space**: with less than `minFreeDiskGb` (10, in `factory.json`; 0 turns it off) free, it
   clones nothing and starts no agent session. The dashboard shows the reason, with the space left when the wait began. It checks every
   minute and continues by itself once you have freed enough. Running sessions finish.
-- **Schedule** (optional): set `schedule` to `{ "windowStart": "22:00", "windowEnd": "07:00" }`
-  to work only at night. It then waits for the window instead of stopping. `null` means always.
 
 It runs until you stop it, also when every project is done or there is none yet.
 
@@ -407,7 +550,8 @@ The factory is meant to run unattended, but you can steer it at any time.
   (in a `project.json` it is just the list):
   `scaffold` (default: the walking skeleton, project skills, `AGENTS.md` and `openspec/config.yaml`
   are merged; adjust them, for example add the database schema to a skill, before any feature is
-  built), `inventory` (the backlog is merged) or a backlog item ID such as `F01` (that item is
+  built), `inventory` (the backlog is merged), for a goal `boilerplate` (what a [boilerplate](#a-boilerplate) gave the new repository is merged: skills, instructions, OpenSpec workflow and, if there is one, the application) and
+  `roadmap` (default), or a backlog item ID such as `F01` (that item is
   archived: a good moment to review the first real feature). The process keeps running while held.
 - **Pause** any time with the dashboard's **Pause** button or `npm run factory -- pause [reason]`.
   The running agent session finishes; the project stops before the next one, also when that one is already
@@ -423,7 +567,7 @@ While a project is held (or the factory is stopped), you can change:
 | Project skills, `AGENTS.md`, `openspec/config.yaml`, specs, the backlog (reorder, edit, skip with `[-]`) | the `rewrite` branch: push, or merge your own PR | the next session |
 | The factory's agents and skills | `.opencode/agents/`, `.opencode/skills/` | the next session |
 | Gate scripts, leak terms, firewall permissions, workflow template | `gates/`, `templates/` | the next cycle |
-| The project's texts (a goal too), models, schedule and checkpoints | **Edit project…** on the dashboard, or `work/projects/<id>/project.json` | the next cycle |
+| The project's texts (a goal too), models and checkpoints | **Edit project…** on the dashboard, or `work/projects/<id>/project.json` | the next cycle |
 | `factory.json` | here | the next `run` (restart it) |
 
 And while it runs:
@@ -464,7 +608,10 @@ the base branch. Two things differ:
   branch, because that branch is deleted; the plan lists them.
 - It is refused when the project works directly on the repository's default branch or on its base branch.
 
-What you have merged into the base branch stays, the roadmap included. The project then continues with that roadmap.
+If the project has a [boilerplate](#a-boilerplate), the branch `factory/bootstrap-boilerplate` is deleted too, and the project begins with that stage again, from the
+boilerplate's newest state. If `main` already has an OpenSpec configuration, because you merged the final pull request, the stage is skipped.
+
+A repository that the factory created stays too, with its first commit. What you have merged into the base branch stays, the roadmap included. The project then continues with that roadmap.
 
 ### Dashboard
 
@@ -533,14 +680,75 @@ see everything and pause and resume projects, so don't expose it publicly.
 
 #### Access token
 
-Changes that decide what the agents do (**Add project**, **Edit project…**, **Remove project…** and **Start over…**) need an access token. `run` and `ui`
+Changes that decide what the agents do (**Add project**, **Edit project…**, **Remove project…** and **Start over…**) need an access token. So does the
+list of the repositories your GitHub login can push to (`GET /api/repositories`), because it names private ones, and
+[dictation](#dictation) (`/api/dictation`), because it keeps this machine busy. `run` and `ui`
 print it in the terminal when they start; it is also in `work/dashboard-token`, readable only by you. The
-page asks for it at the first such change, and the browser remembers it, also after a restart of the
+page asks for it at the first such change, when you ask for the list at the **Repository** field or when you press **Dictate**, and the browser remembers it, also after a restart of the
 factory. To replace it, delete the file and restart: every browser then asks again. The commands below
 don't need it.
 
 The dashboard uses plain HTTP, so the token stops casual access from the LAN, not someone who can read
 the network traffic. Agent sessions are denied access to the file.
+
+#### Dictation
+
+The factory can turn a recording into text with [Whisper](https://github.com/ggml-org/whisper.cpp), in the language that
+was spoken. It runs on this machine: neither the recording nor the text is sent to another service, no API key is needed, and
+the recording is deleted afterwards.
+
+In the form of a [goal project](#goal-projects), press **Dictate** below the goal, speak, and press **Stop**. The text is inserted
+at the cursor of the text area, or at the end if you haven't clicked there. Nothing is saved until you save the form. A recording ends by
+itself after 3 minutes; **Dictate** then continues.
+
+Browsers allow the microphone only on `localhost` or over HTTPS, so not at `http://<hostname>:4545`. From another machine
+on the LAN, forward the port and keep the command running:
+
+```bash
+ssh -L 4545:localhost:4545 <hostname>     # then open http://localhost:4545 there
+```
+
+To the browser, `localhost` is another address than `<hostname>`, so it asks for the [access token](#access-token) once more. A reverse proxy
+with HTTPS works too.
+
+Dictation is optional; without it, the button says what is missing. It needs, on the machine that runs the factory:
+
+- `ffmpeg` on the `PATH`;
+- `whisper-cli` of whisper.cpp v1.9.6 on the `PATH`;
+- two models in `work/whisper/`: `ggml-large-v3-turbo-q5_0.bin` (Whisper) and `ggml-silero-v6.2.0.bin` (finds the speech, because
+  Whisper invents words for silence).
+
+In the factory's directory, with `ffmpeg`, `git`, `cmake`, a C++ compiler and `curl` or `wget` installed:
+
+```bash
+git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp /tmp/whisper.cpp
+cmake -S /tmp/whisper.cpp -B /tmp/whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+cmake --build /tmp/whisper.cpp/build -j 8 --target whisper-cli
+mkdir -p ~/.local/bin work/whisper
+cp /tmp/whisper.cpp/build/bin/whisper-cli ~/.local/bin/     # or another directory on the PATH
+sh /tmp/whisper.cpp/models/download-ggml-model.sh large-v3-turbo-q5_0 "$PWD/work/whisper"
+sh /tmp/whisper.cpp/models/download-vad-model.sh silero-v6.2.0 "$PWD/work/whisper"
+```
+
+Then `/tmp/whisper.cpp` can be deleted: `-DBUILD_SHARED_LIBS=OFF` puts whisper.cpp's own libraries into the program. The factory
+needs no restart, unless the directory with `whisper-cli` wasn't on its `PATH` when it started.
+
+The models take 550 MB of disk. A transcription takes about 1 GB of memory and up to 8 threads while it runs, and nothing in between.
+Recordings are transcribed one at a time, outside the limit on parallel sessions. On an i7-13700T, 11 seconds of
+speech took 20 to 27 seconds and 3 minutes took 99. After 4 minutes a transcription is given up. A recording can have up to
+16 MB, and what comes after its first 200 seconds is ignored.
+
+To try it without the page, ask what is missing, then send a recording in any format that `ffmpeg` reads. `<token>` is the access token:
+
+```bash
+curl -H 'x-factory: 1' -H 'x-factory-token: <token>' http://localhost:4545/api/dictation
+# {"missing":[]}
+curl -H 'x-factory: 1' -H 'x-factory-token: <token>' --data-binary @speech.wav http://localhost:4545/api/dictation
+# {"text":"Visitors can search the films by title."}
+```
+
+The text is empty if nothing was said. When a transcription fails, the answer is a sentence with the reason, and the factory's
+terminal has the details.
 
 ### Commands
 
@@ -569,7 +777,7 @@ session list).
 ## Layout
 
 ```
-factory.json                  the limit on parallel sessions; defaults for projects: models, prices, budget, schedule, checkpoints, gates per PR kind
+factory.json                  the limit on parallel sessions; defaults for projects: models, prices, budget, checkpoints, gates per PR kind
 src/factory.ts                the commands, and a project's cycle: stages, gating, merge or fix
 src/workflows.ts              the stages, agents and gate agents of each workflow as data, what comes next on the work branch, and what every session is told
 src/supervisor.ts             one loop per project, what each waits for, and how errors stay within one
@@ -583,6 +791,9 @@ src/costs.ts                  cost ledger and report
 src/quota.ts                  the shared subscription quota: what is charged already, and the pause at a limit
 src/ui.ts, ui/index.html      the dashboard
 src/editor.ts                 adding and editing projects on the dashboard, with the checks on GitHub
+src/naming.ts                 the ID of a new project: the question to the model, the check of its answer, a number if it is taken
+src/dictation.ts              dictation: what is missing for it, and a recording turned into text with Whisper
+src/repository.ts             the new repository of a goal: created on GitHub with its first commit
 src/remove.ts                 removing a project: history archived, clones deleted, GitHub untouched
 src/token.ts                  the access token for changes on the dashboard
 src/overview.ts               the overview: a summary per project, those that need the owner first, totals
@@ -592,7 +803,8 @@ src/pipeline.ts               the factory floor: the journal replayed into stage
 src/{backlog,git,github,opencode,gates,state,pr}.ts
 gates/*.sh, gates/leak-terms.txt  deterministic gates
 .opencode/opencode.jsonc      hard permission limits for every factory session
-.opencode/agents/factory-*.md the stages, the fixes and the agent gates; factory-goal-*.md are those of goal projects
+.opencode/agents/factory-*.md the stages, the fixes and the agent gates; factory-goal-*.md are those of goal projects;
+                              factory-project-id.md names a new project
 .opencode/skills/             legacy-aware: requirements-extraction, backlog-inventory
                               legacy-blind: clean-room, feature-design, target-scaffold
                               both: factory-gate
@@ -637,7 +849,7 @@ folder above every `.agents/skills/`, so they would replace the target's version
 
 ## Reusing it for another migration
 
-Add a rewrite project for the other repository, with its product, work branch and template repository, on the
+Add a rewrite project for the other repository, with its product and template repository, on the
 dashboard. Before you start it, adapt `gates/leak-terms.txt` (the old stack's names) and the parts that name
 learn-language: the examples in the skills.
 
