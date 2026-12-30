@@ -1133,7 +1133,7 @@ test('the form of a new project starts with the shared defaults', () =>
   }));
 
 type FormRules = {
-  FORMS: Record<string, { fields: { name: string }[] }[]>;
+  FORMS: Record<string, { fields: { name: string; dictate?: boolean }[] }[]>;
   problemElsewhere: (problem: { field: string; reason: string }) => string;
 };
 const { FORMS, problemElsewhere } = scriptOf<FormRules>('form-rules', 'FORMS', 'problemElsewhere');
@@ -1155,6 +1155,75 @@ test('a factory that still demands an ID needs a restart, says the form; other p
   assert.match(older, /older than this page and needs a restart/);
   assert.doesNotMatch(older, /kebab/);
   assert.equal(problemElsewhere({ field: 'legacy.repo', reason: 'is missing' }), 'legacy.repo is missing.');
+});
+
+/** The rules of dictating, as the page runs them. */
+type DictationRules = {
+  DICTATION: Record<string, string>;
+  LONGEST_RECORDING: number;
+  insertSpoken: (text: string, at: number, said: string) => { text: string; cursor: number };
+  recordingTime: (ms: number) => string;
+  noRecorder: (page: { secure: boolean; able: boolean; host: string }) => string;
+  noMicrophone: (error: { name: string; message: string }) => string;
+  notInstalled: (missing: string[]) => string;
+  dictationRefused: (status: number, reason: string) => string;
+};
+const { DICTATION, LONGEST_RECORDING, insertSpoken, recordingTime, noRecorder, noMicrophone, notInstalled, dictationRefused } = scriptOf<DictationRules>(
+  'dictation-rules', 'DICTATION', 'LONGEST_RECORDING', 'insertSpoken', 'recordingTime', 'noRecorder', 'noMicrophone', 'notInstalled', 'dictationRefused',
+);
+
+test('only the goal can be dictated', () => {
+  const dictated = Object.entries(FORMS).flatMap(([workflow, sections]) => sections.flatMap((s) => s.fields).filter((f) => f.dictate).map((f) => [workflow, f.name]));
+  assert.deepEqual(dictated, [['goal', 'goal']]);
+});
+
+test('what was said is inserted at the cursor, with a space only next to a word', () => {
+  // `|` is the cursor, before and after.
+  const cases: [string, string, string][] = [
+    ['|', 'Visitors can search the films by title.', 'Visitors can search the films by title.|'],
+    ['Search films.| Rate films.', 'Sort them by year.', 'Search films. Sort them by year.| Rate films.'],
+    ['Search| films.', 'and rate', 'Search and rate| films.'],
+    ['Search films.|', 'Rate films.', 'Search films. Rate films.|'],
+    ['Search films. |', 'Rate films.', 'Search films. Rate films.|'],
+    ['Search films.\n|', 'Rate films.', 'Search films.\nRate films.|'],
+    ['Search films. Fast.|', 'Rate films.', 'Search films. Fast. Rate films.|'],
+    ['|Rate films.', 'Search films.', 'Search films.| Rate films.'],
+    ['Search |films.', 'and rate', 'Search and rate| films.'],
+    ['Search films|.', 'by title', 'Search films by title|.'],
+    ['Search films (all|)', 'of them', 'Search films (all of them|)'],
+    ['Search films.|\nRate films.', 'Fast.', 'Search films. Fast.|\nRate films.'],
+  ];
+  for (const [before, said, after] of cases) {
+    const { text, cursor } = insertSpoken(before.replace('|', ''), before.indexOf('|'), said);
+    assert.equal(`${text.slice(0, cursor)}|${text.slice(cursor)}`, after, before);
+  }
+});
+
+test('a recording shows its time and ends after 3 minutes', () => {
+  assert.deepEqual([0, 5_999, 65_000, LONGEST_RECORDING].map(recordingTime), ['0:00', '0:05', '1:05', '3:00']);
+  assert.match(DICTATION.longest, /ends after 3 minutes\. Press “Dictate” to continue/);
+});
+
+test('the form says why there is no microphone and what helps', () => {
+  const lan = noRecorder({ secure: false, able: false, host: 'factory-box' });
+  assert.match(lan, /only on `localhost` or over HTTPS/);
+  assert.match(lan, /`ssh -L 4545:localhost:4545 factory-box`/);
+  assert.match(lan, /`http:\/\/localhost:4545`/);
+  assert.match(noRecorder({ secure: false, able: false, host: '[fd00::1]' }), /4545 fd00::1`/);
+  assert.match(noRecorder({ secure: true, able: false, host: 'localhost' }), /^This browser can’t record/);
+  assert.equal(noRecorder({ secure: true, able: true, host: 'localhost' }), '');
+
+  assert.match(noMicrophone({ name: 'NotAllowedError', message: 'Permission denied' }), /doesn’t allow the microphone for this page\. Its site settings/);
+  assert.equal(noMicrophone({ name: 'NotFoundError', message: 'Requested device not found' }), 'No microphone was found.');
+  assert.match(noMicrophone({ name: 'NotReadableError', message: 'Could not start audio source' }), /can’t be used: Could not start audio source$/);
+});
+
+test('the form names what is missing for dictation, and why a dictation gave no text', () => {
+  const missing = notInstalled(['whisper-cli', 'ggml-large-v3-turbo-q5_0.bin', 'ggml-silero-v6.2.0.bin']);
+  assert.match(missing, /Missing: `whisper-cli`, `ggml-large-v3-turbo-q5_0\.bin`, `ggml-silero-v6\.2\.0\.bin`\. The README’s section “Dictation”/);
+  assert.match(dictationRefused(404, 'Not found'), /older than this page and needs a restart/);
+  assert.equal(dictationRefused(500, 'The transcription failed.'), 'The transcription failed.');
+  assert.match(DICTATION.nothing, /^Nothing was understood/);
 });
 
 test('the settings in every form are the checkpoints and the models, without working hours or a work branch', () =>

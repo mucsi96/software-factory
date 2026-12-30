@@ -73,7 +73,11 @@
   .picker [role="option"]:hover { background: #ffffff12; } .picker [role="option"][aria-selected="true"] { background: #1f6feb4d; }
   #project-form .picker small { flex: none; margin: 0; font: 12px system-ui, sans-serif; }
   #project-form .notice { margin: 4px 0 0; font-size: 13px; } #project-form .notice:empty { margin: 0; } .notice button { padding: 6px 10px; text-align: left; cursor: pointer; }
-  @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } .picker [role="option"], .notice button { padding: 12px 10px; } #project-form .buttons { flex-wrap: wrap; } #project-form .buttons .spacer:has(:not(:empty)) { flex-basis: 100%; } }
+  .dictation { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; font-size: 13px; }
+  .dictation button { flex: none; padding: 6px 10px; cursor: pointer; } .dictation button[aria-disabled="true"] { opacity: .6; cursor: default; }
+  .dictation button.recording { border-color: var(--bad); } .dictation .time { font-variant-numeric: tabular-nums; } .dictation .time:empty { display: none; }
+  .dictation [role="status"] { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; } .dictation .bad { color: var(--bad); }
+  @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } .picker [role="option"], .notice button, .dictation button { padding: 12px 10px; } #project-form .buttons { flex-wrap: wrap; } #project-form .buttons .spacer:has(:not(:empty)) { flex-basis: 100%; } }
   .muted { color: var(--muted); }
   details.log > summary { cursor: pointer; margin: 0; list-style: none; display: flex; align-items: center; gap: 8px; }
   details.log > summary::before { content: '▸'; transition: transform .15s; }
@@ -400,6 +404,59 @@ function pickerKey(key, { open, marked, count }) {
   return unused;
 }
 </script>
+<script id="dictation-rules">
+/* The rules of dictating, without the page: src/ui.test.ts runs this element. `…` in a message marks what is shown as code. */
+const LONGEST_RECORDING = 3 * 60_000;
+const DICTATION = {
+  starting: 'Starting. If the browser asks, allow the microphone.',
+  recording: 'Recording… It ends after 3 minutes.',
+  transcribing: 'The recording is being transcribed…',
+  added: 'The text was added.',
+  longest: 'A recording ends after 3 minutes. Press “Dictate” to continue.',
+  nothing: 'Nothing was understood. Press “Dictate” to try again.',
+  noToken: 'Dictating needs the access token.',
+  unreachable: 'The factory can’t be reached. What you typed is still here.',
+  unfinished: 'Not saved: the dictation has to be finished first.',
+};
+
+/** The text with what was `said` inserted at the cursor `at`, set off from the words around it, and the cursor after it. */
+function insertSpoken(text, at, said) {
+  const before = text.slice(0, at), after = text.slice(at);
+  const start = before + (/\S$/.test(before) ? ' ' : '') + said;
+  return { text: start + (/^[^\s.,;:!?)]/.test(after) ? ' ' : '') + after, cursor: start.length };
+}
+
+/** How long a recording runs, like 0:05. */
+function recordingTime(ms) {
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** Why a page can't even ask for the microphone, or '' if it can. `secure`: the browser trusts the page's address. */
+function noRecorder({ secure, able, host }) {
+  // An IPv6 address has brackets only in a URL.
+  if (!secure) return `Browsers allow the microphone only on \`localhost\` or over HTTPS. On the machine with this browser, run \`ssh -L 4545:localhost:4545 ${host.replace(/[[\]]/g, '')}\`, then open \`http://localhost:4545\` there.`;
+  return able ? '' : 'This browser can’t record. Try a current version of Chrome, Firefox or Safari.';
+}
+
+/** Why the browser gave no microphone, from the name and message of its error. */
+function noMicrophone({ name, message }) {
+  return {
+    NotAllowedError: 'The browser doesn’t allow the microphone for this page. Its site settings can change that.',
+    NotFoundError: 'No microphone was found.',
+  }[name] ?? `The microphone can’t be used: ${message || name}`;
+}
+
+/** What the form says when the factory's machine isn't ready for dictation. */
+function notInstalled(missing) {
+  return `Dictation isn’t set up on the factory’s machine. Missing: ${missing.map((name) => `\`${name}\``).join(', ')}. The README’s section “Dictation” explains the installation.`;
+}
+
+/** What the form says about a reply that is no success. */
+function dictationRefused(status, reason) {
+  return status === 404 ? 'The running factory is older than this page and needs a restart before you can dictate.' : reason;
+}
+</script>
 <script id="form-rules">
 /* The form of a project, without the page: src/ui.test.ts runs this element. The names are the fields of its project.json. */
 const WORKFLOWS = {
@@ -434,7 +491,7 @@ const FORMS = {
       { name: 'baseBranch', label: 'Base branch', placeholder: 'the default branch', hint: 'When the goal is reached, a pull request to it waits for you.' },
     ] },
     { title: 'Goal', fields: [
-      { name: 'goal', label: 'What should be reached', placeholder: 'Visitors can search the films by title, genre and year. …', area: 8, hint: 'In your own words: what people can do afterwards, what matters, what to leave out. The factory turns it into a roadmap of small changes.' },
+      { name: 'goal', label: 'What should be reached', placeholder: 'Visitors can search the films by title, genre and year. …', area: 8, dictate: true, hint: 'In your own words: what people can do afterwards, what matters, what to leave out. The factory turns it into a roadmap of small changes.' },
     ] },
     settings('Where it waits for you: roadmap or roadmap items like F01, separated by commas.'),
   ],
@@ -503,12 +560,12 @@ function askToken(wrong) {
   });
 }
 
-/** Sends a change, or another request that needs the access token, asking for the token until it is right. Null when `ask` gives none, as when the owner cancels. */
-async function change(path, values, { method = 'POST', ask = askToken } = {}) {
+/** Sends a change, or another request that needs the access token, asking for the token until it is right. Null when `ask` gives none, as when the owner cancels. `body`: what is sent if it isn't JSON. */
+async function change(path, values, { method = 'POST', ask = askToken, body = values && JSON.stringify(values) } = {}) {
   let token = localStorage.getItem(TOKEN_KEY) ?? '';
   for (let asked = false; ; asked = true) {
     // Encoded, because a header can't hold every character that can be typed; a real token stays as it is.
-    const r = await fetch(path, { method, headers: { 'x-factory': '1', 'x-factory-token': encodeURIComponent(token) }, body: values && JSON.stringify(values) });
+    const r = await fetch(path, { method, headers: { 'x-factory': '1', 'x-factory-token': encodeURIComponent(token) }, body });
     if (r.status !== 401) {
       if (token) localStorage.setItem(TOKEN_KEY, token);
       return r;
@@ -989,6 +1046,9 @@ const fieldHtml = (f, value, fixed, picker) => {
   return `<div class="${f.area || f.full ? 'full' : ''}"><label for="${id}">${f.label}</label>${
     // Not in the tab order, which a list that scrolls would join by itself.
     picker ? `<div class="picker">${input}<ul id="${id}-list" role="listbox" aria-label="Repositories" tabindex="-1" hidden></ul></div><p id="${id}-notice" class="notice muted" role="status"></p>` : input
+  }${
+    // The time is outside the status, so that screen readers don't read every second.
+    f.dictate ? `<div class="dictation"><button type="button" id="${id}-dictate"></button><span id="${id}-time" class="time"></span><span id="${id}-dictation" role="status"></span></div>` : ''
   }<p id="${id}-problem" class="problem" hidden></p><small id="${id}-hint">${hint ?? ''}</small></div>`;
 };
 const formInputs = () => [...$('project-fields').querySelectorAll('[name]')];
@@ -1097,6 +1157,128 @@ function pickerOn(input, offer) {
   return draw;
 }
 
+/** Records from the microphone until `run.stop` is called, the longest time is over or the microphone is gone. `tick` gets the time since the start. */
+function record(stream, run, tick) {
+  return new Promise((resolve) => {
+    const recorder = new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
+    const parts = [];
+    let longest = false;
+    recorder.ondataavailable = (e) => parts.push(e.data);
+    recorder.onstop = () => {
+      // Not called yet if the microphone is gone.
+      run.stop?.();
+      resolve({ recording: new Blob(parts, { type: recorder.mimeType }), longest });
+    };
+    recorder.start();
+    const start = performance.now();
+    const timer = setInterval(() => {
+      const ms = performance.now() - start;
+      longest = ms >= LONGEST_RECORDING;
+      if (longest) run.stop();
+      else tick(ms);
+    }, 200);
+    run.stop = () => {
+      run.stop = null;
+      clearInterval(timer);
+      if (recorder.state !== 'inactive') recorder.stop();
+      stream.getTracks().forEach((track) => track.stop());
+    };
+    tick(0);
+  });
+}
+
+/** Lets what is said be added to a text area. `changed` is told when a dictation starts and ends. */
+function dictationOn(input, changed) {
+  const button = $(`${input.id}-dictate`), time = $(`${input.id}-time`), status = $(`${input.id}-dictation`);
+  /** The dictation from the press of the button until its text or a reason is shown. It has `stop` only while it records. */
+  let current = null;
+  const draw = (message = '', bad = false) => {
+    const recording = Boolean(current?.stop);
+    button.innerHTML = recording ? '<span aria-hidden="true">■</span> Stop' : '<span aria-hidden="true">🎤</span> Dictate';
+    button.classList.toggle('recording', recording);
+    button.setAttribute('aria-disabled', String(Boolean(current) && !recording));
+    if (!recording) time.textContent = '';
+    status.classList.toggle('bad', bad);
+    status.innerHTML = esc(message).replace(/`([^`]*)`/g, '<code>$1</code>');
+  };
+
+  /** Goes through a dictation. Returns what was said, or the `problem` that ended it; nothing once it is abandoned. */
+  const dictate = async (run) => {
+    // The form may be closed by the time the factory answers.
+    const ask = (wrong) => (run.abandoned ? null : askToken(wrong));
+    // Every reason is found before the owner speaks.
+    const unable = noRecorder({ secure: isSecureContext, able: Boolean(navigator.mediaDevices && window.MediaRecorder), host: location.hostname });
+    if (unable) return { problem: unable };
+    const ready = await change('/api/dictation', undefined, { method: 'GET', ask });
+    if (!ready) return { problem: DICTATION.noToken };
+    if (!ready.ok) return { problem: dictationRefused(ready.status, await ready.text()) };
+    const { missing } = await ready.json();
+    if (missing.length) return { problem: notInstalled(missing) };
+    if (run.abandoned) return {};
+
+    let stream, recorded;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (run.abandoned) return {};
+      const recording = record(stream, run, (ms) => { time.textContent = recordingTime(ms); });
+      draw(DICTATION.recording);
+      recorded = await recording;
+    } catch (e) {
+      return { problem: noMicrophone(e) };
+    } finally {
+      stream?.getTracks().forEach((track) => track.stop());
+    }
+    if (run.abandoned) return {};
+
+    draw(DICTATION.transcribing);
+    const r = await change('/api/dictation', undefined, { body: recorded.recording, ask });
+    if (!r) return { problem: DICTATION.noToken };
+    if (!r.ok) return { problem: dictationRefused(r.status, await r.text()) };
+    const { text } = await r.json();
+    return text ? { said: text, longest: recorded.longest } : { problem: DICTATION.nothing };
+  };
+
+  const start = async () => {
+    const run = current = { abandoned: false, stop: null };
+    changed(true);
+    draw(DICTATION.starting);
+    const { said, longest, problem } = await dictate(run).catch((e) => {
+      console.warn(e);
+      return { problem: DICTATION.unreachable };
+    });
+    if (run.abandoned) return;
+    current = null;
+    changed(false);
+    if (problem) return draw(problem, true);
+    const { text, cursor } = insertSpoken(input.value, input.selectionEnd, said);
+    input.value = text;
+    input.setSelectionRange(cursor, cursor);
+    if (cursor === text.length) input.scrollTop = input.scrollHeight;
+    // As if typed, for what else listens.
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    draw(longest ? DICTATION.longest : DICTATION.added);
+  };
+  button.addEventListener('click', () => {
+    if (current) current.stop?.();
+    // While saving, the form is about to close.
+    else if (!$('project-save').disabled) start();
+  });
+  // Browsers begin at the start, but what is said first continues the text.
+  input.setSelectionRange(input.value.length, input.value.length);
+  draw();
+  return {
+    active: () => current !== null,
+    /** Discards the dictation, because the form is closed. */
+    abandon: () => {
+      if (!current) return;
+      current.abandoned = true;
+      current.stop?.();
+      current = null;
+      changed(false);
+    },
+  };
+}
+
 /** The choice of the workflow, for a new project. A factory process older than this page knows only rewrites. */
 const choiceHtml = (chosen, known) => `<fieldset><legend>Workflow</legend>${Object.entries(WORKFLOWS).map(([id, w]) =>
   `<label class="choice"><input type="radio" name="workflow" value="${id}" ${id === chosen ? 'checked' : ''} ${known.includes(id) ? '' : 'disabled'}><span><b>${w.name}</b><span class="muted">${w.what}${known.includes(id) ? '' : ' Restart the factory to use it.'}</span></span></label>`).join('')}</fieldset>`;
@@ -1139,6 +1321,7 @@ async function openForm(id) {
   $('project-workflow').innerHTML = id ? '' : choiceHtml(workflow, Object.keys(defaults));
   // When editing, the list would miss the project's own repository.
   const offer = id ? null : offerRepositories();
+  let dictation = null;
   const fill = (values) => {
     $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name), offer && f.picker)).join('')}</fieldset>`).join('');
     $('project-problem').textContent = '';
@@ -1146,6 +1329,12 @@ async function openForm(id) {
       const draws = FORMS[workflow].flatMap((s) => s.fields).filter((f) => f.picker).map((f) => pickerOn($(`f-${f.name}`), offer));
       offer.draw = () => draws.forEach((draw) => draw());
     }
+    const spoken = FORMS[workflow].flatMap((s) => s.fields).find((f) => f.dictate);
+    dictation = spoken ? dictationOn($(`f-${spoken.name}`), (active) => {
+      // The other workflow has no such text area.
+      $('project-workflow').inert = active;
+      if (!active && $('project-problem').textContent === DICTATION.unfinished) $('project-problem').textContent = '';
+    }) : null;
   };
   fill(stored ?? defaults[workflow]);
   let before = JSON.stringify(formValues());
@@ -1171,12 +1360,17 @@ async function openForm(id) {
     else dialog.removeAttribute('closedby');
     $('project-progress').textContent = on ? 'Checking the project and generating its ID…' : '';
   };
-  const mayClose = () => JSON.stringify(formValues()) === before || confirm('Discard what you entered?');
+  const mayClose = () => (JSON.stringify(formValues()) === before && !dictation?.active()) || confirm('Discard what you entered?');
   dialog.oncancel = (e) => { if (e.target === dialog && ($('project-cancel').disabled || !mayClose())) e.preventDefault(); };
   $('project-cancel').onclick = () => { if (mayClose()) dialog.close(); };
+  dialog.onclose = () => dictation?.abandon();
   $('project-form').onsubmit = async (e) => {
     e.preventDefault();
     if ($('project-save').disabled) return;
+    if (dictation?.active()) {
+      $('project-problem').textContent = DICTATION.unfinished;
+      return;
+    }
     $('project-save').disabled = true;
     $('project-problem').textContent = '';
     if (!id) lock(true);
@@ -1201,6 +1395,8 @@ async function openForm(id) {
     }
   };
   dialog.showModal();
+  // The focus scrolls to the cursor, but a long goal is read from its start.
+  formInputs().forEach((e) => { e.scrollTop = 0; });
 }
 document.addEventListener('click', (e) => {
   const add = e.target.closest('[data-add-project]');
