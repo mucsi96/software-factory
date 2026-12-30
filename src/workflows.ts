@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Item, Task } from './backlog.ts';
 import { BACKLOG, isActive, isArchived, isPlanned, nextItem, nextItemId, readBacklog, readTasks, roadmapFile } from './backlog.ts';
-import type { Config, PrKind } from './config.ts';
+import type { Config, GoalConfig, PrKind } from './config.ts';
 import type { CostMeta } from './costs.ts';
 import { itemOf, prKind } from './pr.ts';
 
@@ -185,6 +185,12 @@ const branchRule = (branch: string): string =>
 
 const goalText = (goal: string): string => `The owner's goal for this project:\n\n<goal>\n${goal.trim()}\n</goal>`;
 
+/** What sessions and gates are told in addition if the factory created the repository: the goal's other rules assume existing code. */
+const newRepositoryRules = ({ newRepository }: GoalConfig): string[] =>
+  newRepository
+    ? ['The factory created this repository for the project, so it began without an application. The section "A new repository" of the `goal-delivery` skill applies too.']
+    : [];
+
 /** What every author and fix session is told after its task. */
 export const sessionRules = (config: Config): string =>
   config.workflow === 'rewrite'
@@ -192,6 +198,7 @@ export const sessionRules = (config: Config): string =>
     : [
         goalText(config.goal),
         `The roadmap towards it is \`${roadmapFile(config.id)}\`. Do only the task above, not the rest of the goal.`,
+        ...newRepositoryRules(config),
         branchRule(config.target.branch),
         "A software factory runs this session: its gates check your pull request, and it merges the pull request itself. No person answers, reviews or merges. This, the branch above and the pull request title you were given override what this repository's instructions, skills and OpenSpec lifecycle say about waiting for or asking a person, the branch to start from and to target, pull request titles, and who merges. Follow everything else they say.",
       ].join('\n\n');
@@ -205,6 +212,7 @@ export const gateRules = (config: Config): string[] =>
         goalText(config.goal),
         '',
         `The roadmap towards it is \`${roadmapFile(config.id)}\`. The work branch is \`${config.target.branch}\`. The factory merges the pull request itself after its gates pass, whatever this repository's lifecycle says about a person or another branch.`,
+        ...newRepositoryRules(config).flatMap((rule) => ['', rule]),
       ];
 
 /** The kind of a pull request with this title, if one of the workflow's stages opens such. Any other pull request isn't the factory's. */

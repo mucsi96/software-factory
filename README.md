@@ -320,6 +320,19 @@ When the project starts for the first time, the factory creates the **private** 
 `.github/workflows/check.yml`, a check that runs on every pull request and fails if a file has the markers of an unresolved merge
 conflict. The project's own build and tests are to replace it. Then the project continues like any goal project, and its page links the repository.
 
+There is no application yet, so the roadmap begins with one: its first item, `application`, delivers the smallest application that starts and shows
+its name, with its build, tests and CI. The features of the goal follow. If `main` has an application by the
+time you [start over](#starting-over), the new roadmap has no such item.
+
+The roadmap names the **stack** in one line above its items, for example
+`Stack: TypeScript on Node 24 with SQLite and Playwright, because the search needs one small server and Node is installed here.`
+
+- To decide it yourself, say it in the goal ("Use Python and Django."). Otherwise the factory chooses one that it can build and test on this machine
+  and in GitHub Actions, without paid services or secrets.
+- To change it, edit that line on the work branch while the project waits at the checkpoint after the roadmap, then press **Resume**. Without
+  that checkpoint the factory goes on at once, so say it in the goal.
+- The toolchain of a stack that you name must be installed on this machine. Otherwise the first step can't pass its gates, and the project is blocked with the reason.
+
 The checks of a private repository use the Actions minutes of your GitHub account. This first one takes seconds per run, but GitHub
 counts every job as at least one minute.
 
@@ -369,7 +382,8 @@ speech into text, once [Whisper is installed](#dictation). The factory then:
 
 1. creates the work branch, `factory/<id>`, from the base branch (the default branch unless you name another one);
 2. writes a **roadmap** of small changes, `openspec/roadmaps/<id>.md`, and waits for you at a checkpoint. Reorder, change or
-   skip (`[-]`) its items on the work branch, then press **Resume**. Clear **Checkpoints** in the form to go on without waiting;
+   skip (`[-]`) its items on the work branch, then press **Resume**. Clear **Checkpoints** in the form to go on without waiting. In a
+   new repository, the first item sets up the application, and you can change its [stack](#a-new-repository) there too;
 3. delivers the items one by one, each as an OpenSpec change: a pull request with the plan, one per
    implementation step, and one that archives the change. Each merges into the work branch after its gates pass;
 4. opens a **final pull request** to the base branch and leaves it to you.

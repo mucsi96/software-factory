@@ -37,6 +37,9 @@ goal. Everything after it is built on what you pass.
 Load the `factory-gate` and `goal-delivery` skills and read the repository's own instructions. Check
 against the goal and the code yourself, not against the pull request's description.
 
+If your task says that the factory created the repository, the section "A new repository" of `goal-delivery` says what else to check in
+a roadmap. It wins over the list below.
+
 **A roadmap pull request:**
 
 1. **Reaches the goal.** Done in order, the items deliver everything the goal asks for. A part of the goal

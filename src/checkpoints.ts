@@ -41,13 +41,13 @@ const reached = (progress: Progress, id: string): boolean => {
   return progress.items.some((i) => i.id === id && i.done);
 };
 
-const describeCheckpoint = (id: string, list: string): string =>
+const describeCheckpoint = (id: string, config: Config): string =>
   id === 'scaffold'
     ? 'Checkpoint after the scaffold: the project skills, AGENTS.md and openspec/config.yaml are on the migration branch. Adjust them (and the factory instructions) now.'
     : id === 'inventory'
       ? 'Checkpoint after the inventory: the backlog (openspec/backlog.md) is on the migration branch.'
       : id === 'roadmap'
-        ? `Checkpoint after the roadmap: the items (${list}) are on the work branch. Reorder, change or skip them ([-]) there now.`
+        ? `Checkpoint after the roadmap: the items (${workflowOf(config).backlog}) are on the work branch. Reorder, change or skip them ([-]) there now.${config.workflow === 'goal' && config.newRepository ? ' A stack that the roadmap names (`Stack:`) can be changed there too.' : ''}`
         : `Checkpoint after backlog item ${id}: it is archived.`;
 
 /** What the factory waits for before its next session, if anything: a manual pause or the first reached, unresumed checkpoint. */
@@ -55,7 +55,7 @@ export const currentHold = (config: Config, paths: Paths, progress: Progress | n
   const c = readCheckpoints(paths);
   if (c.pause) return { id: 'pause', ...c.pause };
   const id = progress ? (config.pauseAfter ?? []).find((cp) => reached(progress, cp) && !c.resumed[cp]) : undefined;
-  return id ? { id, reason: describeCheckpoint(id, workflowOf(config).backlog) } : null;
+  return id ? { id, reason: describeCheckpoint(id, config) } : null;
 };
 
 /** Pauses the factory before its next session (the running session finishes). */

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Config, PrKind } from './config.ts';
+import type { Config, GoalConfig, PrKind } from './config.ts';
 import { pipelineOf } from './pipeline.ts';
 import { nextItemId } from './backlog.ts';
 import { prKind } from './pr.ts';
@@ -214,6 +214,15 @@ test('goal: every session and gate gets the goal, the work branch, and that the 
   const rewrite = { workflow: 'rewrite', target: { repo: 'o/r', branch: 'rewrite' } } as Config;
   assert.match(sessionRules(rewrite), /^All work happens on the branch `rewrite`\. .* any other branch\.$/);
   assert.deepEqual(gateRules(rewrite), []);
+});
+
+test('goal: only in a repository that the factory created are sessions and gates told that it began without an application', () => {
+  const goal = { id: 'film-search', workflow: 'goal', target: { repo: 'o/film-search', branch: 'factory/film-search' }, goal: 'Find films.', baseBranch: 'main' } as GoalConfig;
+  const paragraph = /\n\nThe factory created this repository for the project, so it began without an application\. The section "A new repository" of the `goal-delivery` skill applies too\.(\n\n|$)/;
+  const told = (config: Config): string[] => [sessionRules(config), gateRules(config).join('\n')];
+  told({ ...goal, newRepository: true }).forEach((rules) => assert.match(rules, paragraph));
+  const rewrite = { workflow: 'rewrite', target: { repo: 'o/r', branch: 'rewrite' } } as Config;
+  [goal, rewrite].flatMap(told).forEach((rules) => assert.doesNotMatch(rules, /created this repository|A new repository/));
 });
 
 test('progress is read from the pushed branch, with the bootstrap stages and the list of the workflow', () => {

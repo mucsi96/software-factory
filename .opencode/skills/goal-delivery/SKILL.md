@@ -49,7 +49,8 @@ Never deploy, release, publish, change repository settings, or start workflows b
 
 ## The roadmap
 
-An ordered list of small changes that together reach the goal.
+An ordered list of small changes that together reach the goal. If your task says that the factory created the
+repository, read [A new repository](#a-new-repository) first: it changes some of these rules.
 
 1. **Survey** the code, tests, docs and `openspec/specs/`. Find out what the goal needs that already
    exists. An item never repeats behavior the repository has.
@@ -137,6 +138,74 @@ One pull request with all planning artifacts of the change named in your task: p
 1. Use the `openspec-archive-change` skill; sync the delta specs into `openspec/specs/`.
 2. Mark the item `[x]` in the roadmap. Commit only `openspec/`.
 3. `openspec validate --all --strict` passes.
+
+## A new repository
+
+This section applies only if your task says that the factory created the repository for the project. Where it differs from the
+rest of this skill, it wins.
+
+Such a repository began with a `README.md` and a first check, `.github/workflows/check.yml`, that only looks for the markers of
+a merge conflict. Whether it has an application by now, look yourself: on the work branch, or as a gate on the pull request's
+base. A README, a licence, notes and the first check are none. The owner can have merged one before the project started over.
+
+### Its roadmap
+
+If there is an application, write the roadmap by the usual rules, without an item that sets one up. If there is none:
+
+1. **The first item is `application` (new)**, with exactly this capability name and a title like the one in the example. It delivers
+   the smallest running application for the goal, with its build, a test and CI: a page, or a command, that shows
+   the application's name. It has no feature of the goal. It is the only item for foundations; every other one delivers a part of the goal.
+2. **One line above the items names the stack and the reason**: `Stack: <what>, because <why>.`, between the status legend and the
+   first item. The owner can change it there before anything is built, so name the stack nowhere else: the
+   item's notes and the OpenSpec context refer to this line.
+3. **Choose the stack.** What the goal says comes first, and is then the reason. Otherwise take the simplest one that fits the goal and
+   - whose toolchain is installed on this machine (look: run its version commands) or comes with the project's own package manager,
+     because every later session builds and tests with it here;
+   - that builds and tests in GitHub Actions;
+   - that needs no paid service, account or secret.
+
+   If the goal names a stack whose toolchain is missing here, keep it, and say in the pull request body what has to be installed.
+4. **The OpenSpec context**, if your task asks for the configuration, says what the product is, and that the roadmap (with its path)
+   names the stack until the application is there. It names no stack, structure or commands. The rest of the
+   configuration is as in "Setting up OpenSpec".
+
+For the goal "Visitors find a film by a part of its title.":
+
+```markdown
+# Roadmap: visitors find films
+
+Each item becomes one OpenSpec change (`<id>-<capability>`, lowercase, `/` replaced by `-`).
+The factory delivers them top to bottom.
+
+Status: `[ ]` todo · `[~]` in progress · `[x]` archived · `[-]` skipped (reason given)
+
+Stack: TypeScript on Node 24 with SQLite and Playwright, because the search needs one small server and Node is installed here.
+
+- [ ] **F01 `application` (new)** - The application starts and shows its name: stack, tests and CI are set up.
+  - Scope: one page with the name "Film Search", its test, and a pipeline that builds and tests it on every pull request. No search yet.
+  - Notes: the stack is on the line `Stack:` above.
+- [ ] **F02 `film-search` (new)** - Search by title: a visitor finds a film by a part of its title.
+  - Scope: a search field and the list of films that match. Sorting is left out.
+  - Notes: depends on F01. Open: where the films come from.
+```
+
+### Its application
+
+The plan and the steps use the stack that the line `Stack:` of the merged roadmap names. The owner can have changed it at the checkpoint, so
+don't take it from the roadmap's pull request.
+
+### What its gates check
+
+**The roadmap.** If the base has no application, each of these is a blocker:
+
+- the first item isn't `application` (new), or another item is for foundations only;
+- the line `Stack: …, because ….` above the items is missing;
+- the stack contradicts the goal, or, if the goal names none, can't be built and tested here and in GitHub Actions without
+  a paid service, account or secret;
+- a new `openspec/config.yaml` doesn't refer to the roadmap for the stack, or names a stack itself.
+
+The item `application` is then never "an item the goal doesn't need", and a context without the stack and the checks is correct.
+If the base has an application, an item that sets one up is a blocker, and the usual checks apply.
 
 ## Gates
 
