@@ -274,11 +274,15 @@ goal project never continues an existing branch, because its ID is a new name. A
 
 Click the **Repository** field to choose from the repositories your GitHub login can push to, the one with the latest
 push first. Typing narrows the list by any part of `owner/name`; the arrow keys and Enter choose from it too. Archived
-repositories and those of other projects aren't listed. For a goal, the first choice is **Create a new repository**. You can
+repositories and those of other projects aren't listed. For a goal, the first choice is **Create a new repository**. It opens
+the field **Boilerplate**, for a repository whose [way of working](#a-boilerplate) the new one takes over. You can
 still type a name that isn't on the list. The list needs the [access token](#access-token) in this browser. Without it, the
 field is a plain text field with a button to enter the token; a goal can still get a new repository.
 When GitHub can't be asked or the running factory is older than the page, the field says so and takes a typed name; the
 next click on it tries again.
+
+The **Boilerplate** field works the same way, but its list has more: every repository your GitHub login has access to, also archived ones, those it
+can only read and those of other projects, because a boilerplate is only read.
 
 The factory checks everything with its GitHub login before it saves: the repositories and branches must exist (the
 work branch doesn't have to, nor a repository that the factory is to create), and the repository must allow pushes and
@@ -288,7 +292,7 @@ A new project waits: nothing is cloned and no agent runs until you press **Start
 `npm run factory -- resume --project <id>`). No restart is needed.
 
 **Edit project…** in the **⋯** menu of its page changes the texts, models and checkpoints at any time,
-from the project's next cycle on. The repository, a goal's base branch, and a rewrite's template and branch of
+from the project's next cycle on. The repository, a goal's base branch and boilerplate, and a rewrite's template and branch of
 the old application can change only until the first start, the ID and the workflow never. A project keeps its
 work branch, unless you choose another repository before the start: then the factory chooses it again. Settings
 equal to the shared default aren't stored, so they follow `factory.json`.
@@ -301,7 +305,7 @@ waiting, and without the checks on GitHub.
 
 A goal can also start without a repository: choose **Create a new repository** in the **Repository** field. The repository will belong to
 your GitHub login, be named like the project's ID and have the base branch `main`, so the form doesn't ask for one. Adding the project creates nothing
-on GitHub. Until you start it, its page says that the repository is not created yet, and with **Edit…** you can still enter an existing one instead.
+on GitHub. Until you start it, its page says that the repository is not created yet, and with **Edit…** you can still enter an existing one instead, or change its [boilerplate](#a-boilerplate).
 
 For another name or owner, write `project.json` by hand with `"newRepository": true`, the name the repository is to have, below an owner for
 whom your GitHub login can create repositories, and the base branch `main`:
@@ -348,14 +352,15 @@ counts every job as at least one minute. The pipeline that replaces it builds an
 
 ##### A boilerplate
 
-The new repository can take over the way of working of a repository you already have. Name it in `project.json`, next to
-`"newRepository": true`, before the project's first start:
+The new repository can take over the way of working of a repository you already have. Choose it in the field **Boilerplate**, which the form shows
+while a new repository is chosen. It is optional. Until the project's first start, **Edit…** can change or empty it; entering an existing repository
+instead of the new one drops it. In a `project.json` written by hand, it stands next to `"newRepository": true`:
 
 ```json
   "boilerplate": "mucsi96/film-tracker",
 ```
 
-Your GitHub login must be able to read it. Then the project begins with one more stage: a session opens the pull request
+Your GitHub login must be able to read it, and it needs at least one commit. Then the project begins with one more stage: a session opens the pull request
 `factory-bootstrap - boilerplate`, and the roadmap is written once that is merged. It takes over, from the default branch and adapted to the new project:
 
 - the **project skills**, and the files that install further ones;

@@ -1397,10 +1397,12 @@ test('the form of a new project starts with the shared defaults', () =>
   }));
 
 type FormRules = {
-  FORMS: Record<string, { fields: { name: string; dictate?: boolean; creates?: boolean; existing?: boolean }[] }[]>;
+  FORMS: Record<string, { fields: { name: string; dictate?: boolean; creates?: boolean; existing?: boolean; created?: boolean; picker?: string; hint?: string }[] }[]>;
+  isAsked: (field: { existing?: boolean; created?: boolean }, repository: { creates: boolean; created: boolean }) => boolean;
+  hintOf: (field: { hint?: string }, use: { fixed: boolean; known: boolean }) => string;
   problemElsewhere: (problem: { field: string; reason: string }) => string;
 };
-const { FORMS, problemElsewhere } = scriptOf<FormRules>('form-rules', 'FORMS', 'problemElsewhere');
+const { FORMS, isAsked, hintOf, problemElsewhere } = scriptOf<FormRules>('form-rules', 'FORMS', 'isAsked', 'hintOf', 'problemElsewhere');
 
 test('the page asks for everything a new project needs, but not for an ID', () =>
   withDashboard({}, async ({ call }) => {
@@ -1409,15 +1411,41 @@ test('the page asks for everything a new project needs, but not for an ID', () =
     for (const known of [values, forGoal]) {
       const names = FORMS[known.workflow].flatMap((section) => section.fields).map((f) => f.name);
       assert.equal(names.includes('id'), false);
-      // The workflow is a choice of its own, and the old application's repository is only for requests. So is the boilerplate, until the form offers it.
-      assert.deepEqual(names.sort(), Object.keys(known).filter((name) => !['workflow', 'legacy.repo', 'boilerplate'].includes(name)).sort());
+      // The workflow is a choice of its own, and the old application's repository is only for requests.
+      assert.deepEqual(names.sort(), Object.keys(known).filter((name) => !['workflow', 'legacy.repo'].includes(name)).sort());
     }
   }));
 
-test('only a goal can have a new repository, and then no base branch is asked for', () => {
-  const marked = (mark: 'creates' | 'existing') => Object.entries(FORMS).flatMap(([workflow, sections]) => sections.flatMap((s) => s.fields).filter((f) => f[mark]).map((f) => [workflow, f.name]));
+test('only a goal can have a new repository, and then a boilerplate is asked for instead of a base branch', () => {
+  const marked = (mark: 'creates' | 'existing' | 'created') => Object.entries(FORMS).flatMap(([workflow, sections]) => sections.flatMap((s) => s.fields).filter((f) => f[mark]).map((f) => [workflow, f.name]));
   assert.deepEqual(marked('creates'), [['goal', 'target.repo']]);
   assert.deepEqual(marked('existing'), [['goal', 'baseBranch']]);
+  assert.deepEqual(marked('created'), [['goal', 'boilerplate']]);
+
+  const asked = (repository: { creates: boolean; created: boolean }) => FORMS.goal[0].fields.filter((f) => isAsked(f, repository)).map((f) => f.name);
+  assert.deepEqual(asked({ creates: true, created: true }), ['target.repo', 'boilerplate']);
+  assert.deepEqual(asked({ creates: false, created: false }), ['target.repo', 'baseBranch']);
+  // Editing a project whose repository is a new one.
+  assert.deepEqual(asked({ creates: false, created: true }), ['target.repo', 'baseBranch', 'boilerplate']);
+});
+
+test('the boilerplate is optional, says what is taken over, and has its own list without a new repository', () => {
+  const field = FORMS.goal.flatMap((s) => s.fields).find((f) => f.name === 'boilerplate');
+  assert.ok(field);
+  assert.deepEqual([field.picker, field.creates], ['boilerplates', undefined]);
+  assert.match(hintOf(field, { fixed: false, known: true }), /^Optional\. .*skills, OpenSpec workflow and agent instructions/);
+  assert.match(hintOf(field, { fixed: true, known: true }), /^Fixed since the project was started/);
+  // The defaults of an older process don't have the field.
+  assert.match(hintOf(field, { fixed: false, known: false }), /older than this page and needs a restart/);
+
+  const all: Offer = { ...offer('o/learn-language', 'team/rules', 'o/notes'), canCreate: true };
+  assert.deepEqual(pickerView(all, '', field.creates).entries.map((r) => r.name), ['o/learn-language', 'team/rules', 'o/notes']);
+  const unlisted = pickerView(all, 'someone/public-rules', field.creates);
+  assert.deepEqual(unlisted.entries, []);
+  assert.match(unlisted.notice, /The typed name can still be used/);
+  const locked = pickerView({ state: 'locked', repositories: [] }, '', field.creates);
+  assert.deepEqual(locked.entries, []);
+  assert.match(locked.button, /access token/);
 });
 
 test('a factory that still demands an ID needs a restart, says the form; other problems keep their reason', () => {
