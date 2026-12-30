@@ -194,6 +194,28 @@ Stack: TypeScript on Node 24 with SQLite and Playwright, because the search need
 The plan and the steps use the stack that the line `Stack:` of the merged roadmap names. The owner can have changed it at the checkpoint, so
 don't take it from the roadmap's pull request.
 
+This is for the item `application`; later items follow the usual rules.
+
+**The plan** puts all of this into the first checkbox, even if that makes it larger than others: without the pipeline the
+application would merge unchecked, and without the application the pipeline has nothing to build. Add more checkboxes only for what can come later. The
+specs say what the application shows. The build, the pipeline and the instructions aren't behavior of the product: they belong in the design and the tasks.
+
+**The first step** delivers together:
+
+1. **The application** with its build: it starts with one command and shows its name. No feature of the goal yet.
+2. **A test** of what it shows, which fails if the name is missing. Tests can run twice at the same time on this machine: use free ports, and
+   derive the names of containers and databases from the checkout's directory.
+3. **The pipeline**, in `.github/workflows/check.yml`: steps that build and test the application replace the step that looks for conflict markers,
+   and the comment at the top that announces this goes. Set `timeout-minutes` to what the build needs. The trigger stays `pull_request` without a
+   filter for branches or paths, because a pull request without a check, also one that changes only `openspec/`, fails its `ci` gate. The permissions stay `contents: read`.
+4. **`AGENTS.md`**: what the product is, the stack, the structure, the conventions, and the commands to start, build, check and test. Run each
+   command as you wrote it before you commit.
+5. **`README.md`** says how to start the application.
+6. **The context in `openspec/config.yaml`** refers to `AGENTS.md` for the stack and the commands, instead of to the roadmap. Leave the rest of the file as it is.
+7. **`.gitignore`** has everything that the build, the tests and the package manager create.
+
+No step of this item sets up a deployment or publishes anything: no such job, and no push of a package, an image or a release.
+
 ### What its gates check
 
 **The roadmap.** If the base has no application, each of these is a blocker:
@@ -206,6 +228,26 @@ don't take it from the roadmap's pull request.
 
 The item `application` is then never "an item the goal doesn't need", and a context without the stack and the checks is correct.
 If the base has an application, an item that sets one up is a blocker, and the usual checks apply.
+
+**The plan of `application`.** Each of these is a blocker:
+
+- the stack isn't the one on the line `Stack:` of the roadmap on the base branch;
+- the first checkbox leaves out a part of what the first step delivers (the list in "Its application"), or the design doesn't say how the pipeline builds and tests;
+- a checkbox sets up a deployment, publishes something, or delivers a feature of the goal.
+
+A first checkbox that is larger than others is then correct, and so are specs that don't mention the build, the pipeline and the instructions.
+
+**The review of its first step.** Each of these is a blocker:
+
+- the log of the pipeline's run on this pull request (`gh run view <id> --log`) doesn't show that the application was built and its test ran. A green check alone proves nothing: the first check was green too;
+- the trigger has a filter for branches or paths, or a condition skips the build or the test on some pull requests;
+- a job or a step deploys the application, or publishes a package, an image or a release;
+- another part of what the first step delivers is missing, or `openspec/config.yaml` still refers to the roadmap for the stack.
+
+Replacing the first check, and changing the context in `openspec/config.yaml`, are then correct.
+
+**The acceptance of its first step.** Run the commands in `AGENTS.md` as they are written: start, build, check and test. One that doesn't work, or an
+application that starts and doesn't show its name, is a blocker. Stop what you started.
 
 ## Gates
 

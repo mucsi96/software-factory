@@ -38,7 +38,7 @@ Load the `factory-gate` and `goal-delivery` skills and read the repository's own
 against the goal and the code yourself, not against the pull request's description.
 
 If your task says that the factory created the repository, the section "A new repository" of `goal-delivery` says what else to check in
-a roadmap. It wins over the list below.
+a roadmap and in the plan of `application`. It wins over the list below.
 
 **A roadmap pull request:**
 

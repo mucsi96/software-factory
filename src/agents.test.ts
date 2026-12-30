@@ -149,4 +149,27 @@ test('a new repository: a roadmap without the application or its stack fails the
   ['factory-goal-roadmap', 'factory-goal-plan-gate'].forEach((agent) => assert.match(readFileSync(agentFile(agent), 'utf8'), /"A new\s+repository"/, agent));
 });
 
+test('a new repository: the first step of the application brings its test, pipeline and instructions with it', () => {
+  const application = newRepositorySection().part('Its application');
+  assert.match(application, /\*\*The plan\*\* puts all of this into the first checkbox/);
+  assert.match(application, /\*\*The first step\*\* delivers together: 1\. \*\*The application\*\*.* 2\. \*\*A test\*\*/);
+  assert.match(application, /\*\*The pipeline\*\*, in `\.github\/workflows\/check\.yml`: steps that build and test the application replace the step that looks for conflict markers/);
+  assert.match(application, /The trigger stays `pull_request` without a filter for branches or paths/);
+  assert.match(application, /`AGENTS\.md`\*\*: .*the stack, the structure, the conventions, and the commands to start, build, check and test/);
+  assert.match(application, /`README\.md`\*\* says how to start the application/);
+  assert.match(application, /`openspec\/config\.yaml`\*\* refers to `AGENTS\.md` for the stack and the commands/);
+  assert.match(application, /No step of this item sets up a deployment or publishes anything/);
+});
+
+test('a new repository: a first step without a pipeline that builds and tests, or with a deployment, fails its gates', () => {
+  const gates = newRepositorySection().part('What its gates check');
+  const [, plan, review, acceptance] = /\*\*The plan of `application`\.\*\*(.*)\*\*The review of its first step\.\*\*(.*)\*\*The acceptance of its first step\.\*\*(.*)/.exec(gates) ?? [];
+  assert.match(plan, /a blocker: .*the stack isn't the one on the line `Stack:`.*the first checkbox leaves out/);
+  assert.match(review, /a blocker: - the log of the pipeline's run on this pull request \(`gh run view <id> --log`\) doesn't show that the application was built and its test ran/);
+  assert.match(review, /- the trigger has a filter/);
+  assert.match(review, /- a job or a step deploys the application, or publishes a package, an image or a release/);
+  assert.match(acceptance, /Run the commands in `AGENTS\.md` as they are written: start, build, check and test\..*a blocker/);
+  ['plan', 'review', 'acceptance'].forEach((gate) => assert.match(readFileSync(agentFile(`factory-goal-${gate}-gate`), 'utf8'), /"A new\s+repository" of `goal-delivery`[^]*It wins over the list/, gate));
+});
+
 test("the agent that names a new project can't use any tool", () => assert.deepEqual(rulesOf(NAMING), [{ action: '*', resource: '*', effect: 'deny' }]));

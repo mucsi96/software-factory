@@ -182,6 +182,7 @@ const work = {
   }],
   'factory-goal-implement': ['openspec/' + name + '/step-1.1', name + ' - 1.1 - Search', () => {
     git('rm', '-q', '--ignore-unmatch', 'test/old.test.ts');
+    mkdirSync('src', { recursive: true });
     writeFileSync('src/' + (name === 'f01-film-search' ? 'search' : name) + '.ts', 'search');
     writeFileSync(change + '/tasks.md', '- [x] 1.1 Search\n');
   }],
@@ -583,7 +584,7 @@ const withNewRepository = (fn: (d: NewRepository) => void): void => {
   }
 };
 
-test('the first start of a goal with a new repository creates it, once, and goes on with the roadmap', { timeout: 120_000 }, () =>
+test('the first start of a goal with a new repository creates it, once, and goes on with the roadmap and the first item', { timeout: 120_000 }, () =>
   withNewRepository(({ dir, paths, hub, cli, once, events, calls, sessions, hubState }) => {
     assert.equal(once(), 'continue');
     assert.deepEqual(events('cycle-error'), []);
@@ -620,6 +621,16 @@ test('the first start of a goal with a new repository creates it, once, and goes
     assert.deepEqual(sessions().map((s) => s.agent), ['factory-goal-roadmap', 'factory-goal-plan-gate']);
     sessions().forEach(({ agent, prompt }) => assert.match(prompt, NEW_REPOSITORY, agent));
     assert.match(String(events('held')[0].reason), /openspec\/roadmaps\/film-search\.md.* A stack that the roadmap names \(`Stack:`\) can be changed there too\.$/);
+
+    // The first item's plan and step, each through its gates, are told the same.
+    cli('resume');
+    assert.deepEqual(Array.from({ length: 4 }, once), Array.from({ length: 4 }, () => 'continue'));
+    assert.deepEqual(sessions().slice(2).map((s) => s.agent), [
+      'factory-goal-plan', 'factory-goal-plan-gate',
+      'factory-goal-implement', 'factory-goal-review-gate', 'factory-goal-acceptance-gate',
+    ]);
+    sessions().slice(2).forEach(({ agent, prompt }) => assert.match(prompt, NEW_REPOSITORY, agent));
+    assert.equal(events('merged').length, 3);
 
     // Started over, its work branch begins again from the same first commit.
     cli('reset', '--confirm', WORK);
