@@ -61,7 +61,8 @@
   #project-form input:disabled { color: var(--muted); background: none; }
   #project-form [aria-invalid="true"] { border-color: var(--bad); }
   #project-form small { display: block; color: var(--muted); margin-top: 4px; }
-  #project-form .problem { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; } #project-form #project-problem { margin: 0; }
+  #project-form .problem { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; } #project-form .buttons p { margin: 0; }
+  #project-form [inert] { opacity: .6; }
   #project-form .buttons { position: sticky; bottom: -1px; z-index: 1; align-items: center; margin: 16px -20px 0; padding: 12px 20px; background: var(--panel); border-top: 1px solid var(--line); }
   #project-form .choice { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-weight: 400; cursor: pointer; }
   #project-form .choice b { display: block; } #project-form .choice:has(:checked) { border-color: #1f6feb; background: #1f6feb1a; } #project-form .choice:has(:disabled) { opacity: .6; cursor: default; }
@@ -72,7 +73,7 @@
   .picker [role="option"]:hover { background: #ffffff12; } .picker [role="option"][aria-selected="true"] { background: #1f6feb4d; }
   #project-form .picker small { flex: none; margin: 0; font: 12px system-ui, sans-serif; }
   #project-form .notice { margin: 4px 0 0; font-size: 13px; } #project-form .notice:empty { margin: 0; } .notice button { padding: 6px 10px; text-align: left; cursor: pointer; }
-  @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } .picker [role="option"], .notice button { padding: 12px 10px; } }
+  @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } .picker [role="option"], .notice button { padding: 12px 10px; } #project-form .buttons { flex-wrap: wrap; } #project-form .buttons .spacer:has(:not(:empty)) { flex-basis: 100%; } }
   .muted { color: var(--muted); }
   details.log > summary { cursor: pointer; margin: 0; list-style: none; display: flex; align-items: center; gap: 8px; }
   details.log > summary::before { content: '▸'; transition: transform .15s; }
@@ -356,7 +357,7 @@
     <div id="project-workflow"></div>
     <div id="project-fields"></div>
     <div class="buttons">
-      <p id="project-problem" class="problem spacer" role="alert"></p>
+      <div class="spacer"><p id="project-problem" class="problem" role="alert"></p><p id="project-progress" class="muted" role="status"></p></div>
       <button type="button" id="project-cancel">Cancel</button><button type="submit" id="project-save"></button>
     </div>
   </form>
@@ -397,6 +398,53 @@ function pickerKey(key, { open, marked, count }) {
   if (key === 'ArrowDown') return mark(open ? Math.min(marked + 1, count - 1) : 0);
   if (key === 'ArrowUp') return mark(open && marked >= 0 ? Math.max(marked - 1, 0) : count - 1);
   return unused;
+}
+</script>
+<script id="form-rules">
+/* The form of a project, without the page: src/ui.test.ts runs this element. The names are the fields of its project.json. */
+const WORKFLOWS = {
+  rewrite: { name: 'Rewrite', what: 'Rebuilds the application of the repository on the stack of a template, on an empty branch.' },
+  goal: { name: 'Goal', what: 'Delivers a larger goal in an existing repository, with its own stack and rules, as a series of small changes.' },
+};
+const REPO = { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.', picker: true };
+const settings = (checkpoints) => ({ title: 'Settings', fields: [
+  { name: 'pauseAfter', label: 'Checkpoints', placeholder: 'none', full: true, hint: checkpoints },
+  { name: 'models.author', label: 'Model for planning', placeholder: 'OpenCode’s default' },
+  { name: 'models.implement', label: 'Model for implementing', placeholder: 'OpenCode’s default' },
+  { name: 'models.gate', label: 'Model for the gates', placeholder: 'OpenCode’s default', full: true },
+] });
+const FORMS = {
+  rewrite: [
+    { title: 'Project', fields: [
+      REPO,
+      { name: 'legacy.ref', label: 'Branch of the old application', placeholder: 'the default branch', hint: 'The requirements are read from it.' },
+    ] },
+    { title: 'New application', fields: [
+      { name: 'product.name', label: 'Name', placeholder: 'my-app', hint: 'As used in the code.' },
+      { name: 'product.title', label: 'Title', placeholder: 'My App', hint: 'As users see it.' },
+      { name: 'product.summary', label: 'Summary', placeholder: 'a personal web app for …', area: 3, hint: 'What it is, in business terms. The agents that build it know the product only from this and the specs.' },
+      { name: 'template.repo', label: 'Template repository', placeholder: 'owner/name', hint: 'Its stack, skills and pipeline are taken over.' },
+      { name: 'template.ref', label: 'Template branch', placeholder: 'the default branch' },
+    ] },
+    settings('Where it waits for you: scaffold, inventory or backlog items like F01, separated by commas.'),
+  ],
+  goal: [
+    { title: 'Project', fields: [
+      REPO,
+      { name: 'baseBranch', label: 'Base branch', placeholder: 'the default branch', hint: 'When the goal is reached, a pull request to it waits for you.' },
+    ] },
+    { title: 'Goal', fields: [
+      { name: 'goal', label: 'What should be reached', placeholder: 'Visitors can search the films by title, genre and year. …', area: 8, hint: 'In your own words: what people can do afterwards, what matters, what to leave out. The factory turns it into a roadmap of small changes.' },
+    ] },
+    settings('Where it waits for you: roadmap or roadmap items like F01, separated by commas.'),
+  ],
+};
+
+/** What the form says about a problem with something it has no field for. Only a factory process older than this page still demands an ID. */
+function problemElsewhere({ field, reason }) {
+  return field === 'id'
+    ? 'The running factory is older than this page and needs a restart: press Ctrl+C in its terminal, then start it with npm run factory -- run. After that, press “Add project” again; what you entered stays here.'
+    : `${field} ${reason}.`;
 }
 </script>
 <script>
@@ -931,47 +979,7 @@ $('menu').addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(); 
 document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) toggleMenu(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('menu-items').hidden) { toggleMenu(false); $('menu').focus(); } });
 
-/* ---------- The form of a project. The names are the fields of its project.json. ---------- */
-const WORKFLOWS = {
-  rewrite: { name: 'Rewrite', what: 'Rebuilds the application of the repository on the stack of a template, on an empty branch.' },
-  goal: { name: 'Goal', what: 'Delivers a larger goal in an existing repository, with its own stack and rules, as a series of small changes.' },
-};
-const ID = { name: 'id', label: 'ID', placeholder: 'my-app', hint: 'Lowercase words joined by hyphens. Can’t be changed later.' };
-const REPO = { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.', picker: true };
-const settings = (checkpoints) => ({ title: 'Settings', fields: [
-  { name: 'pauseAfter', label: 'Checkpoints', placeholder: 'none', full: true, hint: checkpoints },
-  { name: 'models.author', label: 'Model for planning', placeholder: 'OpenCode’s default' },
-  { name: 'models.implement', label: 'Model for implementing', placeholder: 'OpenCode’s default' },
-  { name: 'models.gate', label: 'Model for the gates', placeholder: 'OpenCode’s default', full: true },
-] });
-const FORMS = {
-  rewrite: [
-    { title: 'Project', fields: [
-      ID,
-      REPO,
-      { name: 'legacy.ref', label: 'Branch of the old application', placeholder: 'the default branch', hint: 'The requirements are read from it.' },
-    ] },
-    { title: 'New application', fields: [
-      { name: 'product.name', label: 'Name', placeholder: 'my-app', hint: 'As used in the code.' },
-      { name: 'product.title', label: 'Title', placeholder: 'My App', hint: 'As users see it.' },
-      { name: 'product.summary', label: 'Summary', placeholder: 'a personal web app for …', area: 3, hint: 'What it is, in business terms. The agents that build it know the product only from this and the specs.' },
-      { name: 'template.repo', label: 'Template repository', placeholder: 'owner/name', hint: 'Its stack, skills and pipeline are taken over.' },
-      { name: 'template.ref', label: 'Template branch', placeholder: 'the default branch' },
-    ] },
-    settings('Where it waits for you: scaffold, inventory or backlog items like F01, separated by commas.'),
-  ],
-  goal: [
-    { title: 'Project', fields: [
-      { ...ID, placeholder: 'film-search' },
-      REPO,
-      { name: 'baseBranch', label: 'Base branch', placeholder: 'the default branch', hint: 'When the goal is reached, a pull request to it waits for you.' },
-    ] },
-    { title: 'Goal', fields: [
-      { name: 'goal', label: 'What should be reached', placeholder: 'Visitors can search the films by title, genre and year. …', area: 8, hint: 'In your own words: what people can do afterwards, what matters, what to leave out. The factory turns it into a roadmap of small changes.' },
-    ] },
-    settings('Where it waits for you: roadmap or roadmap items like F01, separated by commas.'),
-  ],
-};
+/* ---------- The form of a project ---------- */
 const fieldHtml = (f, value, fixed, picker) => {
   const id = `f-${f.name}`;
   const attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem${picker ? ` ${id}-notice` : ''}" ${fixed ? 'disabled' : ''}`;
@@ -1104,12 +1112,9 @@ function showProblems(problems) {
     // Reasons mark names like in Markdown, for the terminal.
     $(`${e.id}-problem`).textContent = found.map((p) => p.reason.replace(/`([^`]*)`/g, '“$1”')).map((r) => r[0].toUpperCase() + r.slice(1) + '.').join(' ');
   });
-  const elsewhere = problems.filter((p) => !inputs.some((e) => e.name === p.field)).map((p) => `${p.field} ${p.reason}.`);
+  const elsewhere = problems.filter((p) => !inputs.some((e) => e.name === p.field)).map(problemElsewhere);
   $('project-problem').textContent = [problems.length > elsewhere.length ? 'Not saved: see the marked fields.' : '', ...elsewhere].filter(Boolean).join(' ');
-  const first = inputs.find((e) => e.getAttribute('aria-invalid'));
-  // Leaving it first closes a list that was opened while saving.
-  first?.blur();
-  first?.focus();
+  inputs.find((e) => e.getAttribute('aria-invalid'))?.focus();
 }
 
 /** Opens the form for a new project, or for the one with this ID. */
@@ -1128,14 +1133,14 @@ async function openForm(id) {
   $('project-title').textContent = id ? `Edit ${id}` : 'Add a project';
   $('project-intro').textContent = id
     ? 'Changes count from the project’s next cycle. A running agent session finishes as it began.'
-    : 'One GitHub repository the factory works on by itself. The project waits until you start it.';
+    : 'One GitHub repository the factory works on by itself. It gets a short ID, written by AI, and waits until you start it.';
   $('project-save').textContent = id ? 'Save' : 'Add project';
   $('project-save').disabled = false;
   $('project-workflow').innerHTML = id ? '' : choiceHtml(workflow, Object.keys(defaults));
   // When editing, the list would miss the project's own repository.
   const offer = id ? null : offerRepositories();
   const fill = (values) => {
-    $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.filter((f) => !(id && f.name === 'id')).map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name), offer && f.picker)).join('')}</fieldset>`).join('');
+    $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name), offer && f.picker)).join('')}</fieldset>`).join('');
     $('project-problem').textContent = '';
     if (offer) {
       const draws = FORMS[workflow].flatMap((s) => s.fields).filter((f) => f.picker).map((f) => pickerOn($(`f-${f.name}`), offer));
@@ -1154,19 +1159,30 @@ async function openForm(id) {
     fill({ ...defaults[workflow], ...typed[workflow] });
     if (untouched) before = JSON.stringify(formValues());
     // What both have in common moves along.
-    ['id', 'target.repo', 'models.author', 'models.implement', 'models.gate'].forEach((name) => { $(`f-${name}`).value = now[name]; });
+    ['target.repo', 'models.author', 'models.implement', 'models.gate'].forEach((name) => { $(`f-${name}`).value = now[name]; });
     offer?.draw();
   };
+  /** While a new project is added, the form can be neither changed nor closed: closing it would suggest that nothing is saved. */
+  const lock = (on) => {
+    ['project-workflow', 'project-fields'].forEach((part) => { $(part).inert = on; });
+    $('project-cancel').disabled = on;
+    // A second Escape would close it whatever `oncancel` says.
+    if (on) dialog.setAttribute('closedby', 'none');
+    else dialog.removeAttribute('closedby');
+    $('project-progress').textContent = on ? 'Checking the project and generating its ID…' : '';
+  };
   const mayClose = () => JSON.stringify(formValues()) === before || confirm('Discard what you entered?');
-  dialog.oncancel = (e) => { if (e.target === dialog && !mayClose()) e.preventDefault(); };
+  dialog.oncancel = (e) => { if (e.target === dialog && ($('project-cancel').disabled || !mayClose())) e.preventDefault(); };
   $('project-cancel').onclick = () => { if (mayClose()) dialog.close(); };
   $('project-form').onsubmit = async (e) => {
     e.preventDefault();
     if ($('project-save').disabled) return;
     $('project-save').disabled = true;
     $('project-problem').textContent = '';
+    if (!id) lock(true);
     try {
-      const saved = await change(id ? `/api/projects/${id}/config` : '/api/projects', id ? formValues() : { workflow, ...formValues() });
+      // Unlocked before anything is shown, because a locked field can't get the focus.
+      const saved = await change(id ? `/api/projects/${id}/config` : '/api/projects', id ? formValues() : { workflow, ...formValues() }).finally(() => lock(false));
       if (!saved) $('project-problem').textContent = 'No access token given; nothing was saved.';
       else if (saved.status === 422) showProblems((await saved.json()).problems);
       else if (!saved.ok) $('project-problem').textContent = `Not saved: ${await saved.text()}`;
@@ -1180,6 +1196,8 @@ async function openForm(id) {
       $('project-problem').textContent = `Not saved: the factory can't be reached (${error.message}).`;
     } finally {
       $('project-save').disabled = false;
+      // The lock took the focus away. From here, Enter tries again.
+      if (!id && dialog.open && !dialog.contains(document.activeElement)) $('project-save').focus();
     }
   };
   dialog.showModal();
