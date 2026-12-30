@@ -71,6 +71,7 @@
   .picker [role="listbox"] { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 1; max-height: 280px; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0008; }
   .picker [role="option"] { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 10px; border-radius: 6px; font: 13px var(--mono); overflow-wrap: anywhere; cursor: pointer; }
   .picker [role="option"]:hover { background: #ffffff12; } .picker [role="option"][aria-selected="true"] { background: #1f6feb4d; }
+  .picker .creates { font-family: system-ui, sans-serif; font-weight: 600; }
   #project-form .picker small { flex: none; margin: 0; font: 12px system-ui, sans-serif; }
   #project-form .notice { margin: 4px 0 0; font-size: 13px; } #project-form .notice:empty { margin: 0; } .notice button { padding: 6px 10px; text-align: left; cursor: pointer; }
   .dictation { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; font-size: 13px; }
@@ -374,10 +375,23 @@ function pickerState(status) {
   return { 200: 'ready', 401: 'locked', 404: 'outdated' }[status] ?? 'failed';
 }
 
-/** What the field shows for the typed text: the matching entries, or the reason why there are none. A `button` stands in place of the notice. */
-function pickerView({ state, repositories }, typed) {
+/** The choice of a repository that the factory creates. In the field it is this text, in requests `new`. */
+const NEW_REPOSITORY = 'Create a new repository';
+const isNewRepository = (typed) => typed.trim().toLowerCase() === NEW_REPOSITORY.toLowerCase();
+
+/**
+ * What the field shows for the typed text: the matching entries, and what there is to say. A `button` stands in place of the notice.
+ * `creates`: whether a new repository is on offer. `canCreate`: whether the running factory knows how to create one.
+ */
+function pickerView({ state, repositories, canCreate }, typed, creates = false) {
   const part = typed.trim().toLowerCase();
-  const entries = repositories.filter((r) => r.name.toLowerCase().includes(part));
+  const entries = [...(creates ? [{ name: NEW_REPOSITORY, creates }] : []), ...repositories].filter((r) => r.name.toLowerCase().includes(part));
+  if (creates && isNewRepository(typed)) {
+    const notice = canCreate
+      ? 'A private repository on GitHub, named like the project’s ID, is created when you start the project.'
+      : 'The running factory is older than this page and needs a restart before it can create a repository.';
+    return { entries, notice, button: '' };
+  }
   const missing = {
     loading: 'The repositories are being loaded…',
     locked: '',
@@ -386,8 +400,8 @@ function pickerView({ state, repositories }, typed) {
     unreachable: 'The factory can’t be reached for the repositories. A click on the field tries again.',
   };
   const notice = state in missing ? missing[state]
-    : entries.length ? ''
     : !repositories.length ? 'There is no repository to choose. Type a name as owner/name.'
+    : entries.length ? ''
     : 'No repository on the list matches. The typed name can still be used; it is checked when you save.';
   return { entries, notice, button: state === 'locked' ? 'Enter the access token to choose from a list' : '' };
 }
@@ -402,6 +416,19 @@ function pickerKey(key, { open, marked, count }) {
   if (key === 'ArrowDown') return mark(open ? Math.min(marked + 1, count - 1) : 0);
   if (key === 'ArrowUp') return mark(open && marked >= 0 ? Math.max(marked - 1, 0) : count - 1);
   return unused;
+}
+
+/** The entered values as a request has them. */
+function sentValues(workflow, values) {
+  return workflow === 'goal' && isNewRepository(values['target.repo']) ? { ...values, 'target.repo': 'new' } : values;
+}
+
+/** What both workflows have in common, for the change from one to the other, for which `to` was entered before. A new repository is only for a goal, so it stays there. */
+function movedAlong(from, to) {
+  const models = Object.fromEntries(['models.author', 'models.implement', 'models.gate'].map((name) => [name, from[name]]));
+  const repo = isNewRepository(from['target.repo']) ? '' : from['target.repo'];
+  const kept = to['target.repo'] ?? '';
+  return { ...models, 'target.repo': !repo.trim() && isNewRepository(kept) ? kept : repo };
 }
 </script>
 <script id="dictation-rules">
@@ -461,7 +488,7 @@ function dictationRefused(status, reason) {
 /* The form of a project, without the page: src/ui.test.ts runs this element. The names are the fields of its project.json. */
 const WORKFLOWS = {
   rewrite: { name: 'Rewrite', what: 'Rebuilds the application of the repository on the stack of a template, on an empty branch.' },
-  goal: { name: 'Goal', what: 'Delivers a larger goal in an existing repository, with its own stack and rules, as a series of small changes.' },
+  goal: { name: 'Goal', what: 'Delivers a larger goal as a series of small changes, in an existing repository with its own stack and rules, or in a new one.' },
 };
 const REPO = { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.', picker: true };
 const settings = (checkpoints) => ({ title: 'Settings', fields: [
@@ -487,8 +514,9 @@ const FORMS = {
   ],
   goal: [
     { title: 'Project', fields: [
-      REPO,
-      { name: 'baseBranch', label: 'Base branch', placeholder: 'the default branch', hint: 'When the goal is reached, a pull request to it waits for you.' },
+      { ...REPO, creates: true },
+      // `existing`: not asked for a new repository.
+      { name: 'baseBranch', existing: true, label: 'Base branch', placeholder: 'the default branch', hint: 'When the goal is reached, a pull request to it waits for you.' },
     ] },
     { title: 'Goal', fields: [
       { name: 'goal', label: 'What should be reached', placeholder: 'Visitors can search the films by title, genre and year. …', area: 8, dictate: true, hint: 'In your own words: what people can do afterwards, what matters, what to leave out. The factory turns it into a roadmap of small changes.' },
@@ -582,7 +610,7 @@ const RESTART = `<h2>Restart the factory</h2>
   <p class="muted">It continues where it was. This page notices the restart by itself.</p>`;
 
 const NO_PROJECTS = `<h2>No projects yet</h2>
-  <p>A project is one GitHub repository the factory works on by itself. It plans the work as a list of small changes and delivers them one by one as pull requests, each merged only after its gates pass. The factory uses its own clone, never yours.</p>
+  <p>A project is one GitHub repository the factory works on by itself. It plans the work as a list of small changes and delivers them one by one as pull requests, each merged only after its gates pass. The factory uses its own clone, never yours. For a new goal, it can create the repository too.</p>
   <p>A new project waits until you start it.</p>
   <p><button class="primary" data-add-project>Add project</button></p>`;
 
@@ -891,7 +919,11 @@ async function refreshProject() {
   const f = s.factory;
   $('phase').className = 'project-only pill ' + f.phase;
   $('phase').textContent = f.phase;
-  $('where').innerHTML = `<b>${esc(project)}</b> · ${esc(f.repo)} · <code>${esc(f.branch)}</code>${f.legacy ? ` ← requirements from <code>${esc(f.legacy)}</code>` : ''}${f.pid ? ` · pid ${f.pid}` : ''}`;
+  // An older process sends no address.
+  const repo = f.repoUrl ? `<a href="${esc(f.repoUrl)}" target="_blank">${esc(f.repo)}</a>` : `${esc(f.repo)}${f.repoUrl === null ? ' (not created yet)' : ''}`;
+  const where = `<b>${esc(project)}</b> · ${repo} · <code>${esc(f.branch)}</code>${f.legacy ? ` ← requirements from <code>${esc(f.legacy)}</code>` : ''}${f.pid ? ` · pid ${f.pid}` : ''}`;
+  // Unchanged, it stays in place, so the link keeps the keyboard focus.
+  if ($('where').dataset.html !== where) $('where').innerHTML = $('where').dataset.html = where;
   document.title = (f.phase === 'blocked' ? '⛔ BLOCKED · ' : f.phase === 'held' ? '✋ HELD · ' : f.phase === 'paused' ? '⏸ ' : '') + `${project} · Software factory`;
   announce(project, f.phase, f.phase === 'blocked' ? f.blocked?.reason : f.hold?.reason);
   $('pause').hidden = !f.pid || Boolean(f.hold);
@@ -908,6 +940,7 @@ async function refreshProject() {
   } else if (f.hold?.unstarted) {
     banner.className = 'banner held';
     banner.innerHTML = `<h3>✋ Not started yet</h3>
+      ${f.repoUrl === null ? `<p>Starting it creates the private repository <b>${esc(f.repo)}</b> on GitHub.</p>` : ''}
       <p>The factory clones nothing and starts no agent until you start this project. From then on, its repositories and branches are fixed.${f.pid ? '' : ' The factory is not running: starting only records it, run <code>npm run factory -- run</code> too.'}</p>
       <button id="resume" class="primary">Start</button> <button data-edit-project>Edit…</button>`;
     banner.hidden = false;
@@ -1044,22 +1077,25 @@ const fieldHtml = (f, value, fixed, picker) => {
   const hint = fixed ? 'Fixed since the project was started.' : f.hint;
   const input = f.area ? `<textarea ${attrs} rows="${f.area}" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>` : `<input ${attrs} type="text" ${text} value="${esc(value)}">`;
   return `<div class="${f.area || f.full ? 'full' : ''}"><label for="${id}">${f.label}</label>${
-    // Not in the tab order, which a list that scrolls would join by itself.
-    picker ? `<div class="picker">${input}<ul id="${id}-list" role="listbox" aria-label="Repositories" tabindex="-1" hidden></ul></div><p id="${id}-notice" class="notice muted" role="status"></p>` : input
+    // The list opens below the notice, so it never covers the button there. Not in the tab order, which a list that scrolls would join by itself.
+    picker ? `<div class="picker">${input}<ul id="${id}-list" role="listbox" aria-label="Repositories" tabindex="-1" hidden></ul><p id="${id}-notice" class="notice muted" role="status"></p></div>` : input
   }${
     // The time is outside the status, so that screen readers don't read every second.
     f.dictate ? `<div class="dictation"><button type="button" id="${id}-dictate"></button><span id="${id}-time" class="time"></span><span id="${id}-dictation" role="status"></span></div>` : ''
   }<p id="${id}-problem" class="problem" hidden></p><small id="${id}-hint">${hint ?? ''}</small></div>`;
 };
 const formInputs = () => [...$('project-fields').querySelectorAll('[name]')];
-const formValues = () => Object.fromEntries(formInputs().filter((e) => !e.disabled).map((e) => [e.name, e.value]));
+const entered = (inputs = formInputs()) => Object.fromEntries(inputs.map((e) => [e.name, e.value]));
+/** What is sent: a disabled field can't be changed or isn't asked for. */
+const formValues = () => entered(formInputs().filter((e) => !e.disabled));
 
 /**
  * The repositories a new project can use, asked for at once if this browser knows the access token.
  * `load` tries again while there is no list; only with `mayAsk` it opens the token dialog. Every change calls `draw`.
+ * `canCreate`: whether the running factory can create a new one.
  */
-function offerRepositories() {
-  const offer = { state: 'locked', repositories: [], draw: () => {} };
+function offerRepositories(canCreate) {
+  const offer = { state: 'locked', repositories: [], canCreate, draw: () => {} };
   let busy = false;
   const become = (state, repositories = []) => { Object.assign(offer, { state, repositories }); offer.draw(); };
   offer.load = async (mayAsk = false) => {
@@ -1086,14 +1122,14 @@ function offerRepositories() {
   return offer;
 }
 
-/** Lets a text field choose from the offered repositories. Returns what draws it again after the offer or the text has changed. */
-function pickerOn(input, offer) {
+/** Lets a text field choose from the offered repositories, and with `creates` a new one. Returns what draws it again after the offer or the text has changed. */
+function pickerOn(input, offer, creates) {
   const list = $(`${input.id}-list`), notice = $(`${input.id}-notice`);
   let open = false, marked = -1, entries = [], away = false;
   const draw = () => {
-    const view = pickerView(offer, input.value);
+    const view = pickerView(offer, input.value, creates);
     entries = view.entries;
-    const html = entries.map((r, i) => `<li id="${list.id}-${i}" role="option"><span>${esc(r.name)}</span><small>${r.pushedAt ? day(r.pushedAt) : 'no push yet'}</small></li>`).join('');
+    const html = entries.map((r, i) => `<li id="${list.id}-${i}" role="option" ${r.creates ? 'class="creates"' : ''}><span>${esc(r.name)}</span>${r.creates ? '' : `<small>${r.pushedAt ? day(r.pushedAt) : 'no push yet'}</small>`}</li>`).join('');
     const visible = open && entries.length > 0;
     const opens = visible && list.hidden, fresh = opens || list.dataset.html !== html;
     if (list.dataset.html !== html) list.innerHTML = list.dataset.html = html;
@@ -1104,8 +1140,8 @@ function pickerOn(input, offer) {
     [...list.children].forEach((e, i) => e.setAttribute('aria-selected', String(visible && i === marked)));
     const current = visible ? list.children[marked] : undefined;
     current?.scrollIntoView({ block: 'nearest' });
-    // A plain text field for screen readers too, when there is no list.
-    const aria = !['loading', 'ready'].includes(offer.state) ? {} : { role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': list.id, 'aria-expanded': String(visible), 'aria-activedescendant': current?.id };
+    // A plain text field for screen readers too, when there can be no list.
+    const aria = !creates && !['loading', 'ready'].includes(offer.state) ? {} : { role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': list.id, 'aria-expanded': String(visible), 'aria-activedescendant': current?.id };
     ['role', 'aria-autocomplete', 'aria-controls', 'aria-expanded', 'aria-activedescendant'].forEach((a) => aria[a] === undefined ? input.removeAttribute(a) : input.setAttribute(a, aria[a]));
     const says = view.button ? `<button type="button">${esc(view.button)}</button>` : esc(view.notice);
     if (notice.dataset.html !== says) notice.innerHTML = notice.dataset.html = says;
@@ -1305,7 +1341,7 @@ async function openForm(id) {
   const asked = await fetch('/api/defaults');
   if (asked.status === 404) return alert(RESTART);
   if (!asked.ok) return alert(`Could not open the form: ${await asked.text()}`);
-  const { values: rewrite, goal } = await asked.json();
+  const { values: rewrite, goal, newRepository = false } = await asked.json();
   const defaults = goal ? { rewrite, goal } : { rewrite };
   const r = id ? await fetch(`/api/projects/${id}/config`) : null;
   if (r && !r.ok) return alert(goal ? `Could not open the form: ${await r.text()}` : RESTART);
@@ -1320,13 +1356,23 @@ async function openForm(id) {
   $('project-save').disabled = false;
   $('project-workflow').innerHTML = id ? '' : choiceHtml(workflow, Object.keys(defaults));
   // When editing, the list would miss the project's own repository.
-  const offer = id ? null : offerRepositories();
+  const offer = id ? null : offerRepositories(newRepository);
   let dictation = null;
+  /** Asks only for what the repository in the field needs. When editing, that is never a new one. */
+  const showNeeded = () => {
+    const fields = FORMS[workflow].flatMap((s) => s.fields);
+    const creates = fields.some((f) => f.creates && isNewRepository($(`f-${f.name}`).value));
+    fields.filter((f) => f.existing).forEach((f) => {
+      const input = $(`f-${f.name}`);
+      input.disabled = input.parentElement.hidden = creates;
+    });
+  };
+  $('project-fields').oninput = offer && showNeeded;
   const fill = (values) => {
     $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name), offer && f.picker)).join('')}</fieldset>`).join('');
     $('project-problem').textContent = '';
     if (offer) {
-      const draws = FORMS[workflow].flatMap((s) => s.fields).filter((f) => f.picker).map((f) => pickerOn($(`f-${f.name}`), offer));
+      const draws = FORMS[workflow].flatMap((s) => s.fields).filter((f) => f.picker).map((f) => pickerOn($(`f-${f.name}`), offer, f.creates));
       offer.draw = () => draws.forEach((draw) => draw());
     }
     const spoken = FORMS[workflow].flatMap((s) => s.fields).find((f) => f.dictate);
@@ -1337,19 +1383,17 @@ async function openForm(id) {
     }) : null;
   };
   fill(stored ?? defaults[workflow]);
-  let before = JSON.stringify(formValues());
-  /** What was typed for each workflow, so that looking at the other one loses nothing. */
-  const typed = {};
+  /** Each workflow's form as it was opened, and what was typed there, so that looking at the other one loses nothing. */
+  const opened = { [workflow]: JSON.stringify(entered()) }, typed = {};
   $('project-workflow').onchange = (e) => {
-    const now = formValues();
-    const untouched = JSON.stringify(now) === before;
-    typed[workflow] = now;
+    const now = typed[workflow] = entered();
     workflow = e.target.value;
-    fill({ ...defaults[workflow], ...typed[workflow] });
-    if (untouched) before = JSON.stringify(formValues());
-    // What both have in common moves along.
-    ['target.repo', 'models.author', 'models.implement', 'models.gate'].forEach((name) => { $(`f-${name}`).value = now[name]; });
+    fill(defaults[workflow]);
+    opened[workflow] ??= JSON.stringify(entered());
+    const values = { ...entered(), ...typed[workflow], ...movedAlong(now, typed[workflow] ?? {}) };
+    formInputs().forEach((input) => { input.value = values[input.name]; });
     offer?.draw();
+    showNeeded();
   };
   /** While a new project is added, the form can be neither changed nor closed: closing it would suggest that nothing is saved. */
   const lock = (on) => {
@@ -1360,7 +1404,8 @@ async function openForm(id) {
     else dialog.removeAttribute('closedby');
     $('project-progress').textContent = on ? 'Checking the project and generating its ID…' : '';
   };
-  const mayClose = () => (JSON.stringify(formValues()) === before && !dictation?.active()) || confirm('Discard what you entered?');
+  const untouched = () => Object.entries({ ...typed, [workflow]: entered() }).every(([w, values]) => JSON.stringify(values) === opened[w]);
+  const mayClose = () => (untouched() && !dictation?.active()) || confirm('Discard what you entered?');
   dialog.oncancel = (e) => { if (e.target === dialog && ($('project-cancel').disabled || !mayClose())) e.preventDefault(); };
   $('project-cancel').onclick = () => { if (mayClose()) dialog.close(); };
   dialog.onclose = () => dictation?.abandon();
@@ -1376,7 +1421,7 @@ async function openForm(id) {
     if (!id) lock(true);
     try {
       // Unlocked before anything is shown, because a locked field can't get the focus.
-      const saved = await change(id ? `/api/projects/${id}/config` : '/api/projects', id ? formValues() : { workflow, ...formValues() }).finally(() => lock(false));
+      const saved = await change(id ? `/api/projects/${id}/config` : '/api/projects', id ? formValues() : { workflow, ...sentValues(workflow, formValues()) }).finally(() => lock(false));
       if (!saved) $('project-problem').textContent = 'No access token given; nothing was saved.';
       else if (saved.status === 422) showProblems((await saved.json()).problems);
       else if (!saved.ok) $('project-problem').textContent = `Not saved: ${await saved.text()}`;

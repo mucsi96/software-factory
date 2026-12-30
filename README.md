@@ -252,8 +252,8 @@ To add one, press **Add project** on the [dashboard](#dashboard) and choose its 
 - **Rewrite** rebuilds the repository's application, as described above. It needs the repository, the product's
   name, title and summary, and the template repository. What you leave empty is filled in:
   the default branches of the repository and the template. It works on the branch `rewrite`.
-- **Goal** delivers a larger goal in an existing repository. It needs the repository and the goal; see
-  [Goal projects](#goal-projects). It works on the branch `factory/<id>`.
+- **Goal** delivers a larger goal in an existing repository, or in [a new one](#a-new-repository) that the factory creates. It
+  needs the repository and the goal; see [Goal projects](#goal-projects). It works on the branch `factory/<id>`.
 
 The project's **ID** is written by AI. When you press **Add project**, the project's planning model (**Model for planning**
 in the form, or OpenCode's default model) proposes a short one, like `film-search`: from the goal, or from the product's
@@ -261,7 +261,8 @@ name, title and summary for a rewrite. It gets only these texts and no tools. Th
 is saved, usually for some seconds.
 
 - An ID that is taken gets a number: `film-search-2`. Taken are the IDs of other projects and, for a goal, also the names of
-  the repository's `factory/…` branches and of the roadmaps on the base branch.
+  the repository's `factory/…` branches and of the roadmaps on the base branch. For a goal with a new repository, it is instead the
+  names of your GitHub login's repositories, because the new one is named like the ID.
 - If the model can't be asked, doesn't answer within 60 seconds or answers something else than a short name, nothing is
   saved. The form shows the reason and keeps what you typed; press **Add project** again, or choose another model.
 - The ID can't be changed, also when the goal changes later. If you don't like it, remove the project before its start and
@@ -273,13 +274,15 @@ goal project never continues an existing branch, because its ID is a new name. A
 
 Click the **Repository** field to choose from the repositories your GitHub login can push to, the one with the latest
 push first. Typing narrows the list by any part of `owner/name`; the arrow keys and Enter choose from it too. Archived
-repositories and those of other projects aren't listed. You can still type a name that isn't on the list. The list needs the
-[access token](#access-token) in this browser. Without it, the field is a plain text field with a button to enter the token.
+repositories and those of other projects aren't listed. For a goal, the first choice is **Create a new repository**. You can
+still type a name that isn't on the list. The list needs the [access token](#access-token) in this browser. Without it, the
+field is a plain text field with a button to enter the token; a goal can still get a new repository.
 When GitHub can't be asked or the running factory is older than the page, the field says so and takes a typed name; the
 next click on it tries again.
 
 The factory checks everything with its GitHub login before it saves: the repositories and branches must exist (the
-work branch doesn't have to), and the repository must allow pushes and belong to no other project.
+work branch doesn't have to, nor a repository that the factory is to create), and the repository must allow pushes and
+belong to no other project.
 
 A new project waits: nothing is cloned and no agent runs until you press **Start** on its page (or run
 `npm run factory -- resume --project <id>`). No restart is needed.
@@ -296,8 +299,12 @@ waiting, and without the checks on GitHub.
 
 #### A new repository
 
-A goal can also start without a repository. For that, write its `project.json` by hand with `"newRepository": true`, the name the
-repository is to have, below an owner for whom your GitHub login can create repositories, and the base branch `main`:
+A goal can also start without a repository: choose **Create a new repository** in the **Repository** field. The repository will belong to
+your GitHub login, be named like the project's ID and have the base branch `main`, so the form doesn't ask for one. Adding the project creates nothing
+on GitHub. Until you start it, its page says that the repository is not created yet, and with **Edit…** you can still enter an existing one instead.
+
+For another name or owner, write `project.json` by hand with `"newRepository": true`, the name the repository is to have, below an owner for
+whom your GitHub login can create repositories, and the base branch `main`:
 
 ```json
 {
@@ -311,7 +318,10 @@ repository is to have, below an owner for whom your GitHub login can create repo
 
 When the project starts for the first time, the factory creates the **private** repository with one commit on `main`: a `README.md`, and
 `.github/workflows/check.yml`, a check that runs on every pull request and fails if a file has the markers of an unresolved merge
-conflict. The project's own build and tests are to replace it. Then the project continues like any goal project.
+conflict. The project's own build and tests are to replace it. Then the project continues like any goal project, and its page links the repository.
+
+The checks of a private repository use the Actions minutes of your GitHub account. This first one takes seconds per run, but GitHub
+counts every job as at least one minute.
 
 `gh` needs the scopes `repo` and `workflow` for this. `gh auth status` lists the ones it has; `gh auth refresh -s workflow` adds the second one.
 
@@ -353,8 +363,8 @@ with the reason on the dashboard, until you have corrected it.
 
 ### Goal projects
 
-A goal project works in a repository that people already work on. You describe the goal in your own words: what
-people can do afterwards, what matters, what to leave out. You can also say it: the button **Dictate** below the text area turns
+A goal project works in a repository that people already work on, or in [a new one](#a-new-repository) that the factory creates. You
+describe the goal in your own words: what people can do afterwards, what matters, what to leave out. You can also say it: the button **Dictate** below the text area turns
 speech into text, once [Whisper is installed](#dictation). The factory then:
 
 1. creates the work branch, `factory/<id>`, from the base branch (the default branch unless you name another one);
@@ -369,7 +379,7 @@ wait for a person, which branch to use or who merges, the project's settings win
 information firewall don't apply. Changing the goal later affects the sessions from then on, but not a roadmap that is already merged:
 edit that on the work branch.
 
-**What the repository needs:**
+**What the repository needs** (in one that the factory creates, all but the last two are given at the beginning):
 
 - **CI on pull requests to the work branch.** A workflow limited to `main` (`pull_request: branches: [main]`) doesn't run there, and
   a pull request without checks fails its `ci` gate. If the repository has no CI, override the gate lists (`gates`) in `project.json`.

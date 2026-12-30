@@ -15,6 +15,7 @@ import type { Summary } from './overview.ts';
 import { WORK_EVENTS, overviewOf, phaseOf, summaryOf } from './overview.ts';
 import { lockedPid, readJournal, readProgress } from './progress.ts';
 import { loadProject, projectIds, projectOfRepo } from './projects.ts';
+import { isToBeCreated } from './repository.ts';
 import { loadState } from './state.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
 import type { Saved, Values } from './editor.ts';
@@ -167,7 +168,10 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
     const ledger = readLedger(paths.costs);
     const finished = new Set(ledger.map((e) => e.sessionID));
     const journal = readJournal(paths, 300);
-    const { blocked, final = null } = loadState(paths.state);
+    const stored = loadState(paths.state);
+    const { blocked, final = null } = stored;
+    /** Null while the factory still has to create the repository. */
+    const repoUrl = config.workflow === 'goal' && isToBeCreated(config, stored) ? null : `https://github.com/${config.target.repo}`;
     const pid = worked ? lockedPid(paths) : null;
     const hold = currentHold(config, paths, progress());
     const newest = logFiles(paths).at(-1);
@@ -178,11 +182,11 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
     // The log of a session that was killed looks unfinished, but a project in the queue or in a pause runs none.
     const activeRunning = unfinished && !pipeline.queuedSince && phase.phase !== 'paused';
     const agent = activeRunning && newest ? agentOf(newest) : null;
-    return { config, ledger, journal, blocked, final, pid, hold, newest, newestSession, activeRunning, agent, pipeline, phase, progress: progress() };
+    return { config, ledger, journal, blocked, final, repoUrl, pid, hold, newest, newestSession, activeRunning, agent, pipeline, phase, progress: progress() };
   };
 
   const state = () => {
-    const { ledger, journal, blocked, final, pid, hold, newest, newestSession, activeRunning, pipeline, phase } = look();
+    const { ledger, journal, blocked, final, repoUrl, pid, hold, newest, newestSession, activeRunning, pipeline, phase } = look();
     const context = [...journal].reverse().find((e) => WORK_EVENTS.has(e.event)) ?? null;
     const ciGate = pipeline.gates.find((g) => g.id === 'ci');
     // CI is looked up only while the PR is at the gates: that's when the factory waits for it.
@@ -193,6 +197,7 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
         workflow: config.workflow,
         stages: { bootstrap: workflow.bootstrap.map(slimStage), item: workflow.item.map(slimStage) },
         repo: config.target.repo,
+        repoUrl,
         branch: config.target.branch,
         legacy: config.workflow === 'rewrite' ? config.legacy.ref : null,
         pid,
@@ -370,7 +375,7 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
   const answer = (req: IncomingMessage): Reply | Promise<Reply> => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/') return { status: 200, type: 'text/html; charset=utf-8', body: readFileSync(join(factory.dir, 'ui/index.html'), 'utf8') };
-    if (url.pathname === '/api/defaults') return json({ values: newValues(factory, 'rewrite'), goal: newValues(factory, 'goal') });
+    if (url.pathname === '/api/defaults') return json({ values: newValues(factory, 'rewrite'), goal: newValues(factory, 'goal'), newRepository: true });
     // Needs the token although it changes nothing, because it names private repositories.
     if (url.pathname === '/api/repositories') return refusal(req, true) ?? repositories();
     if (url.pathname === '/api/dictation') {
