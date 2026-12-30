@@ -519,7 +519,7 @@ const FORMS = {
       // `existing`: not asked for a new repository.
       { name: 'baseBranch', existing: true, label: 'Base branch', placeholder: 'the default branch', hint: 'When the goal is reached, a pull request to it waits for you.' },
       // `created`: only asked for a new repository.
-      { name: 'boilerplate', created: true, label: 'Boilerplate', placeholder: 'none', hint: 'Optional. A repository whose skills, OpenSpec workflow and agent instructions the new one takes over.', picker: 'boilerplates' },
+      { name: 'boilerplate', created: true, label: 'Boilerplate', placeholder: 'none', hint: 'Optional. A repository whose skills, OpenSpec workflow, agent instructions and tech stack the new one takes over.', picker: 'boilerplates' },
     ] },
     { title: 'Goal', fields: [
       { name: 'goal', label: 'What should be reached', placeholder: 'Visitors can search the films by title, genre and year. …', area: 8, dictate: true, hint: 'In your own words: what people can do afterwards, what matters, what to leave out. The factory turns it into a roadmap of small changes.' },
@@ -562,7 +562,7 @@ const tokens = (t) => t ? `${((t.input + t.cacheWrite) / 1e6).toFixed(2)}M in ·
 const STAGES = {
   scaffold: { ico: '🏗️', name: 'Scaffold', sub: 'walking skeleton' },
   inventory: { ico: '📋', name: 'Inventory', sub: 'the backlog' },
-  boilerplate: { ico: '🧩', name: 'Boilerplate', sub: 'skills and rules taken over' },
+  boilerplate: { ico: '🧩', name: 'Boilerplate', sub: 'skills, rules and tech stack' },
   roadmap: { ico: '🗺️', name: 'Roadmap', sub: 'the goal in small changes' },
   requirements: { ico: '📜', name: 'Requirements', sub: 'proposal + specs' },
   design: { ico: '📐', name: 'Design', sub: 'design + tasks' },
@@ -955,7 +955,7 @@ async function refreshProject() {
   } else if (f.hold?.unstarted) {
     banner.className = 'banner held';
     banner.innerHTML = `<h3>✋ Not started yet</h3>
-      ${f.repoUrl === null ? `<p>Starting it creates the private repository <b>${esc(f.repo)}</b> on GitHub${f.boilerplate ? `. It takes over the skills, the OpenSpec workflow and the agent instructions of <b>${esc(f.boilerplate)}</b>` : ''}.</p>` : ''}
+      ${f.repoUrl === null ? `<p>Starting it creates the private repository <b>${esc(f.repo)}</b> on GitHub${f.boilerplate ? `. It takes over the skills, the OpenSpec workflow, the agent instructions and the tech stack of <b>${esc(f.boilerplate)}</b>` : ''}.</p>` : ''}
       <p>The factory clones nothing and starts no agent until you start this project. From then on, its repositories and branches are fixed.${f.pid ? '' : ' The factory is not running: starting only records it, run <code>npm run factory -- run</code> too.'}</p>
       <button id="resume" class="primary">Start</button> <button data-edit-project>Edit…</button>`;
     banner.hidden = false;
