@@ -73,8 +73,8 @@
   .picker [role="option"] { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 10px; border-radius: 6px; font: 13px var(--mono); overflow-wrap: anywhere; cursor: pointer; }
   .picker [role="option"]:hover { background: #ffffff12; } .picker [role="option"][aria-selected="true"] { background: #1f6feb4d; }
   #project-form .picker small { flex: none; margin: 0; font: 12px system-ui, sans-serif; }
-  #project-form .notice { margin: 4px 0 0; font-size: 13px; } #project-form .notice:empty { margin: 0; }
-  @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } .picker [role="option"] { padding: 12px 10px; } }
+  #project-form .notice { margin: 4px 0 0; font-size: 13px; } #project-form .notice:empty { margin: 0; } .notice button { padding: 6px 10px; text-align: left; cursor: pointer; }
+  @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } .picker [role="option"], .notice button { padding: 12px 10px; } }
   .muted { color: var(--muted); }
   details.log > summary { cursor: pointer; margin: 0; list-style: none; display: flex; align-items: center; gap: 8px; }
   details.log > summary::before { content: '▸'; transition: transform .15s; }
@@ -344,7 +344,7 @@
 <dialog id="token-dialog" aria-labelledby="token-title">
   <form id="token-form">
     <h2 id="token-title">Access token needed</h2>
-    <p>This change needs the token the factory prints in its terminal when it starts. It is also in <code>work/dashboard-token</code>. This browser then remembers it.</p>
+    <p>This needs the token the factory prints in its terminal when it starts. It is also in <code>work/dashboard-token</code>. This browser then remembers it.</p>
     <label for="token">Access token</label>
     <input id="token" type="password" required autocomplete="off" spellcheck="false" aria-describedby="token-problem">
     <p id="token-problem" class="problem" role="alert" hidden>That token is wrong. Copy it again from the terminal.</p>
@@ -366,15 +366,27 @@
 <script id="picker-rules">
 /* The rules of the list of repositories, without the page: src/ui.test.ts runs this element. */
 
-/** What the field shows for the typed text: the matching entries, or the reason why there are none. */
+/** What the HTTP status of the reply to the request for the list means for it. */
+function pickerState(status) {
+  return { 200: 'ready', 401: 'locked', 404: 'outdated' }[status] ?? 'failed';
+}
+
+/** What the field shows for the typed text: the matching entries, or the reason why there are none. A `button` stands in place of the notice. */
 function pickerView({ state, repositories }, typed) {
   const part = typed.trim().toLowerCase();
   const entries = repositories.filter((r) => r.name.toLowerCase().includes(part));
-  const notice = state === 'loading' ? 'The repositories are being loaded…'
-    : state === 'none' || entries.length ? ''
+  const missing = {
+    loading: 'The repositories are being loaded…',
+    locked: '',
+    outdated: 'The list of repositories needs a restart of the factory. The name can be typed as owner/name.',
+    failed: 'GitHub can’t be asked for the repositories. The name can be typed as owner/name; a click on the field tries again.',
+    unreachable: 'The factory can’t be reached for the repositories. A click on the field tries again.',
+  };
+  const notice = state in missing ? missing[state]
+    : entries.length ? ''
     : !repositories.length ? 'There is no repository to choose. Type a name as owner/name.'
     : 'No repository on the list matches. The typed name can still be used; it is checked when you save.';
-  return { entries, notice };
+  return { entries, notice, button: state === 'locked' ? 'Enter the access token to choose from a list' : '' };
 }
 
 /** What a key does to the list with `count` matches. `marked` is -1 without a marked entry. A key that isn't `used` keeps its usual effect. */
@@ -445,18 +457,18 @@ function askToken(wrong) {
   });
 }
 
-/** Sends a change that needs the access token, asking for it until it is right. Null when the owner cancels. */
-async function change(path, values) {
+/** Sends a change, or another request that needs the access token, asking for the token until it is right. Null when `ask` gives none, as when the owner cancels. */
+async function change(path, values, { method = 'POST', ask = askToken } = {}) {
   let token = localStorage.getItem(TOKEN_KEY) ?? '';
   for (let asked = false; ; asked = true) {
     // Encoded, because a header can't hold every character that can be typed; a real token stays as it is.
-    const r = await fetch(path, { method: 'POST', headers: { 'x-factory': '1', 'x-factory-token': encodeURIComponent(token) }, body: values && JSON.stringify(values) });
+    const r = await fetch(path, { method, headers: { 'x-factory': '1', 'x-factory-token': encodeURIComponent(token) }, body: values && JSON.stringify(values) });
     if (r.status !== 401) {
       if (token) localStorage.setItem(TOKEN_KEY, token);
       return r;
     }
     localStorage.removeItem(TOKEN_KEY);
-    token = await askToken(asked);
+    token = await ask(asked);
     if (token === null) return null;
   }
 }
@@ -983,24 +995,41 @@ const fieldHtml = (f, value, fixed, picker) => {
 const formInputs = () => [...$('project-fields').querySelectorAll('[name]')];
 const formValues = () => Object.fromEntries(formInputs().filter((e) => !e.disabled && (e.type !== 'checkbox' || e.checked)).map((e) => [e.name, e.value]));
 
-/** Asks for the repositories a new project can use. The answer changes the returned object, which then calls its `draw`. */
+/**
+ * The repositories a new project can use, asked for at once if this browser knows the access token.
+ * `load` tries again while there is no list; only with `mayAsk` it opens the token dialog. Every change calls `draw`.
+ */
 function offerRepositories() {
-  const offer = { state: 'none', repositories: [], draw: () => {} };
-  const token = localStorage.getItem(TOKEN_KEY);
-  if (!token) return offer;
-  offer.state = 'loading';
-  const load = async () => {
-    const r = await fetch('/api/repositories', { headers: { 'x-factory': '1', 'x-factory-token': encodeURIComponent(token) } });
-    if (!r.ok) throw new Error(await r.text());
-    return (await r.json()).repositories;
+  const offer = { state: 'locked', repositories: [], draw: () => {} };
+  let busy = false;
+  const become = (state, repositories = []) => { Object.assign(offer, { state, repositories }); offer.draw(); };
+  offer.load = async (mayAsk = false) => {
+    if (busy || offer.state === 'ready' || !(mayAsk || localStorage.getItem(TOKEN_KEY))) return;
+    busy = true;
+    become('loading');
+    const ask = async (wrong) => {
+      become('locked');
+      const given = mayAsk ? await askToken(wrong) : null;
+      if (given !== null) become('loading');
+      return given;
+    };
+    try {
+      const r = await change('/api/repositories', undefined, { method: 'GET', ask });
+      if (r) become(pickerState(r.status), r.ok ? (await r.json()).repositories : []);
+    } catch (e) {
+      console.warn(e);
+      become('unreachable');
+    } finally {
+      busy = false;
+    }
   };
-  load().then((repositories) => Object.assign(offer, { state: 'ready', repositories }), (e) => { offer.state = 'none'; console.warn(e); }).then(() => offer.draw());
+  offer.load();
   return offer;
 }
 
 /** Lets a text field choose from the offered repositories. Returns what draws it again after the offer or the text has changed. */
 function pickerOn(input, offer) {
-  const list = $(`${input.id}-list`);
+  const list = $(`${input.id}-list`), notice = $(`${input.id}-notice`);
   let open = false, marked = -1, entries = [], away = false;
   const draw = () => {
     const view = pickerView(offer, input.value);
@@ -1017,10 +1046,10 @@ function pickerOn(input, offer) {
     const current = visible ? list.children[marked] : undefined;
     current?.scrollIntoView({ block: 'nearest' });
     // A plain text field for screen readers too, when there is no list.
-    const aria = offer.state === 'none' ? {} : { role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': list.id, 'aria-expanded': String(visible), 'aria-activedescendant': current?.id };
+    const aria = !['loading', 'ready'].includes(offer.state) ? {} : { role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': list.id, 'aria-expanded': String(visible), 'aria-activedescendant': current?.id };
     ['role', 'aria-autocomplete', 'aria-controls', 'aria-expanded', 'aria-activedescendant'].forEach((a) => aria[a] === undefined ? input.removeAttribute(a) : input.setAttribute(a, aria[a]));
-    const notice = $(`${input.id}-notice`);
-    if (notice.textContent !== view.notice) notice.textContent = view.notice;
+    const says = view.button ? `<button type="button">${esc(view.button)}</button>` : esc(view.notice);
+    if (notice.dataset.html !== says) notice.innerHTML = notice.dataset.html = says;
   };
   const show = (now, mark = -1) => { open = now; marked = mark; draw(); };
   const choose = (i) => {
@@ -1030,10 +1059,16 @@ function pickerOn(input, offer) {
     show(false);
   };
   input.addEventListener('input', () => show(true));
-  input.addEventListener('click', () => { if (!open) show(true); });
+  input.addEventListener('click', () => {
+    if (!open) show(true);
+    offer.load();
+  });
   input.addEventListener('focus', () => {
     // Not when the window comes back, or while saving: then the form sets the focus, and the list would cover the reason.
-    if (!away && !$('project-save').disabled) show(true);
+    if (!away && !$('project-save').disabled) {
+      show(true);
+      offer.load();
+    }
     away = false;
   });
   input.addEventListener('blur', () => {
@@ -1046,6 +1081,12 @@ function pickerOn(input, offer) {
     if (next.used) e.preventDefault();
     if (next.chosen) choose(next.marked);
     else if (next.open !== open || next.marked !== marked) show(next.open, next.marked);
+  });
+  notice.addEventListener('click', (e) => {
+    if (!e.target.closest('button')) return;
+    offer.load(true);
+    // The button goes away. The token dialog gives the focus back to the field, where the list then opens.
+    input.focus();
   });
   // Pressing keeps the focus in the field; leaving it would close the list before the click.
   list.addEventListener('mousedown', (e) => e.preventDefault());
