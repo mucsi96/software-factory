@@ -146,7 +146,8 @@ rest of this skill, it wins.
 
 Such a repository began with a `README.md` and a first check, `.github/workflows/check.yml`, that only looks for the markers of
 a merge conflict. Whether it has an application by now, look yourself: on the work branch, or as a gate on the pull request's
-base. A README, a licence, notes and the first check are none. The owner can have merged one before the project started over.
+base. A README, a licence, notes and the first check are none. Neither are skills, agent instructions and an
+OpenSpec configuration, also if they describe a stack. The owner can have merged an application before the project started over.
 
 ### Its roadmap
 
@@ -158,13 +159,17 @@ If there is an application, write the roadmap by the usual rules, without an ite
 2. **One line above the items names the stack and the reason**: `Stack: <what>, because <why>.`, between the status legend and the
    first item. The owner can change it there before anything is built, so name the stack nowhere else: the
    item's notes and the OpenSpec context refer to this line.
-3. **Choose the stack.** What the goal says comes first, and is then the reason. Otherwise take the simplest one that fits the goal and
-   - whose toolchain is installed on this machine (look: run its version commands) or comes with the project's own package manager,
-     because every later session builds and tests with it here;
-   - that builds and tests in GitHub Actions;
-   - that needs no paid service, account or secret.
+3. **Choose the stack** in this order:
+   1. What the goal says. The goal is then the reason.
+   2. Otherwise what the skills taken over from a boilerplate describe. They are then the reason:
+      `Stack: React with Rust and Axum, because the skills taken over describe it.`
+   3. Otherwise, and for a part that neither names, the simplest one that fits the goal and
+      - whose toolchain is installed on this machine (look: run its version commands) or comes with the project's own package manager,
+        because every later session builds and tests with it here;
+      - that builds and tests in GitHub Actions;
+      - that needs no paid service, account or secret.
 
-   If the goal names a stack whose toolchain is missing here, keep it, and say in the pull request body what has to be installed.
+   If the stack of the goal or of the skills has a toolchain that is missing here, keep it, and say in the pull request body what has to be installed.
 4. **The OpenSpec context**, if your task asks for the configuration, says what the product is, and that the roadmap (with its path)
    names the stack until the application is there. It names no stack, structure or commands. The rest of the
    configuration is as in "Setting up OpenSpec".
@@ -192,7 +197,8 @@ Stack: TypeScript on Node 24 with SQLite and Playwright, because the search need
 ### Its application
 
 The plan and the steps use the stack that the line `Stack:` of the merged roadmap names. The owner can have changed it at the checkpoint, so
-don't take it from the roadmap's pull request.
+don't take it from the roadmap's pull request. The line also wins over a skill that describes another stack: follow only the rules of such a
+skill that hold for any stack.
 
 This is for the item `application`; later items follow the usual rules.
 
@@ -209,7 +215,8 @@ specs say what the application shows. The build, the pipeline and the instructio
    and the comment at the top that announces this goes. Set `timeout-minutes` to what the build needs. The trigger stays `pull_request` without a
    filter for branches or paths, because a pull request without a check, also one that changes only `openspec/`, fails its `ci` gate. The permissions stay `contents: read`.
 4. **`AGENTS.md`**: what the product is, the stack, the structure, the conventions, and the commands to start, build, check and test. Run each
-   command as you wrote it before you commit.
+   command as you wrote it before you commit. If it was taken over from a boilerplate, add this to it and keep what it says. Remove nothing that
+   was taken over, also no skill for another stack: the owner decides about that.
 5. **`README.md`** says how to start the application.
 6. **The context in `openspec/config.yaml`** refers to `AGENTS.md` for the stack and the commands, instead of to the roadmap. Leave the rest of the file as it is.
 7. **`.gitignore`** has everything that the build, the tests and the package manager create.
@@ -222,7 +229,8 @@ No step of this item sets up a deployment or publishes anything: no such job, an
 
 - the first item isn't `application` (new), or another item is for foundations only;
 - the line `Stack: …, because ….` above the items is missing;
-- the stack contradicts the goal, or, if the goal names none, can't be built and tested here and in GitHub Actions without
+- the stack contradicts the goal, or, if the goal names none, the one that skills taken over from a boilerplate describe;
+- neither the goal nor such skills name the stack, and it can't be built and tested here and in GitHub Actions without
   a paid service, account or secret;
 - a new `openspec/config.yaml` doesn't refer to the roadmap for the stack, or names a stack itself.
 
@@ -231,7 +239,7 @@ If the base has an application, an item that sets one up is a blocker, and the u
 
 **The plan of `application`.** Each of these is a blocker:
 
-- the stack isn't the one on the line `Stack:` of the roadmap on the base branch;
+- the stack isn't the one on the line `Stack:` of the roadmap on the base branch, also if a skill describes another one;
 - the first checkbox leaves out a part of what the first step delivers (the list in "Its application"), or the design doesn't say how the pipeline builds and tests;
 - a checkbox sets up a deployment, publishes something, or delivers a feature of the goal.
 
@@ -242,6 +250,7 @@ A first checkbox that is larger than others is then correct, and so are specs th
 - the log of the pipeline's run on this pull request (`gh run view <id> --log`) doesn't show that the application was built and its test ran. A green check alone proves nothing: the first check was green too;
 - the trigger has a filter for branches or paths, or a condition skips the build or the test on some pull requests;
 - a job or a step deploys the application, or publishes a package, an image or a release;
+- a rule in the agent instructions, or a skill, that was taken over from a boilerplate is missing or says something else;
 - another part of what the first step delivers is missing, or `openspec/config.yaml` still refers to the roadmap for the stack.
 
 Replacing the first check, and changing the context in `openspec/config.yaml`, are then correct.

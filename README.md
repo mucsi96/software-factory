@@ -335,11 +335,11 @@ The gates check that the pipeline really built and tested the application, and t
 The roadmap names the **stack** in one line above its items, for example
 `Stack: TypeScript on Node 24 with SQLite and Playwright, because the search needs one small server and Node is installed here.`
 
-- To decide it yourself, say it in the goal ("Use Python and Django."). Otherwise the factory chooses one that it can build and test on this machine
-  and in GitHub Actions, without paid services or secrets.
+- To decide it yourself, say it in the goal ("Use Python and Django."). Otherwise it is the one that the skills of a [boilerplate](#a-boilerplate) describe.
+  Without either, the factory chooses one that it can build and test on this machine and in GitHub Actions, without paid services or secrets.
 - To change it, edit that line on the work branch while the project waits at the checkpoint after the roadmap, then press **Resume**. Without
   that checkpoint the factory goes on at once, so say it in the goal.
-- The toolchain of a stack that you name must be installed on this machine. Otherwise the first step can't pass its gates, and the project is blocked with the reason.
+- The toolchain of a stack that you or these skills name must be installed on this machine. Otherwise the first step can't pass its gates, and the project is blocked with the reason.
 
 The checks of a private repository use the Actions minutes of your GitHub account. The first check takes seconds per run, but GitHub
 counts every job as at least one minute. The pipeline that replaces it builds and tests the application on every pull request, so it uses more.
@@ -365,6 +365,10 @@ Your GitHub login must be able to read it. Then the project begins with one more
 
 Its specs, changes and roadmaps, its application, CI and deployment, its README and license, settings of agent tools (`opencode.json`, `.claude/settings.json`, hooks,
 agents, commands) and secrets stay behind, and so does a skill named like one of the factory's.
+
+If the goal names no stack, the roadmap takes the one that these skills describe. The line `Stack:` in the roadmap wins over a skill. So if you
+[change it](#a-new-repository) there, delete the skills that no longer fit in the same commit: the factory keeps them, and later sessions would still read
+them. The first step of `application` adds the stack, the structure and the commands to the `AGENTS.md` that was taken over, and keeps what it says.
 
 The gates of this pull request are CI, the OpenSpec validation, an agent that compares it with the boilerplate, and the review comments. To
 look at the result yourself before the roadmap is written, add the [checkpoint](#checkpoints-pausing-and-intervening) `boilerplate`.

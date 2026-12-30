@@ -137,7 +137,7 @@ test('a new repository: its rules apply only if the task says so, and an applica
   assert.match(part(''), /applies only if your task says that the factory created the repository/);
   const roadmap = part('Its roadmap');
   assert.match(roadmap, /If there is an application, write the roadmap by the usual rules, without an item that sets one up\./);
-  assert.match(roadmap, /What the goal says comes first/);
+  assert.match(roadmap, /\*\*Choose the stack\*\* in this order: 1\. What the goal says\./);
   assert.match(roadmap, /The OpenSpec context\*\*.* the roadmap \(with its path\) names the stack until the application is there\. It names no stack/);
   assert.match(part('Its application'), /use the stack that the line `Stack:` of the merged roadmap names/);
 });
@@ -173,6 +173,26 @@ test('a new repository: a first step without a pipeline that builds and tests, o
   assert.match(review, /- a job or a step deploys the application, or publishes a package, an image or a release/);
   assert.match(acceptance, /Run the commands in `AGENTS\.md` as they are written: start, build, check and test\..*a blocker/);
   ['plan', 'review', 'acceptance'].forEach((gate) => assert.match(readFileSync(agentFile(`factory-goal-${gate}-gate`), 'utf8'), /"A new\s+repository" of `goal-delivery`[^]*It wins over the list/, gate));
+});
+
+test("a new repository: without a stack in the goal, the one of the boilerplate's skills counts, and the line `Stack:` wins over a skill", () => {
+  const { part } = newRepositorySection();
+  assert.match(part(''), /the first check are none\. Neither are skills, agent instructions and an OpenSpec configuration/);
+  const roadmap = part('Its roadmap');
+  assert.match(roadmap, /1\. What the goal says\. .*? 2\. Otherwise what the skills taken over from a boilerplate describe\. .*? 3\. Otherwise, .*?the simplest one that fits the goal/);
+  assert.match(roadmap, /`Stack: React with Rust and Axum, because the skills taken over describe it\.`/);
+  assert.match(roadmap, /If the stack of the goal or of the skills has a toolchain that is missing here, keep it/);
+  assert.match(part('Its application'), /The line also wins over a skill that describes another stack/);
+  const gates = part('What its gates check');
+  assert.match(gates, /- the stack contradicts the goal, or, if the goal names none, the one that skills taken over from a boilerplate describe;/);
+  assert.match(gates, /- neither the goal nor such skills name the stack, and it can't be built and tested here/);
+  assert.match(gates, /- the stack isn't the one on the line `Stack:` of the roadmap on the base branch, also if a skill describes another one;/);
+});
+
+test("a new repository: the first step adds to a boilerplate's agent instructions and keeps what they say", () => {
+  const { part } = newRepositorySection();
+  assert.match(part('Its application'), /`AGENTS\.md`\*\*: .*?If it was taken over from a boilerplate, add this to it.*?Remove nothing that was taken over, also no skill/);
+  assert.match(part('What its gates check'), /The review of its first step\.\*\*.*- a rule in the agent instructions, or a skill, that was taken over from a boilerplate is missing or says something else;.*The acceptance of/);
 });
 
 test('a boilerplate: what is taken over from it, adapted to the new project', () => {
