@@ -257,7 +257,9 @@ To add one, press **Add project** on the [dashboard](#dashboard) and choose its 
 Click the **Repository** field to choose from the repositories your GitHub login can push to, the one with the latest
 push first. Typing narrows the list by any part of `owner/name`; the arrow keys and Enter choose from it too. Archived
 repositories and those of other projects aren't listed. You can still type a name that isn't on the list. The list needs the
-[access token](#access-token) in this browser; without it, the field is a plain text field.
+[access token](#access-token) in this browser. Without it, the field is a plain text field with a button to enter the token.
+When GitHub can't be asked or the running factory is older than the page, the field says so and takes a typed name; the
+next click on it tries again.
 
 The factory checks everything with its GitHub login before it saves: the repositories and branches must exist (the
 work branch doesn't have to), and the repository must allow pushes and belong to no other project.
@@ -541,7 +543,7 @@ see everything and pause and resume projects, so don't expose it publicly.
 Changes that decide what the agents do (**Add project**, **Edit project…**, **Remove project…** and **Start over…**) need an access token. So does the
 list of the repositories your GitHub login can push to (`GET /api/repositories`), because it names private ones. `run` and `ui`
 print it in the terminal when they start; it is also in `work/dashboard-token`, readable only by you. The
-page asks for it at the first such change, and the browser remembers it, also after a restart of the
+page asks for it at the first such change, or when you ask for the list at the **Repository** field, and the browser remembers it, also after a restart of the
 factory. To replace it, delete the file and restart: every browser then asks again. The commands below
 don't need it.
 

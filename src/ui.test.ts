@@ -767,14 +767,19 @@ test('a repository taken after the list was loaded is rejected with the ID of it
   }));
 
 type Repository = { name: string; pushedAt: string | null };
-type Offer = { state: 'none' | 'loading' | 'ready'; repositories: Repository[] };
+type Offer = { state: 'loading' | 'ready' | 'locked' | 'outdated' | 'failed' | 'unreachable'; repositories: Repository[] };
 type Keyed = { open: boolean; marked: number; chosen: boolean; used: boolean };
 /** The rules of the repository list, as the page runs them. */
-const { pickerView, pickerKey } = ((): { pickerView: (offer: Offer, typed: string) => { entries: Repository[]; notice: string }; pickerKey: (key: string, now: { open: boolean; marked: number; count: number }) => Keyed } => {
+type Rules = {
+  pickerState: (status: number) => Offer['state'];
+  pickerView: (offer: Offer, typed: string) => { entries: Repository[]; notice: string; button: string };
+  pickerKey: (key: string, now: { open: boolean; marked: number; count: number }) => Keyed;
+};
+const { pickerState, pickerView, pickerKey } = ((): Rules => {
   const page = readFileSync(join(import.meta.dirname, '../ui/index.html'), 'utf8');
   const code = /<script id="picker-rules">(.*?)<\/script>/s.exec(page)?.[1];
   assert.ok(code, 'ui/index.html has the rules in an element of their own');
-  return runInThisContext(`(() => { ${code}\nreturn { pickerView, pickerKey }; })()`);
+  return runInThisContext(`(() => { ${code}\nreturn { pickerState, pickerView, pickerKey }; })()`);
 })();
 const offer = (...names: string[]): Offer => ({ state: 'ready', repositories: names.map((name) => ({ name, pushedAt: null })) });
 const shown = (from: Offer, typed: string): [string[], string] => {
@@ -808,8 +813,24 @@ test('the repository field says why no entry is shown', () => {
   assert.deepEqual(shown(offer('o/film-tracker', 'team/shop'), 'film'), [['o/film-tracker'], '']);
 
   for (const typed of ['', 'o/brand-new']) assert.match(shown(offer(), typed)[1], /^There is no repository to choose\. Type a name/);
-  // Without a list it is a plain text field.
-  assert.deepEqual(shown({ state: 'none', repositories: [] }, 'film'), [[], '']);
+});
+
+test('the repository field says why there is no list, whatever is typed', () => {
+  const after = (status: number, typed: string) => pickerView({ state: pickerState(status), repositories: [] }, typed);
+  for (const typed of ['', 'o/brand-new']) {
+    assert.deepEqual(after(401, typed), { entries: [], notice: '', button: 'Enter the access token to choose from a list' });
+
+    const outdated = after(404, typed);
+    assert.match(outdated.notice, /needs a restart of the factory\. .*typed as owner\/name/);
+    const failed = after(500, typed);
+    assert.match(failed.notice, /^GitHub can’t be asked for the repositories\. .*typed as owner\/name/);
+    const unreachable = pickerView({ state: 'unreachable', repositories: [] }, typed);
+    assert.match(unreachable.notice, /^The factory can’t be reached/);
+    for (const { entries, button } of [outdated, failed, unreachable]) assert.deepEqual([entries, button], [[], '']);
+  }
+  // With a list there is nothing to enter.
+  assert.equal(pickerState(200), 'ready');
+  for (const from of [offer('o/film-tracker'), offer(), { state: 'loading', repositories: [] } satisfies Offer]) assert.equal(pickerView(from, '').button, '');
 });
 
 test('the arrow keys mark an entry of the repository list and stay at its ends; Enter chooses the marked one', () => {
