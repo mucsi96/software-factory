@@ -209,8 +209,7 @@ in), `podman`, `git`, plus the target stack's toolchains (Rust, Node) for the ag
 git clone https://github.com/mucsi96/software-factory && cd software-factory
 npm install            # only TypeScript, for `npm run typecheck`
 
-# 1. Review factory.json, the defaults for all projects: models per role, budget, schedule window,
-#    checkpoints, gates.
+# 1. Review factory.json, the defaults for all projects: models per role, budget, checkpoints, gates.
 
 # 2. npm run factory -- run   (see "Run" below), then add a project on the dashboard
 #    (see "Several projects" below). For a rewrite, the product's name, title and summary are all the
@@ -267,8 +266,8 @@ work branch doesn't have to), and the repository must allow pushes and belong to
 A new project waits: nothing is cloned and no agent runs until you press **Start** on its page (or run
 `npm run factory -- resume --project <id>`). No restart is needed.
 
-**Edit project…** in the **⋯** menu of its page changes the texts, models, schedule and checkpoints at any
-time, from the project's next cycle on. The repositories and branches can change only until the first
+**Edit project…** in the **⋯** menu of its page changes the texts, models and checkpoints at any time,
+from the project's next cycle on. The repositories and branches can change only until the first
 start, the ID and the workflow never. Settings equal to the shared default aren't stored, so they follow `factory.json`.
 
 You can also write `project.json` by hand, for what the form doesn't offer (budget, gates, prices, an old
@@ -401,8 +400,6 @@ It doesn't exit to wait for something. Except for the quota and the disk, only t
 - **Disk space**: with less than `minFreeDiskGb` (10, in `factory.json`; 0 turns it off) free, it
   clones nothing and starts no agent session. The dashboard shows the reason, with the space left when the wait began. It checks every
   minute and continues by itself once you have freed enough. Running sessions finish.
-- **Schedule** (optional): set `schedule` to `{ "windowStart": "22:00", "windowEnd": "07:00" }`
-  to work only at night. It then waits for the window instead of stopping. `null` means always.
 
 It runs until you stop it, also when every project is done or there is none yet.
 
@@ -430,7 +427,7 @@ While a project is held (or the factory is stopped), you can change:
 | Project skills, `AGENTS.md`, `openspec/config.yaml`, specs, the backlog (reorder, edit, skip with `[-]`) | the `rewrite` branch: push, or merge your own PR | the next session |
 | The factory's agents and skills | `.opencode/agents/`, `.opencode/skills/` | the next session |
 | Gate scripts, leak terms, firewall permissions, workflow template | `gates/`, `templates/` | the next cycle |
-| The project's texts (a goal too), models, schedule and checkpoints | **Edit project…** on the dashboard, or `work/projects/<id>/project.json` | the next cycle |
+| The project's texts (a goal too), models and checkpoints | **Edit project…** on the dashboard, or `work/projects/<id>/project.json` | the next cycle |
 | `factory.json` | here | the next `run` (restart it) |
 
 And while it runs:
@@ -577,7 +574,7 @@ session list).
 ## Layout
 
 ```
-factory.json                  the limit on parallel sessions; defaults for projects: models, prices, budget, schedule, checkpoints, gates per PR kind
+factory.json                  the limit on parallel sessions; defaults for projects: models, prices, budget, checkpoints, gates per PR kind
 src/factory.ts                the commands, and a project's cycle: stages, gating, merge or fix
 src/workflows.ts              the stages, agents and gate agents of each workflow as data, what comes next on the work branch, and what every session is told
 src/supervisor.ts             one loop per project, what each waits for, and how errors stay within one

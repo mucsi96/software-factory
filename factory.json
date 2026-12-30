@@ -25,7 +25,6 @@
       "seven_day": 0.9
     }
   },
-  "schedule": null,
   "pauseAfter": {
     "rewrite": [
       "scaffold"

@@ -22,7 +22,6 @@ const defaults = {
   models: { author: null, implement: null, gate: null },
   opencode: { archiveSessions: true },
   budget: { sessionTimeoutMinutes: 90, maxFixAttempts: 2, maxAgentRetries: 2, blockedPollMinutes: 5, errorRetryMinutes: 60 },
-  schedule: null,
   ci: { timeoutMinutes: 75, pollSeconds: 30, noChecksGraceMinutes: 5 },
   gates: { rewrite: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci'], step: ['ci'], archive: ['ci'] }, goal: { roadmap: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] } },
 };
@@ -388,18 +387,31 @@ test('a new project does nothing until it is started', () =>
     assert.ok(count.n > 0);
   }));
 
-test('a changed project counts from its next cycle, also while it waits for its schedule', () =>
+test('a project with a schedule of an earlier version works at any time', () =>
+  withProjects(['mornings', 'afternoons'], async ({ factory, start, pass, events }) => {
+    // Whatever the time zone, it is outside one of the two.
+    const schedules = { mornings: { windowStart: '00:00', windowEnd: '12:00' }, afternoons: { windowStart: '12:00', windowEnd: '00:00' } };
+    Object.entries(schedules).forEach(([id, schedule]) => writeFileSync(join(factory.projects, id, 'project.json'), JSON.stringify({ ...rewrite(id), schedule })));
+    const [mornings, afternoons] = [working(), working()];
+    start({ mornings: mornings.cycle, afternoons: afternoons.cycle });
+    await pass(10 * SECOND);
+    assert.ok(mornings.count.n > 5, String(mornings.count.n));
+    assert.ok(afternoons.count.n > 5, String(afternoons.count.n));
+    assert.deepEqual([events('mornings'), events('afternoons')], [[], []]);
+  }));
+
+test('a changed project counts from its next cycle, also while it waits to look for new items', () =>
   withProjects(['a'], async ({ factory, start, pass }) => {
     const models: (string | null)[] = [];
     const cycle: Cycle = async ({ config }) => {
       models.push(config.models.implement);
       // The session that runs now keeps its model.
       if (models.length === 1) saveProject(factory, 'a', { ...rewrite('a'), models: { implement: 'x/new' } });
-      if (models.length === 2) saveProject(factory, 'a', { ...rewrite('a'), schedule: { windowStart: '03:00', windowEnd: '03:01' } });
-      return models.length < 3 ? 'continue' : 'done';
+      return models.length < 2 ? 'continue' : 'done';
     };
     start({ a: cycle });
-    await pass(5 * MINUTE);
+    // Done, it looks again after 5 minutes.
+    await pass(MINUTE);
     assert.deepEqual(models, [null, 'x/new']);
     saveProject(factory, 'a', rewrite('a'));
     await pass(20 * SECOND);

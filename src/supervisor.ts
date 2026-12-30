@@ -9,7 +9,7 @@ import { isComplete } from './overview.ts';
 import { readJournal } from './progress.ts';
 import { loadProject, projectIds, projectPaths, readProject } from './projects.ts';
 import { must, sleep } from './sh.ts';
-import type { Pause, Slots } from './slots.ts';
+import type { Slots } from './slots.ts';
 import { pausingSlots } from './slots.ts';
 import type { State } from './state.ts';
 import { journal, journalPause, loadState, saveState } from './state.ts';
@@ -136,38 +136,10 @@ export const cycleSafely = async (ctx: Ctx, cycle: Cycle): Promise<Outcome> => {
   }
 };
 
-const minutes = (hhmm: string): number => {
-  const [h, m] = hhmm.split(':').map(Number);
-  return h * 60 + m;
-};
-
-const inWindow = (config: Config, now = new Date()): boolean => {
-  if (!config.schedule) return true;
-  const t = now.getHours() * 60 + now.getMinutes();
-  const [start, end] = [minutes(config.schedule.windowStart), minutes(config.schedule.windowEnd)];
-  return start <= end ? t >= start && t < end : t >= start || t < end;
-};
-
-const msUntil = (hhmm: string, now = new Date()): number => {
-  const [h, m] = hhmm.split(':').map(Number);
-  const next = new Date(now);
-  next.setHours(h, m, 0, 0);
-  if (next <= now) next.setDate(next.getDate() + 1);
-  return next.getTime() - now.getTime();
-};
-
-/** Why the project should wait before the next cycle, if it should: schedule window or subscription quota. */
-const pauseReason = ({ factory, config }: Ctx): Pause | null => {
-  if (config.schedule && !inWindow(config)) {
-    return { ms: msUntil(config.schedule.windowStart), reason: `outside the schedule window (${config.schedule.windowStart}-${config.schedule.windowEnd})` };
-  }
-  return quotaPauseOf(factory, config);
-};
-
 /** One turn of a project's loop. Returns how long to wait before the next one. */
 const turn = async (ctx: Ctx, cycle: Cycle): Promise<number> => {
   const { paths } = ctx;
-  const pause = pauseReason(ctx);
+  const pause = quotaPauseOf(ctx.factory, ctx.config);
   if (pause) {
     journalPause(paths.state, pause);
     return pause.ms;
@@ -181,9 +153,9 @@ const turn = async (ctx: Ctx, cycle: Cycle): Promise<number> => {
 };
 
 /**
- * Works on one project until it is removed. Waits out blocks, holds, the schedule window and
- * exhausted quota, and looks for new items when everything is done. Its files are read again before
- * every cycle. Nothing that goes wrong here ends the loop, or reaches the other projects' loops.
+ * Works on one project until it is removed. Waits out blocks, holds and exhausted quota, and
+ * looks for new items when everything is done. Its files are read again before every cycle.
+ * Nothing that goes wrong here ends the loop, or reaches the other projects' loops.
  * `busy` has the project's ID during every cycle, when it must not be removed.
  */
 export const projectLoop = async (factory: Factory, id: string, slots: Slots, cycle: Cycle, busy: Set<string> = new Set()): Promise<void> => {
@@ -225,7 +197,7 @@ export const projectLoop = async (factory: Factory, id: string, slots: Slots, cy
     }
   };
 
-  /** Waits, but not longer than until project.json changes: a new schedule can end the wait for the old one. */
+  /** Waits, but not longer than until project.json changes: a new quota limit or a repaired file can end the wait. */
   const rest = async (ms: number, before: string | null): Promise<void> => {
     const end = Date.now() + ms;
     do await sleep(Math.min(PROJECTS_POLL_MS, Math.max(0, end - Date.now())));
