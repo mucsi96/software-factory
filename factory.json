@@ -1,22 +1,4 @@
 {
-  "name": "learn-language-to-rust-react",
-  "product": {
-    "name": "learn-language",
-    "title": "Learn Language",
-    "summary": "a personal web app for learning German with spaced-repetition flashcards created from learning sources such as PDF textbooks"
-  },
-  "legacy": {
-    "repo": "mucsi96/learn-language",
-    "ref": "main"
-  },
-  "template": {
-    "repo": "mucsi96/film-tracker",
-    "ref": "main"
-  },
-  "target": {
-    "repo": "mucsi96/learn-language",
-    "branch": "rewrite"
-  },
   "workDir": "work",
   "maxParallelSessions": 2,
   "minFreeDiskGb": 10,

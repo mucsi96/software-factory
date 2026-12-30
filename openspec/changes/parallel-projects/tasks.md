@@ -42,5 +42,5 @@ checkout: never touch `work/` or start `run` there; tests use temporary director
 
 ## 6. Finish
 
-- [ ] 6.1 After the owner confirms that the factory was restarted and the import worked, remove the rewrite fields from `factory.json` and the rollback notes from the README. Verify that the project still loads and that an unimported `work/` fails with instructions.
+- [x] 6.1 After the owner confirms that the factory was restarted and the import worked, remove the rewrite fields from `factory.json` and the rollback notes from the README. Verify that the project still loads and that an unimported `work/` fails with instructions.
 - [ ] 6.2 Try it end to end with the owner's agreement: a small goal project on a repository the owner names, next to the running rewrite. Verify that both advance at the same time, that the roadmap and one item are merged into the work branch only, and that the owner's clone of that repository is unchanged. Record the result in the pull request.
