@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { readBacklog } from './backlog.ts';
 import type { Config, PrKind } from './config.ts';
 import { loadFactory } from './config.ts';
 import type { Rule } from './permissions.ts';
 import { defaultsOf } from './projects.ts';
-import { REWRITE, goalWorkflow, stageOfKind } from './workflows.ts';
+import { REWRITE, goalWorkflow, nextStage, stageOfKind } from './workflows.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 const agentFile = (agent: string): string => join(ROOT, '.opencode/agents', `${agent}.md`);
@@ -93,6 +95,58 @@ test("goal agents work with the goal-delivery skill, and never with a rewrite's"
       assert.equal(denied('skill', 'goal-delivery'), false);
       assert.match(readFileSync(join(ROOT, '.opencode/agents', file), 'utf8'), /`goal-delivery`/);
     });
+});
+
+/** The parts of the skill's section for repositories that the factory created, by heading; '' is its beginning. Line breaks count as spaces. */
+const newRepositorySection = (): { text: string; part: (heading: string) => string } => {
+  const skill = readFileSync(join(ROOT, '.opencode/skills/goal-delivery/SKILL.md'), 'utf8');
+  const text = /^## A new repository\n([^]*?)(?=^## )/m.exec(skill)?.[1];
+  assert.ok(text);
+  const parts = text.split(/^### /m).map((p, i): [string, string] => (i ? [p.slice(0, p.indexOf('\n')), p.slice(p.indexOf('\n'))] : ['', p]));
+  return {
+    text,
+    part: (heading) => {
+      const found = parts.find(([name]) => name === heading);
+      assert.ok(found, heading);
+      return found[1].replace(/\s+/g, ' ');
+    },
+  };
+};
+
+test('a new repository: the example roadmap begins with the application, after one line that names the stack', () => {
+  const example = /^```markdown\n([^]*?)^```$/m.exec(newRepositorySection().text)?.[1] ?? '';
+  const workflow = goalWorkflow('film-search');
+  const dir = mkdtempSync(join(tmpdir(), 'factory-example-'));
+  mkdirSync(dirname(join(dir, workflow.backlog)), { recursive: true });
+  writeFileSync(join(dir, workflow.backlog), example);
+  assert.deepEqual(readBacklog(dir, workflow.backlog).map((i) => [i.id, i.capability, i.kind]), [['F01', 'application', 'new'], ['F02', 'film-search', 'new']]);
+  assert.match(readBacklog(dir, workflow.backlog)[0].title, /^The application starts and shows its name/);
+  assert.equal(nextStage(workflow, dir)?.pr, 'f01-application - plan');
+  const lines = example.split('\n');
+  const stack = lines.filter((l) => l.startsWith('Stack:'));
+  assert.equal(stack.length, 1);
+  assert.match(stack[0], /^Stack: .+, because .+\.$/);
+  assert.ok(lines.indexOf(stack[0]) > lines.findIndex((l) => l.startsWith('Status:')) && lines.indexOf(stack[0]) < lines.findIndex((l) => l.startsWith('- [ ]')));
+});
+
+test('a new repository: its rules apply only if the task says so, and an application that is there needs no first item', () => {
+  const { part } = newRepositorySection();
+  assert.match(part(''), /applies only if your task says that the factory created the repository/);
+  const roadmap = part('Its roadmap');
+  assert.match(roadmap, /If there is an application, write the roadmap by the usual rules, without an item that sets one up\./);
+  assert.match(roadmap, /What the goal says comes first/);
+  assert.match(roadmap, /The OpenSpec context\*\*.* the roadmap \(with its path\) names the stack until the application is there\. It names no stack/);
+  assert.match(part('Its application'), /use the stack that the line `Stack:` of the merged roadmap names/);
+});
+
+test('a new repository: a roadmap without the application or its stack fails the plan gate', () => {
+  const gates = newRepositorySection().part('What its gates check');
+  assert.match(gates, /If the base has no application, each of these is a blocker: - the first item isn't `application` \(new\)/);
+  assert.match(gates, /- the line `Stack: …, because ….` above the items is missing;/);
+  assert.match(gates, /- the stack contradicts the goal/);
+  assert.match(gates, /doesn't refer to the roadmap for the stack/);
+  assert.match(gates, /If the base has an application, an item that sets one up is a blocker/);
+  ['factory-goal-roadmap', 'factory-goal-plan-gate'].forEach((agent) => assert.match(readFileSync(agentFile(agent), 'utf8'), /"A new\s+repository"/, agent));
 });
 
 test("the agent that names a new project can't use any tool", () => assert.deepEqual(rulesOf(NAMING), [{ action: '*', resource: '*', effect: 'deny' }]));

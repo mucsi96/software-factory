@@ -155,10 +155,13 @@ else if (command === 'pr merge') {
 } else if (command !== 'pr comment') { console.error('unexpected: ' + args.join(' ')); process.exit(1); }
 `;
 
-/** Every agent: authors push the files that stand for their work and open a pull request; gates pass. */
+/**
+ * Every agent: authors push the files that stand for their work and open a pull request; gates pass, unless `fail-gate.json`
+ * names the agent and its finding, once. The fix session keeps the findings it starts with in `findings.md`.
+ */
 const OPENCODE = String.raw`#!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 const { DIR } = process.env;
 const args = process.argv.slice(2);
 const agent = args[args.indexOf('--agent') + 1];
@@ -195,7 +198,19 @@ if (work) {
   git('commit', '-qm', title);
   git('push', '-q', 'origin', branch);
   run('gh', 'pr', 'create', '--title', title, '--body', '', '--head', branch, '--base', '${WORK}');
-} else writeFileSync('.factory/out/verdict.json', JSON.stringify({ verdict: 'pass', summary: 'ok', findings: [] }));
+} else if (agent === 'factory-goal-fix') {
+  cpSync('.factory/out/findings.md', DIR + '/findings.md');
+  writeFileSync(roadmap, '- [ ] **F01 \`application\` (new)** - The application starts.\n- [ ] **F02 \`film-search\` (new)** - Search films.\n');
+  git('commit', '-qam', 'fix');
+  git('push', '-q', 'origin', 'HEAD');
+} else {
+  const file = DIR + '/fail-gate.json', failing = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+  const fails = failing?.agent === agent;
+  if (fails) rmSync(file);
+  writeFileSync('.factory/out/verdict.json', JSON.stringify(fails
+    ? { verdict: 'fail', summary: 'not ok', findings: [{ severity: 'blocker', file: roadmap, issue: failing.issue, fix: 'Fix it.' }] }
+    : { verdict: 'pass', summary: 'ok', findings: [] }));
+}
 `;
 
 type StoredPr = { number: number; title: string; body: string; headRefName: string; baseRefName: string; state: string; headRefOid?: string; isCrossRepository: boolean };
@@ -504,6 +519,9 @@ test('a goal that works directly on the default branch or on its base branch can
     }),
   ));
 
+/** What the sessions and gates of a new repository are told in addition. */
+const NEW_REPOSITORY = /so it began without an application\. The section "A new repository" of the `goal-delivery` skill applies too\./;
+
 type NewRepository = {
   dir: string;
   paths: Paths;
@@ -513,6 +531,7 @@ type NewRepository = {
   once: () => unknown;
   events: (name: string) => JournalEvent[];
   calls: (command: RegExp) => number;
+  sessions: () => Session[];
   /** The branches, and the hash and the number of the commits on `main`. */
   hubState: () => { branches: string[]; main: string; commits: number };
 };
@@ -552,6 +571,7 @@ const withNewRepository = (fn: (d: NewRepository) => void): void => {
       },
       events: (name) => readJournal(paths, Infinity).filter((e) => e.event === name),
       calls: (command) => readFileSync(join(dir, 'gh-calls'), 'utf8').split('\n').filter((l) => command.test(l)).length,
+      sessions: () => readFileSync(join(dir, 'sessions.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Session),
       hubState: () => ({
         branches: git(hub, 'branch', '--format=%(refname:short)').split('\n'),
         main: git(hub, 'rev-parse', 'main'),
@@ -564,7 +584,7 @@ const withNewRepository = (fn: (d: NewRepository) => void): void => {
 };
 
 test('the first start of a goal with a new repository creates it, once, and goes on with the roadmap', { timeout: 120_000 }, () =>
-  withNewRepository(({ dir, paths, hub, cli, once, events, calls, hubState }) => {
+  withNewRepository(({ dir, paths, hub, cli, once, events, calls, sessions, hubState }) => {
     assert.equal(once(), 'continue');
     assert.deepEqual(events('cycle-error'), []);
     assert.equal(calls(/^repo create o\/film-search --private$/), 1);
@@ -597,6 +617,9 @@ test('the first start of a goal with a new repository creates it, once, and goes
 
     // Every `once` is a new process: it goes on with the repository, up to the roadmap's checkpoint.
     assert.deepEqual([once(), once()], ['continue', 'held']);
+    assert.deepEqual(sessions().map((s) => s.agent), ['factory-goal-roadmap', 'factory-goal-plan-gate']);
+    sessions().forEach(({ agent, prompt }) => assert.match(prompt, NEW_REPOSITORY, agent));
+    assert.match(String(events('held')[0].reason), /openspec\/roadmaps\/film-search\.md.* A stack that the roadmap names \(`Stack:`\) can be changed there too\.$/);
 
     // Started over, its work branch begins again from the same first commit.
     cli('reset', '--confirm', WORK);
@@ -610,6 +633,23 @@ test('the first start of a goal with a new repository creates it, once, and goes
     rmSync(hub, { recursive: true });
     once();
     assert.deepEqual([calls(/^repo create/), existsSync(hub)], [1, false]);
+  }));
+
+test("a new repository's roadmap that fails its plan gate goes to a fix session with the finding, and then passes", { timeout: 60_000 }, () =>
+  withNewRepository(({ dir, hub, once, events, sessions }) => {
+    const issue = 'The first item is not `application`.';
+    writeFileSync(join(dir, 'fail-gate.json'), JSON.stringify({ agent: 'factory-goal-plan-gate', issue }));
+    assert.deepEqual([once(), once()], ['continue', 'continue']);
+    assert.deepEqual(sessions().map((s) => s.agent), ['factory-goal-roadmap', 'factory-goal-plan-gate', 'factory-goal-fix']);
+    assert.ok(readFileSync(join(dir, 'findings.md'), 'utf8').includes(issue));
+    assert.match(sessions()[2].prompt, /\.factory\/out\/findings\.md/);
+    assert.match(sessions()[2].prompt, NEW_REPOSITORY);
+    assert.equal(events('merged').length, 0);
+
+    assert.deepEqual([once(), once()], ['continue', 'held']);
+    assert.match(git(hub, 'show', `${WORK}:${ROADMAP}`), /^- \[ \] \*\*F01 `application` \(new\)/);
+    assert.deepEqual(events('gate-finished').filter((e) => e.gate === 'plan').map((e) => e.pass), [false, true]);
+    assert.deepEqual(events('cycle-error'), []);
   }));
 
 test('a repository that GitHub refuses to create pauses the project with the reason, until it works', { timeout: 60_000 }, () =>
