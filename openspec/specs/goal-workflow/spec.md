@@ -15,13 +15,6 @@ A goal project SHALL base its branches and pull requests on its work branch and 
 - **THEN** `factory/film-search` is created from `main` with all its files
 - **AND** `main` receives no commits from the factory
 
-### Requirement: Working directly on the default branch
-The owner SHALL be able to choose the repository's default branch as the work branch. The factory SHALL first require an explicit confirmation that every gated pull request then merges without the owner and may deploy.
-
-#### Scenario: Not confirmed
-- **WHEN** the owner chooses `main` as the work branch and doesn't confirm the warning
-- **THEN** the project isn't saved
-
 ### Requirement: Roadmap from the goal
 The factory SHALL first turn the goal into a roadmap: an ordered list of small, releasable changes based on the goal, the existing code and the existing specs. The roadmap SHALL be delivered as a pull request with its own gates. Items SHALL NOT repeat behavior the repository already has.
 

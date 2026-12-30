@@ -71,7 +71,7 @@ Typing SHALL reduce the list to the repositories whose `owner/name` contains the
 - **WHEN** the owner deletes everything that was typed
 - **THEN** the whole list is shown again
 
-### Requirement: Choose with mouse, keyboard or touch
+### Requirement: Choose an entry with mouse, keyboard or touch
 A click or tap on an entry SHALL put its `owner/name` into the field and close the list. Arrow Down and Arrow Up SHALL mark an entry, Enter SHALL choose the marked one, and Escape SHALL close the list. The field, the list and the marked entry SHALL be announced to screen readers.
 
 #### Scenario: Choose with the mouse or a finger
@@ -89,10 +89,6 @@ A click or tap on an entry SHALL put its `owner/name` into the field and close t
 #### Scenario: Close without choosing
 - **WHEN** the owner has typed `fil` and presses Escape while the list is open
 - **THEN** the list closes, the field still has `fil` and the form stays open
-
-#### Scenario: Another repository after a confirmation was asked for
-- **WHEN** the form shows the confirmation for working on the default branch of `o/film-tracker` and the owner chooses `team/shop` from the list
-- **THEN** the confirmation is withdrawn, as it is when the name is typed
 
 ### Requirement: Names that are not on the list
 The field SHALL accept any typed text, also one that isn't on the list. Saving SHALL check a chosen repository exactly like a typed one.
