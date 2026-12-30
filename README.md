@@ -326,7 +326,8 @@ with the reason on the dashboard, until you have corrected it.
 ### Goal projects
 
 A goal project works in a repository that people already work on. You describe the goal in your own words: what
-people can do afterwards, what matters, what to leave out. The factory then:
+people can do afterwards, what matters, what to leave out. You can also say it: the button **Dictate** below the text area turns
+speech into text, once [Whisper is installed](#dictation). The factory then:
 
 1. creates the work branch, `factory/<id>`, from the base branch (the default branch unless you name another one);
 2. writes a **roadmap** of small changes, `openspec/roadmaps/<id>.md`, and waits for you at a checkpoint. Reorder, change or
@@ -563,7 +564,7 @@ Changes that decide what the agents do (**Add project**, **Edit project…**, **
 list of the repositories your GitHub login can push to (`GET /api/repositories`), because it names private ones, and
 [dictation](#dictation) (`/api/dictation`), because it keeps this machine busy. `run` and `ui`
 print it in the terminal when they start; it is also in `work/dashboard-token`, readable only by you. The
-page asks for it at the first such change, or when you ask for the list at the **Repository** field, and the browser remembers it, also after a restart of the
+page asks for it at the first such change, when you ask for the list at the **Repository** field or when you press **Dictate**, and the browser remembers it, also after a restart of the
 factory. To replace it, delete the file and restart: every browser then asks again. The commands below
 don't need it.
 
@@ -574,9 +575,23 @@ the network traffic. Agent sessions are denied access to the file.
 
 The factory can turn a recording into text with [Whisper](https://github.com/ggml-org/whisper.cpp), in the language that
 was spoken. It runs on this machine: neither the recording nor the text is sent to another service, no API key is needed, and
-the recording is deleted afterwards. For now it is a request to the dashboard without a button (see below).
+the recording is deleted afterwards.
 
-It is optional and needs, on the machine that runs the factory:
+In the form of a [goal project](#goal-projects), press **Dictate** below the goal, speak, and press **Stop**. The text is inserted
+at the cursor of the text area, or at the end if you haven't clicked there. Nothing is saved until you save the form. A recording ends by
+itself after 3 minutes; **Dictate** then continues.
+
+Browsers allow the microphone only on `localhost` or over HTTPS, so not at `http://<hostname>:4545`. From another machine
+on the LAN, forward the port and keep the command running:
+
+```bash
+ssh -L 4545:localhost:4545 <hostname>     # then open http://localhost:4545 there
+```
+
+To the browser, `localhost` is another address than `<hostname>`, so it asks for the [access token](#access-token) once more. A reverse proxy
+with HTTPS works too.
+
+Dictation is optional; without it, the button says what is missing. It needs, on the machine that runs the factory:
 
 - `ffmpeg` on the `PATH`;
 - `whisper-cli` of whisper.cpp v1.9.6 on the `PATH`;
@@ -603,7 +618,7 @@ Recordings are transcribed one at a time, outside the limit on parallel sessions
 speech took 20 to 27 seconds and 3 minutes took 99. After 4 minutes a transcription is given up. A recording can have up to
 16 MB, and what comes after its first 200 seconds is ignored.
 
-To try it, ask what is missing, then send a recording in any format that `ffmpeg` reads. `<token>` is the access token:
+To try it without the page, ask what is missing, then send a recording in any format that `ffmpeg` reads. `<token>` is the access token:
 
 ```bash
 curl -H 'x-factory: 1' -H 'x-factory-token: <token>' http://localhost:4545/api/dictation
