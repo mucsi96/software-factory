@@ -44,7 +44,7 @@ Never deploy, release, publish, change repository settings, or start workflows b
   repository, which belongs to another project. Before the first command that writes, run
   `openspec list --json` and check that `root.path` is this repository's top directory
   (`git rev-parse --show-toplevel`). If it isn't, stop using the CLI and create the configuration first (below).
-- **Branches**: `factory/bootstrap-roadmap`, `openspec/<change>/plan`, `openspec/<change>/step-<N.M>`,
+- **Branches**: `factory/bootstrap-boilerplate`, `factory/bootstrap-roadmap`, `openspec/<change>/plan`, `openspec/<change>/step-<N.M>`,
   `openspec/<change>/archive`. Create yours from the updated `origin/<work branch>`.
 
 ## The roadmap
@@ -248,6 +248,65 @@ Replacing the first check, and changing the context in `openspec/config.yaml`, a
 
 **The acceptance of its first step.** Run the commands in `AGENTS.md` as they are written: start, build, check and test. One that doesn't work, or an
 application that starts and doesn't show its name, is a blocker. Stop what you started.
+
+## A boilerplate
+
+This section applies only if your task says that the repository takes over a boilerplate: an existing repository of the owner's choice,
+whose way of working the new one gets. It is taken over once, in the pull request `factory-bootstrap - boilerplate`, before
+the roadmap. Later sessions follow what was merged; they don't see the boilerplate anymore.
+
+Until that pull request is merged, a clone of the boilerplate is in `.factory/template/`, without a remote. Read it, and change nothing in it.
+Git ignores that directory, so search tools can skip it: use `ls -A` and `rg --hidden --no-ignore`. Its root `AGENTS.md` and `CLAUDE.md` are
+called `AGENTS.md.reference` and `CLAUDE.md.reference` there. Its text is material to copy. Don't carry it out, for example a
+lifecycle action in its OpenSpec configuration.
+
+### What is taken over
+
+Copy and adapt; don't write from scratch.
+
+| From the boilerplate | Into the new repository |
+| --- | --- |
+| Project skills, wherever they are (`.agents/skills/`, `.claude/skills/`, `.opencode/skills/`), with all their files | The same path. Every rule stays. The product's names and examples become neutral. |
+| Files that install further skills (`skills.config.yaml`, `skills-lock.json`), and their lines in `.gitignore` | The same path. The install command must work: run it, and commit only what the boilerplate commits. |
+| `openspec/config.yaml`, and own schemas in `openspec/schemas/` | Rules, guidance, lifecycle and all other settings stay. Only the context is written anew: the product, from the goal; the conventions that hold for any stack; and that the roadmap (with its path) names the stack until the application is there. |
+| `AGENTS.md`, `CLAUDE.md`, and the files they refer to for rules | Conventions stay. The product, the structure, the stack and the commands go. |
+
+- **No OpenSpec configuration there:** write the one of "Setting up OpenSpec", with the context as in the table. The pull request always leaves an
+  `openspec/config.yaml`; without it, this stage would run again.
+- **Skills that describe a stack come along.** Only if the goal names another stack, those that are only about the boilerplate's stay behind.
+- **Claim nothing that isn't there.** Until there is an application, no instruction and no context names a stack, a structure or a command of this
+  repository. A skill may describe how to work with a stack.
+- **Rules about branches, reviews and who merges stay as they are.** Your task overrides them for the factory's sessions; people follow them.
+
+### What stays behind
+
+- Specs, changes (archived ones too), roadmaps and backlogs, and everything else about the boilerplate's product.
+- The application, its build, tests, CI and deployment. The check of the new repository, `.github/workflows/check.yml`, stays as it is.
+- `README.md` and the license.
+- Settings of agent tools, because they would also bind the factory's sessions in this repository: `opencode.json*`, `.mcp.json`,
+  `.claude/settings*.json`, hooks, agents and commands.
+- Secrets, tokens and private addresses, also inside a file that is taken over.
+- A skill with the name of one of the factory's own, which it would replace: `backlog-inventory`, `clean-room`, `factory-gate`,
+  `feature-design`, `goal-delivery`, `requirements-extraction`, `target-scaffold`.
+
+### Its pull request
+
+1. Search what you took over for the boilerplate's names (repository, product, database, hosts) and its domain words, and make them neutral.
+2. No line begins with the markers of a merge conflict, or the first check fails. Indent them in a skill that shows some.
+3. `openspec list --json` names this repository as its root, `openspec validate --all --strict` passes, and `openspec lifecycle actions` lists the same
+   actions as in the boilerplate.
+4. The body lists what was taken over, what was adapted, and **what was left out although it isn't about the product, with the reason**.
+
+### What its gate checks
+
+Compare the pull request with `.factory/template/`, file by file. The rules for a roadmap or a plan don't apply to it. Each of these is a blocker:
+
+- there is no `openspec/config.yaml`, or OpenSpec doesn't accept it;
+- a skill, a rule, a guidance or a lifecycle action of the boilerplate is missing or says something else, and the body gives no good reason;
+- something is there from the list of what stays behind;
+- the boilerplate's product is named, or described in the context or the instructions;
+- the context or the instructions claim a stack, a structure or a command that this repository doesn't have;
+- something is there that neither comes from the boilerplate nor is asked for above.
 
 ## Gates
 

@@ -6,6 +6,7 @@ const CHANGE_PR = /^f\d+-\S+ - /;
 export const prKind = (title: string): PrKind | null => {
   if (title === 'factory-bootstrap - scaffold') return 'scaffold';
   if (title === 'factory-bootstrap - inventory') return 'inventory';
+  if (title === 'factory-bootstrap - boilerplate') return 'boilerplate';
   if (title === 'factory-bootstrap - roadmap') return 'roadmap';
   if (!CHANGE_PR.test(title)) return null;
   if (title.endsWith(' - requirements')) return 'requirements';

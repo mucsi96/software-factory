@@ -346,6 +346,38 @@ counts every job as at least one minute. The pipeline that replaces it builds an
 
 `gh` needs the scopes `repo` and `workflow` for this. `gh auth status` lists the ones it has; `gh auth refresh -s workflow` adds the second one.
 
+##### A boilerplate
+
+The new repository can take over the way of working of a repository you already have. Name it in `project.json`, next to
+`"newRepository": true`, before the project's first start:
+
+```json
+  "boilerplate": "mucsi96/film-tracker",
+```
+
+Your GitHub login must be able to read it. Then the project begins with one more stage: a session opens the pull request
+`factory-bootstrap - boilerplate`, and the roadmap is written once that is merged. It takes over, from the default branch and adapted to the new project:
+
+- the **project skills**, and the files that install further ones;
+- the **OpenSpec workflow**: `openspec/config.yaml` with its rules, guidance and lifecycle. Its description of the product is written anew. Without
+  such a file, the new repository gets a basic one;
+- the **agent instructions**: the conventions in `AGENTS.md` and `CLAUDE.md`, without what they say about the product, its structure and its commands.
+
+Its specs, changes and roadmaps, its application, CI and deployment, its README and license, settings of agent tools (`opencode.json`, `.claude/settings.json`, hooks,
+agents, commands) and secrets stay behind, and so does a skill named like one of the factory's.
+
+The gates of this pull request are CI, the OpenSpec validation, an agent that compares it with the boilerplate, and the review comments. To
+look at the result yourself before the roadmap is written, add the [checkpoint](#checkpoints-pausing-and-intervening) `boilerplate`.
+
+The boilerplate itself is only read. The factory clones it for this stage and deletes the clone afterwards, so later changes to it, or its
+deletion, don't matter to the project. To take over another one after the start, change the setting and [start over](#starting-over).
+
+If the boilerplate can't be cloned, the project is shown as paused with GitHub's answer, and the factory tries again every
+`blockedPollMinutes` (5). Correct its name or the access to it, or remove `boilerplate` from `project.json` to go on without one: the
+project then continues with the roadmap.
+
+##### If it can't be created, and when it is deleted
+
 If the repository can't be created, the project is shown as paused with the reason. The factory tries again every
 `blockedPollMinutes` (5) and continues where it stopped, without creating a second one. It never uses a repository with
 this name that was there before: rename or delete that one, or remove the project and add it again with another name.
@@ -494,7 +526,8 @@ The factory is meant to run unattended, but you can steer it at any time.
   (in a `project.json` it is just the list):
   `scaffold` (default: the walking skeleton, project skills, `AGENTS.md` and `openspec/config.yaml`
   are merged; adjust them, for example add the database schema to a skill, before any feature is
-  built), `inventory` (the backlog is merged) or a backlog item ID such as `F01` (that item is
+  built), `inventory` (the backlog is merged), for a goal `boilerplate` (what a [boilerplate](#a-boilerplate) gave the new repository is merged) and
+  `roadmap` (default), or a backlog item ID such as `F01` (that item is
   archived: a good moment to review the first real feature). The process keeps running while held.
 - **Pause** any time with the dashboard's **Pause** button or `npm run factory -- pause [reason]`.
   The running agent session finishes; the project stops before the next one, also when that one is already
@@ -550,6 +583,9 @@ the base branch. Two things differ:
   Its open pull requests are closed, the final one too. GitHub also closes your own pull requests against the work
   branch, because that branch is deleted; the plan lists them.
 - It is refused when the project works directly on the repository's default branch or on its base branch.
+
+If the project has a [boilerplate](#a-boilerplate), the branch `factory/bootstrap-boilerplate` is deleted too, and the project begins with that stage again, from the
+boilerplate's newest state. If `main` already has an OpenSpec configuration, because you merged the final pull request, the stage is skipped.
 
 A repository that the factory created stays too, with its first commit. What you have merged into the base branch stays, the roadmap included. The project then continues with that roadmap.
 

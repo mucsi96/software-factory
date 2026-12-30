@@ -45,7 +45,7 @@ const valueAt = (value: unknown, field: string): unknown =>
 const isModel: Check = (v) => (/^[^\s-]\S*\/\S+$/.test(v) ? null : 'must be a model in the format `provider/model`, like `claude-agent/opus`');
 
 /** The checkpoints a project can name besides its items: the bootstrap stages of its workflow. */
-const CHECKPOINTS: Record<Config['workflow'], string[]> = { rewrite: ['scaffold', 'inventory'], goal: ['roadmap'] };
+const CHECKPOINTS: Record<Config['workflow'], string[]> = { rewrite: ['scaffold', 'inventory'], goal: ['boilerplate', 'roadmap'] };
 
 /** Problems of the settings that can be changed on the dashboard and would otherwise fail only in a session. */
 const overrideProblems = (project: Record<string, unknown>, workflow: Config['workflow']): Problem[] => {
@@ -74,6 +74,13 @@ const newRepositoryProblems = ({ newRepository, baseBranch }: Record<string, unk
     : [];
 };
 
+const boilerplateProblems = ({ boilerplate, newRepository }: Record<string, unknown>): Problem[] => {
+  if (boilerplate === undefined) return [];
+  const reason = typeof boilerplate !== 'string' || !boilerplate.trim() ? 'is empty; leave it out for a repository without one' : isRepo(boilerplate);
+  if (reason) return [{ field: 'boilerplate', reason }];
+  return newRepository === undefined ? [{ field: 'boilerplate', reason: "can't be used: only a new repository (`newRepository`) can have one" }] : [];
+};
+
 /** Everything wrong with a project, without asking GitHub; empty when it can be used. */
 export const projectProblems = (id: string, project: unknown): Problem[] => {
   const badId = isId(id);
@@ -83,7 +90,7 @@ export const projectProblems = (id: string, project: unknown): Problem[] => {
     return [...problems, { field: 'workflow', reason: 'must be `rewrite` or `goal`' }];
   }
   const fields = FIELDS[workflow];
-  const known = new Set(['workflow', ...Object.keys(fields).map((f) => f.split('.')[0]), ...(workflow === 'goal' ? ['newRepository'] : []), ...OVERRIDES]);
+  const known = new Set(['workflow', ...Object.keys(fields).map((f) => f.split('.')[0]), ...(workflow === 'goal' ? ['newRepository', 'boilerplate'] : []), ...OVERRIDES]);
   return [
     ...problems,
     ...Object.entries(fields).flatMap(([field, check]) => {
@@ -91,7 +98,7 @@ export const projectProblems = (id: string, project: unknown): Problem[] => {
       const reason = typeof value !== 'string' || !value.trim() ? 'is missing' : check(value);
       return reason ? [{ field, reason }] : [];
     }),
-    ...(workflow === 'goal' ? newRepositoryProblems(project) : []),
+    ...(workflow === 'goal' ? [...newRepositoryProblems(project), ...boilerplateProblems(project)] : []),
     ...overrideProblems(project, workflow),
     ...Object.keys(project)
       .filter((key) => !known.has(key))

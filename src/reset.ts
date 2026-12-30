@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { isStarted } from './checkpoints.ts';
 import type { Config, Paths } from './config.ts';
 import type { Pr } from './github.ts';
+import { removeTemplate } from './git.ts';
 import { openPrs } from './github.ts';
 import { prKind } from './pr.ts';
 import { goalBlocker, goalUndo } from './goal-reset.ts';
@@ -136,6 +137,8 @@ export const reset = (config: Config, paths: Paths, confirm: string): string => 
     renameSync(p, join(archive, name));
   });
   mkdirSync(paths.out, { recursive: true });
+  // So that it is taken over again from the boilerplate's newest state.
+  if (config.workflow === 'goal') removeTemplate(paths.template);
 
   // Its repository stays, and without this the project would take it for somebody else's.
   saveState(paths.state, { fixAttempts: {}, blocked: null, repository: loadState(paths.state).repository });

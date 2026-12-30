@@ -14,8 +14,9 @@ export const run = (cmd: string, args: readonly string[], cwd: string, env: Reco
   return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? String(r.error ?? '') };
 };
 
+/** Its `cause` is only what the command said. */
 const failure = (cmd: string, args: readonly string[], cwd: string, code: unknown, output: string): Error =>
-  new Error(`${cmd} ${args.join(' ')} failed (${code}) in ${cwd}\n${output}`);
+  new Error(`${cmd} ${args.join(' ')} failed (${code}) in ${cwd}\n${output}`, { cause: output });
 
 export const must = (cmd: string, args: readonly string[], cwd: string, env: Record<string, string> = {}): string => {
   const r = run(cmd, args, cwd, env);

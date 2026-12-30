@@ -3,11 +3,11 @@ import { dirname, join, resolve } from 'node:path';
 import type { Price } from './costs.ts';
 
 /**
- * scaffold and inventory (rewrite) and roadmap (goal) are the bootstrap PRs; requirements (proposal
+ * scaffold and inventory (rewrite), boilerplate and roadmap (goal) are the bootstrap PRs; requirements (proposal
  * and specs, rewrite only), plan (design and tasks; all planning artifacts for a goal), step and
  * archive are the PRs of each item.
  */
-export type PrKind = 'scaffold' | 'inventory' | 'roadmap' | 'requirements' | 'plan' | 'step' | 'archive';
+export type PrKind = 'scaffold' | 'inventory' | 'boilerplate' | 'roadmap' | 'requirements' | 'plan' | 'step' | 'archive';
 
 type RepoRef = { repo: string; ref: string };
 
@@ -34,7 +34,7 @@ type SharedConfig = {
   };
   /**
    * Checkpoints after which the factory stops and waits for `resume` (dashboard button or CLI):
-   * a bootstrap stage (`scaffold`, `inventory`; `roadmap` for a goal) or an item ID (paused after that item is archived).
+   * a bootstrap stage (`scaffold`, `inventory`; `boilerplate`, `roadmap` for a goal) or an item ID (paused after that item is archived).
    */
   pauseAfter?: string[];
   ci: { timeoutMinutes: number; pollSeconds: number; noChecksGraceMinutes: number };
@@ -58,6 +58,8 @@ export type GoalConfig = SharedConfig & {
   baseBranch: string;
   /** The factory creates `target.repo` at the first start. It stays after that. */
   newRepository?: true;
+  /** The repository (`owner/name`) whose skills, OpenSpec workflow and agent instructions the new one takes over. Only with `newRepository`. */
+  boilerplate?: string;
 };
 
 export type Config = RewriteConfig | GoalConfig;
@@ -110,6 +112,7 @@ export type Paths = {
   legacy: string;
   /** Where the legacy checkout is kept while legacy-blind sessions run (outside the target). */
   legacySealed: string;
+  /** The clone of a rewrite's template, or of a goal's boilerplate until that is taken over. */
   template: string;
   out: string;
   logs: string;

@@ -6,7 +6,7 @@ import type { Config, GoalConfig, PrKind } from './config.ts';
 import type { CostMeta } from './costs.ts';
 import { itemOf, prKind } from './pr.ts';
 
-export type StageId = 'scaffold' | 'inventory' | 'roadmap' | 'requirements' | 'design' | 'plan' | 'implement' | 'archive';
+export type StageId = 'scaffold' | 'inventory' | 'boilerplate' | 'roadmap' | 'requirements' | 'design' | 'plan' | 'implement' | 'archive';
 
 /** One author session that ends with a pull request. */
 type Stage = {
@@ -116,8 +116,8 @@ const hasOpenspec = (tree: string): boolean => ['config.yaml', 'config.yml'].som
 
 const GOAL_STAGE = { fixAgent: 'factory-goal-fix', legacy: false } as const;
 
-/** A larger goal in an existing repository. The list of items has the project's name (see roadmapFile). */
-export const goalWorkflow = (id: string): Workflow => {
+/** A larger goal in an existing repository, or in a new one that first takes over a `boilerplate` (`owner/name`). The list of items has the project's name (see roadmapFile). */
+export const goalWorkflow = (id: string, boilerplate?: string): Workflow => {
   const roadmap = roadmapFile(id);
   return {
     backlog: roadmap,
@@ -128,6 +128,21 @@ export const goalWorkflow = (id: string): Workflow => {
       acceptance: { agent: 'factory-goal-acceptance-gate', legacy: false },
     },
     bootstrap: [
+      ...(boilerplate === undefined
+        ? []
+        : [
+            {
+              ...GOAL_STAGE,
+              id: 'boilerplate',
+              agent: 'factory-goal-boilerplate',
+              role: 'author',
+              kind: 'boilerplate',
+              // It always leaves an OpenSpec configuration, also if the boilerplate has none.
+              done: hasOpenspec,
+              prompt: () =>
+                `Take over the skills, the OpenSpec workflow and the agent instructions of the boilerplate \`${boilerplate}\`, which is cloned in \`.factory/template/\`, as the section "A boilerplate" of the \`goal-delivery\` skill says.`,
+            } satisfies BootstrapStage,
+          ]),
       {
         ...GOAL_STAGE,
         id: 'roadmap',
@@ -175,7 +190,7 @@ export const goalWorkflow = (id: string): Workflow => {
   };
 };
 
-export const workflowOf = (config: Config): Workflow => (config.workflow === 'goal' ? goalWorkflow(config.id) : REWRITE);
+export const workflowOf = (config: Config): Workflow => (config.workflow === 'goal' ? goalWorkflow(config.id, config.boilerplate) : REWRITE);
 
 /** The stages of the items in any workflow. Each names its sessions in the journal. */
 export const ITEM_STAGES: readonly StageId[] = [...new Set([REWRITE, goalWorkflow('any')].flatMap((w) => w.item.map((s) => s.id)))];
@@ -186,9 +201,14 @@ const branchRule = (branch: string): string =>
 const goalText = (goal: string): string => `The owner's goal for this project:\n\n<goal>\n${goal.trim()}\n</goal>`;
 
 /** What sessions and gates are told in addition if the factory created the repository: the goal's other rules assume existing code. */
-const newRepositoryRules = ({ newRepository }: GoalConfig): string[] =>
+const newRepositoryRules = ({ newRepository, boilerplate }: GoalConfig): string[] =>
   newRepository
-    ? ['The factory created this repository for the project, so it began without an application. The section "A new repository" of the `goal-delivery` skill applies too.']
+    ? [
+        'The factory created this repository for the project, so it began without an application. The section "A new repository" of the `goal-delivery` skill applies too.',
+        ...(boilerplate === undefined
+          ? []
+          : [`Its skills, OpenSpec workflow and agent instructions are taken over from the boilerplate \`${boilerplate}\`. Once they are in this repository, follow them. The section "A boilerplate" of the \`goal-delivery\` skill applies too.`]),
+      ]
     : [];
 
 /** What every author and fix session is told after its task. */

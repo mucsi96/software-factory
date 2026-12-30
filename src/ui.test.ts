@@ -19,6 +19,7 @@ import { journalPause, saveState } from './state.ts';
 import { loadProject, projectPaths, saveProject } from './projects.ts';
 import { accessToken } from './token.ts';
 import { uiServer } from './ui.ts';
+import { REWRITE, goalWorkflow } from './workflows.ts';
 
 const defaults = {
   models: { author: null, implement: null, gate: null },
@@ -1424,3 +1425,20 @@ test("a project's page gets the stages of its workflow, with their agents", () =
     assert.deepEqual(factory.stages.item.map((s) => s.id), ['requirements', 'design', 'implement', 'archive']);
     assert.deepEqual(factory.stages.item.filter((s) => s.legacy).map((s) => s.agent), ['factory-requirements']);
   }));
+
+test("a goal's page has the stage Boilerplate before the roadmap only if its project has one", () =>
+  withDashboard({ 'film-search': { ...goal, newRepository: true, boilerplate: 'team/rules' } as Project, 'film-sort': { ...goal, newRepository: true } as Project }, async ({ call }) => {
+    const stages = async (id: string): Promise<string[][]> => {
+      const { factory } = (await (await call(`/api/projects/${id}/state`)).json()) as { factory: { stages: { bootstrap: { id: string; agent: string }[] } } };
+      return factory.stages.bootstrap.map((s) => [s.id, s.agent]);
+    };
+    assert.deepEqual(await stages('film-search'), [['boilerplate', 'factory-goal-boilerplate'], ['roadmap', 'factory-goal-roadmap']]);
+    assert.deepEqual(await stages('film-sort'), [['roadmap', 'factory-goal-roadmap']]);
+  }));
+
+test('the floor knows how every stage of a workflow looks', () => {
+  const page = readFileSync(join(import.meta.dirname, '../ui/index.html'), 'utf8');
+  const looks = /^const STAGES = \{\n([^]*?)^\};/m.exec(page)?.[1] ?? '';
+  const goals = goalWorkflow('film-search', 'team/rules');
+  [REWRITE, goals].flatMap((w) => [...w.bootstrap, ...w.item]).forEach(({ id }) => assert.match(looks, new RegExp(`^ {2}${id}: \\{ ico: `, 'm'), id));
+});
