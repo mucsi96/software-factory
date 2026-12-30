@@ -21,7 +21,7 @@ A goal project SHALL base its branches and pull requests on its work branch and 
 - **AND** `main` receives no further commits from the factory
 
 ### Requirement: Roadmap from the goal
-The factory SHALL first turn the goal into a roadmap: an ordered list of small, releasable changes based on the goal, the existing code and the existing specs. The roadmap SHALL be delivered as a pull request with its own gates. Items SHALL NOT repeat behavior the repository already has.
+The factory SHALL first turn the goal into a roadmap, or right after it has taken over the project's boilerplate: an ordered list of small, releasable changes based on the goal, the existing code and the existing specs. The roadmap SHALL be delivered as a pull request with its own gates. Items SHALL NOT repeat behavior the repository already has.
 
 #### Scenario: Roadmap merged
 - **WHEN** the roadmap pull request passes its gates
@@ -30,6 +30,11 @@ The factory SHALL first turn the goal into a roadmap: an ordered list of small, 
 #### Scenario: Roadmap of an earlier goal
 - **WHEN** the repository contains a finished backlog or roadmap from an earlier project
 - **THEN** the new project writes its own roadmap, with item IDs not used before, and leaves the earlier one unchanged
+
+#### Scenario: Project with a boilerplate
+- **WHEN** `film-search` with the boilerplate `team/rules` is started
+- **THEN** the session for the roadmap starts only after the pull request `factory-bootstrap - boilerplate` is merged
+- **AND** it is told to follow the OpenSpec rules and the agent instructions that were taken over
 
 ### Requirement: Checkpoint after the roadmap
 A goal project SHALL by default wait after its roadmap is merged until the owner resumes it. The owner SHALL be able to turn this checkpoint off and to add checkpoints after items. In a repository that the factory created, the checkpoint's message SHALL say that the stack named in the roadmap can be changed too.
@@ -75,7 +80,7 @@ Goal sessions SHALL follow the repository's instructions, skills, OpenSpec rules
 - **AND** the factory merges it after its gates pass
 
 ### Requirement: Goal gates
-Every goal pull request SHALL pass CI and the review-comment gate. Roadmap and plan pull requests SHALL also pass an independent check against the goal. Step pull requests SHALL also pass independent review and acceptance gates and the check for disabled tests. The rules about legacy wording SHALL NOT apply.
+Every goal pull request SHALL pass CI and the review-comment gate. Roadmap and plan pull requests SHALL also pass an independent check against the goal; the one that takes over a boilerplate SHALL pass one against the boilerplate, and the OpenSpec validation. Step pull requests SHALL also pass independent review and acceptance gates and the check for disabled tests. The rules about legacy wording SHALL NOT apply.
 
 #### Scenario: Plan misses the goal
 - **WHEN** a plan leaves out behavior its roadmap item promises
@@ -85,6 +90,10 @@ Every goal pull request SHALL pass CI and the review-comment gate. Roadmap and p
 - **WHEN** a step deletes a test because its change removes that behavior
 - **THEN** the disabled-test check reports the deletion without failing
 - **AND** the review gate judges whether the specs justify it
+
+#### Scenario: Boilerplate pull request
+- **WHEN** the pull request `factory-bootstrap - boilerplate` of `film-search` is gated
+- **THEN** its gates are `ci`, `openspec-validate`, `plan` and `comments`, in this order
 
 ### Requirement: Final pull request
 When every roadmap item is done and the work branch differs from the base branch, the factory SHALL open one pull request from the work branch to the base branch that summarizes the delivered changes. It SHALL NOT merge it.
@@ -126,7 +135,7 @@ If the factory created the project's repository and its work branch has no appli
 - **THEN** it has no item that sets up an application
 
 ### Requirement: Stack named in the roadmap
-A roadmap that begins with the application SHALL name the chosen stack and the reason in one line above its items. A stack that the goal names SHALL be used. Otherwise the stack SHALL be one that can be built and tested on the factory's machine and in GitHub Actions without paid services or secrets. The sessions SHALL build the application on the stack that the merged roadmap names.
+A roadmap that begins with the application SHALL name the chosen stack and the reason in one line above its items. A stack that the goal names SHALL be used, or else the one that skills from a boilerplate describe. Without either, the stack SHALL be one that can be built and tested on the factory's machine and in GitHub Actions without paid services or secrets. The sessions SHALL build the application on the stack that the merged roadmap names.
 
 #### Scenario: Stack chosen
 - **WHEN** the goal doesn't name a stack
@@ -139,6 +148,11 @@ A roadmap that begins with the application SHALL name the chosen stack and the r
 #### Scenario: Owner changes the stack
 - **WHEN** the project is held after the roadmap, the owner changes the line to `Stack: Go with SQLite, because I know it.` on the work branch and resumes
 - **THEN** the plan of the first item uses Go with SQLite
+
+#### Scenario: Stack of the boilerplate's skills
+- **WHEN** the goal doesn't name a stack, and the skills taken over from `team/rules` describe React with Rust and Axum
+- **THEN** the line begins with `Stack: React with Rust and Axum` and gives the skills as the reason
+- **AND** with the goal "Use Python and Django." it begins with `Stack: Python with Django`
 
 ### Requirement: What the first item delivers
 The first implementation step of the item for the application SHALL deliver together: the application, a test of what it shows, a CI pipeline in place of the first check, and agent instructions. The pipeline SHALL build and test the application on every pull request, whatever its base branch and changed files. The agent instructions SHALL name the stack, the structure, and the commands to start, build, check and test. The step SHALL NOT set up a deployment or publish anything.
@@ -160,3 +174,10 @@ The first implementation step of the item for the application SHALL deliver toge
 #### Scenario: Deployment added
 - **WHEN** the step adds a job that deploys the application or publishes a package or an image
 - **THEN** its review gate fails, and a fix session gets the finding
+
+### Requirement: Instructions of a boilerplate stay
+The first implementation step of the item for the application SHALL add the stack, the structure and the commands to agent instructions that were taken over from a boilerplate. It SHALL keep what these say.
+
+#### Scenario: Agent instructions taken over
+- **WHEN** `AGENTS.md` has the sentence "Write comments only for what the code can't say" from the boilerplate, and the first step of F01 `application` is merged
+- **THEN** `AGENTS.md` still has this sentence, and now also the stack, the structure and the commands
