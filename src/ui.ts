@@ -13,11 +13,10 @@ import { parseEvent } from './opencode.ts';
 import type { Summary } from './overview.ts';
 import { WORK_EVENTS, overviewOf, phaseOf, summaryOf } from './overview.ts';
 import { lockedPid, readJournal, readProgress } from './progress.ts';
-import type { Problem } from './projects.ts';
 import { loadProject, projectIds, projectOfRepo } from './projects.ts';
 import { loadState } from './state.ts';
 import { currentHold, pause, resume } from './checkpoints.ts';
-import type { Values } from './editor.ts';
+import type { Saved, Values } from './editor.ts';
 import { addProject, editProject, editorOf, newValues } from './editor.ts';
 import { removalPlan, removeProject } from './remove.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
@@ -125,7 +124,7 @@ const readValues = async (req: IncomingMessage): Promise<Values | Reply> => {
 const isReply = (v: Values | Reply): v is Reply => typeof v.status === 'number';
 
 /** Problems with single fields, which the form shows next to them. */
-const verdict = (id: string, problems: Problem[]): Reply => (problems.length ? { ...json({ problems }), status: 422 } : json({ id }));
+const verdict = ({ id, problems }: Saved): Reply => (problems.length ? { ...json({ problems }), status: 422 } : json({ id }));
 
 /** Answers the requests below /api/projects/<id>/. */
 type Answer = (method: string | undefined, action: string, query: URLSearchParams) => Reply;
@@ -323,12 +322,12 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
   };
 
   /** Saves the form's values with `save`, which returns what is wrong with them. */
-  const configure = async (req: IncomingMessage, save: (values: Values) => { id: string; problems: Problem[] }): Promise<Reply> => {
+  const configure = async (req: IncomingMessage, save: (values: Values) => Saved | Promise<Saved>): Promise<Reply> => {
     const values = await readValues(req);
     if (isReply(values)) return values;
-    const { id, problems } = save(values);
+    const { id, problems } = await save(values);
     if (!problems.length) console.log(`[${id}] configuration saved from the dashboard`);
-    return verdict(id, problems);
+    return verdict({ id, problems });
   };
 
   const remove = async (id: string, confirm: string): Promise<Reply> => {
@@ -358,7 +357,7 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
     // Needs the token although it changes nothing, because it names private repositories.
     if (url.pathname === '/api/repositories') return refusal(req, true) ?? repositories();
     if (url.pathname === '/api/projects' && req.method === 'POST') {
-      return refusal(req, true) ?? configure(req, (values) => ({ id: (values.id ?? '').trim(), problems: addProject(factory, values) }));
+      return refusal(req, true) ?? configure(req, (values) => addProject(factory, values));
     }
     if (url.pathname === '/api/projects') return json(overviewOf(projectIds(factory).map(overviewEntry), runningTime(factoryRuntime(factory), lockedPid(factory))));
     const [, id, action] = /^\/api\/projects\/([^/]+)\/([^/]+)$/.exec(url.pathname) ?? [];

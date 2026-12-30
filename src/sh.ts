@@ -33,6 +33,35 @@ export const mustAsync = (cmd: string, args: readonly string[], cwd: string): Pr
     ),
   );
 
+/**
+ * `run` without blocking, for at most `timeoutMs`. It never rejects: like with `run`, a command that couldn't start or
+ * was ended has a code other than 0. The command gets no input.
+ */
+export const runWithin = (cmd: string, args: readonly string[], cwd: string, timeoutMs: number): Promise<Result & { timedOut: boolean }> =>
+  new Promise((resolve) => {
+    let timedOut = false;
+    try {
+      const child = execFile(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+        timers.forEach(clearTimeout);
+        // Not `error.message` for a command that ran: it repeats the arguments.
+        const why = typeof error?.code === 'string' ? error.message : '';
+        resolve({ code: !error ? 0 : typeof error.code === 'number' ? error.code : 1, stdout, stderr: stderr || why, timedOut });
+      });
+      const end = (signal: NodeJS.Signals) => () => {
+        timedOut = true;
+        child.kill(signal);
+        // Something it started can still hold them open, which would keep the callback waiting.
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      };
+      const timers = [setTimeout(end('SIGTERM'), timeoutMs), setTimeout(end('SIGKILL'), timeoutMs + 5000)];
+      child.stdin?.end();
+    } catch {
+      // An argument no command can get, such as one with a null character.
+      resolve({ code: 1, stdout: '', stderr: '', timedOut });
+    }
+  });
+
 export const runLogged = (
   cmd: string,
   args: readonly string[],
