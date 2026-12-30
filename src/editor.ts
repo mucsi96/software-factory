@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { holdUntilStarted, isStarted } from './checkpoints.ts';
 import type { Config, Defaults, Factory, GoalConfig, Project, RewriteConfig } from './config.ts';
 import type { RepoInfo } from './github.ts';
-import { branchesUnder, hasBranch, namesIn, repoInfo } from './github.ts';
+import { branchesUnder, hasBranch, login, namesIn, repoInfo } from './github.ts';
 import { askForId, firstFree, recordNaming } from './naming.ts';
 import type { Problem } from './projects.ts';
 import { defaultsOf, loadProject, projectOfRepo, projectPaths, projectProblems, readProject, saveProject } from './projects.ts';
@@ -152,6 +152,15 @@ const settle = (factory: Factory, id: string | null, given: Values, existing: Pa
   return { project, problems: problems.length ? problems : projectProblems(checkedId, project) };
 };
 
+/** What a request has as `target.repo` for a goal whose repository the factory is to create. No repository is called so, without an owner. */
+const NEW_REPOSITORY = 'new';
+
+/** Like `settle`, for a repository that is still to be created: there is nothing to ask GitHub about. */
+const settleNew = (factory: Factory, id: string, given: Values, existing: Partial<Project>, workBranch: string): { project: Project; problems: Problem[] } => {
+  const project = projectOf(factory, { ...given, baseBranch: given.baseBranch || 'main' }, workBranch, { ...existing, newRepository: true } as Partial<Project>);
+  return { project, problems: projectProblems(id, project) };
+};
+
 const isWorkflow = (value: string): value is Workflow => Object.hasOwn(FIXED, value);
 
 /** Values the form of this workflow doesn't have. */
@@ -191,15 +200,20 @@ export const addProject = async (factory: Factory, given: Values): Promise<Saved
   const not = refused(given, base);
   if (not.length) return { id: '', problems: not };
   const values = fill(base, given);
-  const { project, problems } = settle(factory, null, values, {});
+  // Only for a new repository, which will be this login's.
+  const owner = workflow === 'goal' && values['target.repo'] === NEW_REPOSITORY ? login(factory.dir) : null;
+  // Any valid ID will do for the checks while there is none.
+  const { project, problems } = owner ? settleNew(factory, 'new', { ...values, 'target.repo': `${owner}/new` }, {}, goalBranch('new')) : settle(factory, null, values, {});
   if (problems.length) return { id: '', problems };
-  const left = project.workflow === 'goal' ? namesLeftIn(project.target, project.baseBranch, factory.dir) : new Set<string>();
+  const left = project.workflow === 'goal' && !owner ? namesLeftIn(project.target, project.baseBranch, factory.dir) : new Set<string>();
   const naming = await askForId(factory, project, values['models.author'] || null);
   // From here on nothing else runs, so no other request can take the repository or the ID.
-  const other = projectOfRepo(factory, project.target.repo, '');
+  const other = owner ? null : projectOfRepo(factory, project.target.repo, '');
   if (other) return { id: '', problems: [belongsTo(other)] };
-  const id = firstFree(naming.id, (name) => left.has(name) || existsSync(projectPaths(factory, name).work));
-  create(factory, id, project.workflow === 'goal' ? { ...project, target: { ...project.target, branch: goalBranch(id) } } : project);
+  /** Whether a repository to be created can't have this name. One that another project is to get isn't on GitHub yet. */
+  const isRepoTaken = (repo: string): boolean => projectOfRepo(factory, repo, '') !== null || repoInfo(repo, factory.dir) !== null;
+  const id = firstFree(naming.id, (name) => left.has(name) || existsSync(projectPaths(factory, name).work) || (owner !== null && isRepoTaken(`${owner}/${name}`)));
+  create(factory, id, project.workflow === 'goal' ? { ...project, target: { repo: owner ? `${owner}/${id}` : project.target.repo, branch: goalBranch(id) } } : project);
   recordNaming(factory, id, naming);
   return { id, problems: [] };
 };
@@ -218,7 +232,11 @@ export const editProject = (factory: Factory, id: string, given: Values): Proble
     if (current.workflow === 'rewrite' && given['legacy.repo'] === undefined && current['legacy.repo'] === current['target.repo']) values['legacy.repo'] = '';
     // In another repository, the stored branch could be the default branch or somebody's own.
     const sameRepo = values['target.repo'].toLowerCase() === current['target.repo'].toLowerCase();
-    const { project, problems } = settle(factory, id, values, existing, sameRepo ? existing.target.branch : undefined);
+    const { newRepository, ...rest } = existing as Project & Pick<GoalConfig, 'newRepository'>;
+    const { project, problems } =
+      newRepository && sameRepo
+        ? settleNew(factory, id, { ...values, 'target.repo': current['target.repo'] }, rest, existing.target.branch)
+        : settle(factory, id, values, rest, sameRepo ? existing.target.branch : undefined);
     if (!problems.length) saveProject(factory, id, project);
     return problems;
   }

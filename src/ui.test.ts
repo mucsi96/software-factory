@@ -392,6 +392,7 @@ const GITHUB: Record<string, { full_name?: string; default_branch?: string; arch
   'team/shop': {},
   'o/worked': { branches: ['main', 'factory/film-search'] },
   'o/worked-below': { branches: ['main', 'factory/film-search/old', 'factory/film-search-2'] },
+  'o/watchlist': {},
   'o/planned': { branches: ['main', 'develop'], roadmaps: { on: 'develop', files: ['README.md', 'film-search.md'] } },
 };
 
@@ -420,6 +421,7 @@ const withGitHub = (projects: Record<string, Project>, fn: (d: Parameters<Parame
       put(`repos/${full_name}/git/matching-refs/heads/factory/?per_page=100`, branches.filter((b) => b.startsWith('factory/')).map((b) => ({ ref: `refs/heads/${b}` })));
       if (roadmaps) put(`repos/${full_name}/contents/openspec/roadmaps?ref=${roadmaps.on}`, roadmaps.files.map((name) => ({ name })));
     });
+    put('user', { login: 'o' });
     const flag = (name: string) => (on = true) => (on ? writeFileSync(join(dir, name), '') : rmSync(join(dir, name)));
     const pages = 'user/repos?sort=pushed&direction=desc&per_page=100';
     mkdirSync(join(dir, 'bin'));
@@ -547,6 +549,8 @@ test('every problem of a new project names its field, and nothing is saved', () 
       [{ id: '' }, { id: /^can't be set here$/ }],
       [{ 'target.repo': '/home/me/film-tracker' }, { 'target.repo': /`owner\/name`/ }],
       [{ 'target.repo': '' }, { 'target.repo': /^is missing$/ }],
+      // Only a goal can start without a repository.
+      [{ 'target.repo': 'new' }, { 'target.repo': /`owner\/name`/ }],
       [{ 'target.repo': 'o/nope' }, { 'target.repo': /doesn't exist/ }],
       [{ 'target.repo': 'o/read-only' }, { 'target.repo': /no push access/ }],
       [{ 'target.repo': 'o/archived' }, { 'target.repo': /archived/ }],
@@ -694,6 +698,9 @@ test('every problem of a new goal project names its field, and nothing is saved'
       [{ 'target.repo': 'o/empty' }, { baseBranch: /has no `main`/ }],
       [{ 'target.repo': 'o/trunk', 'target.branch': 'trunk', confirmDefaultBranch: 'trunk' }, { 'target.branch': /can't be set here/, confirmDefaultBranch: /can't be set here/ }],
       [{ baseBranch: 'nope' }, { baseBranch: /`o\/film-tracker` has no `nope`/ }],
+      [{ 'target.repo': 'new', baseBranch: 'develop' }, { baseBranch: /must be `main`: a new repository starts with that branch/ }],
+      [{ 'target.repo': 'new', goal: '', 'models.gate': 'opus' }, { goal: /^is missing$/, 'models.gate': /provider\/model/ }],
+      [{ newRepository: 'true' }, { newRepository: /can't be set here/ }],
       [{ pauseAfter: 'scaffold' }, { pauseAfter: /not `scaffold`/ }],
       [{ 'product.name': 'films', 'template.repo': 'o/template' }, { 'product.name': /can't be set here/, 'template.repo': /can't be set here/ }],
     ];
@@ -703,6 +710,82 @@ test('every problem of a new goal project names its field, and nothing is saved'
       Object.entries(expected).forEach(([field, reason]) => assert.match(problems[field], reason, JSON.stringify(wrong)));
     }
     assert.deepEqual([readdirSync(factory.projects), model.asked()], [['learn-language'], []]);
+  }));
+
+const fresh = { ...wanted, 'target.repo': 'new' };
+
+test('a goal with a new repository is saved with the repository named like its ID, and nothing is created on GitHub', () =>
+  withGitHub({}, async ({ factory, save, asked, model, outage }) => {
+    // An outage is noticed before the model is asked.
+    outage();
+    const r = await save('/api/projects', fresh);
+    assert.equal(r.status, 500);
+    assert.match(await r.text(), /GitHub can't be asked/);
+    assert.deepEqual([model.asked(), existsSync(factory.projects)], [[], false]);
+    outage(false);
+
+    const added = await save('/api/projects', fresh);
+    assert.equal(added.status, 200, await added.clone().text());
+    assert.deepEqual(await added.json(), { id: 'film-search' });
+    assert.deepEqual(projectJson(factory, 'film-search'), {
+      newRepository: true,
+      workflow: 'goal',
+      target: { repo: 'o/film-search', branch: 'factory/film-search' },
+      goal: 'Visitors find films.',
+      baseBranch: 'main',
+    });
+    assert.equal(readCheckpoints(projectPaths(factory, 'film-search')).pause?.unstarted, true);
+    // Only questions: who the login is, and whether the name is free.
+    assert.deepEqual(asked(), ['api user', 'api user', 'api repos/o/film-search']);
+  }));
+
+test('of two goals with a new repository added at the same time, each gets its own', () =>
+  withGitHub({}, async ({ factory, save, model }) => {
+    model.hold();
+    const both = [save('/api/projects', fresh), save('/api/projects', { ...fresh, baseBranch: 'main' })];
+    await untilAsked(model, 2);
+    model.hold(false);
+    assert.deepEqual((await Promise.all(both)).map((r) => r.status), [200, 200]);
+    assert.deepEqual(['film-search', 'film-search-2'].map((id) => projectJson(factory, id).target.repo), ['o/film-search', 'o/film-search-2']);
+  }));
+
+test('a goal whose repository is still to be created can change before its start, and move to an existing repository', () =>
+  withGitHub({}, async ({ factory, call, save, asked }) => {
+    assert.equal((await save('/api/projects', fresh)).status, 200);
+    const path = '/api/projects/film-search/config';
+    const before = projectJson(factory, 'film-search');
+    const questions = asked().length;
+    const { values } = (await (await call(path)).json()) as { values: Record<string, string> };
+    assert.deepEqual([values['target.repo'], values.baseBranch], ['o/film-search', 'main']);
+
+    // The form sends all fields.
+    const r = await save(path, { ...values, goal: 'Visitors rate films.' });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(projectJson(factory, 'film-search'), { ...before, goal: 'Visitors rate films.' });
+    // GitHub ignores case, and an empty base branch is the default one.
+    assert.equal((await save(path, { 'target.repo': 'O/Film-Search', baseBranch: '', goal: 'Visitors find films.' })).status, 200);
+    assert.deepEqual(projectJson(factory, 'film-search'), before);
+    assert.match((await problemsOf(await save(path, { baseBranch: 'develop' }))).baseBranch, /must be `main`: a new repository/);
+    assert.match((await problemsOf(await save(path, { 'target.repo': 'new' })))['target.repo'], /`owner\/name`/);
+    // There was nothing to ask GitHub about.
+    assert.equal(asked().length, questions);
+
+    // Another repository is checked like for any project.
+    assert.match((await problemsOf(await save(path, { 'target.repo': 'o/nope' })))['target.repo'], /doesn't exist/);
+    assert.match((await problemsOf(await save(path, { 'target.repo': 'o/read-only' })))['target.repo'], /no push access/);
+    assert.deepEqual(projectJson(factory, 'film-search'), before);
+    assert.equal((await save(path, { 'target.repo': 'o/film-tracker' })).status, 200);
+    const { newRepository: _newRepository, ...rest } = before;
+    assert.deepEqual(projectJson(factory, 'film-search'), { ...rest, target: { repo: 'o/film-tracker', branch: 'factory/film-search' } });
+  }));
+
+test('a started goal keeps the setting of its new repository when its goal changes', () =>
+  withGitHub({}, async ({ factory, call, save }) => {
+    assert.equal((await save('/api/projects', fresh)).status, 200);
+    await call('/api/projects/film-search/resume', change);
+    const before = projectJson(factory, 'film-search');
+    assert.equal((await save('/api/projects/film-search/config', { goal: 'Visitors rate films.' })).status, 200);
+    assert.deepEqual(projectJson(factory, 'film-search'), { ...before, goal: 'Visitors rate films.' });
   }));
 
 test('a goal project that waits on the default branch stays there without a confirmation, until it gets another repository', () =>
@@ -908,6 +991,11 @@ test('a taken ID gets the first free number', async () => {
     ['a roadmap on the base branch', {}, { ...wanted, 'target.repo': 'o/planned', baseBranch: 'develop' }, 'film-search', 'film-search-2', 'factory/film-search-2'],
     ['a roadmap on another branch', {}, { ...wanted, 'target.repo': 'o/planned' }, 'film-search', 'film-search', 'factory/film-search'],
     ['a branch, for a rewrite', {}, { ...entered, 'target.repo': 'o/worked' }, 'film-search', 'film-search', 'rewrite'],
+    ['a repository of the login, for a new one', {}, fresh, 'watchlist', 'watchlist-2', 'factory/watchlist-2'],
+    ['the old name of a renamed repository, for a new one', {}, fresh, 'renamed', 'renamed-2', 'factory/renamed-2'],
+    ['a repository of the login, for a goal in another one', {}, wanted, 'watchlist', 'watchlist', 'factory/watchlist'],
+    ['another project, for a new repository', { 'film-search': other('o/one') }, fresh, 'film-search', 'film-search-2', 'factory/film-search-2'],
+    ["another project's repository that is still to be created", { films: { ...other('O/Film-Search'), newRepository: true } as Project }, fresh, 'film-search', 'film-search-2', 'factory/film-search-2'],
     ['the longest name', { [longest]: other('o/one') }, wanted, longest, `${longest}-2`, `factory/${longest}-2`],
   ];
   for (const [what, projects, values, answer, id, branch] of cases) {
@@ -916,7 +1004,7 @@ test('a taken ID gets the first free number', async () => {
       const r = await save('/api/projects', values);
       assert.equal(r.status, 200, `${what}: ${await r.clone().text()}`);
       assert.deepEqual(await r.json(), { id }, what);
-      assert.equal(projectJson(factory, id).target.branch, branch, what);
+      assert.deepEqual(projectJson(factory, id).target, { repo: values === fresh ? `o/${id}` : values['target.repo'], branch }, what);
     });
   }
   // What is left of a project without a project.json counts too.

@@ -57,6 +57,13 @@ const lookUp = (path: string, cwd: string, options: readonly string[] = []): str
   throw new Error(`GitHub can't be asked about ${path}: ${(r.stderr || r.stdout).trim()}`);
 };
 
+/** The name of the factory's GitHub login. */
+export const login = (cwd: string): string => {
+  const found = lookUp('user', cwd);
+  if (found === null) throw new Error("GitHub doesn't know the factory's login");
+  return (JSON.parse(found) as { login: string }).login;
+};
+
 export type RepoInfo = { full_name: string; default_branch: string; archived: boolean; permissions?: { push: boolean } };
 
 export const repoInfo = (repo: string, cwd: string): RepoInfo | null => {
