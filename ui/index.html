@@ -52,7 +52,7 @@
   dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; } dialog .buttons button { padding: 6px 14px; }
   dialog button[type="submit"], button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
   dialog button:disabled { opacity: .6; }
-  #project-dialog { width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; }
+  #project-dialog { width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; scroll-padding-bottom: 70px; }
   #project-form { padding: 18px 20px 0; }
   #project-form fieldset { border: 0; border-top: 1px solid var(--line); margin: 16px 0 0; padding: 14px 0 0; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
   #project-form legend { float: left; grid-column: 1 / -1; padding: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
@@ -68,7 +68,13 @@
   #project-form .choice b { display: block; } #project-form .choice:has(:checked) { border-color: #1f6feb; background: #1f6feb1a; } #project-form .choice:has(:disabled) { opacity: .6; cursor: default; }
   #project-form .choice input { width: auto; flex: none; margin: 3px 0 0; accent-color: #1f6feb; }
   #project-form .confirm .choice { border-color: var(--bad); }
-  @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } }
+  .picker { position: relative; }
+  .picker [role="listbox"] { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 1; max-height: 280px; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0008; }
+  .picker [role="option"] { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 10px; border-radius: 6px; font: 13px var(--mono); overflow-wrap: anywhere; cursor: pointer; }
+  .picker [role="option"]:hover { background: #ffffff12; } .picker [role="option"][aria-selected="true"] { background: #1f6feb4d; }
+  #project-form .picker small { flex: none; margin: 0; font: 12px system-ui, sans-serif; }
+  #project-form .notice { margin: 4px 0 0; font-size: 13px; } #project-form .notice:empty { margin: 0; }
+  @media (max-width: 600px) { #project-form fieldset { grid-template-columns: minmax(0, 1fr); } #project-form input, #project-form textarea { font-size: 16px; } .picker [role="option"] { padding: 12px 10px; } }
   .muted { color: var(--muted); }
   details.log > summary { cursor: pointer; margin: 0; list-style: none; display: flex; align-items: center; gap: 8px; }
   details.log > summary::before { content: '▸'; transition: transform .15s; }
@@ -357,6 +363,32 @@
     </div>
   </form>
 </dialog>
+<script id="picker-rules">
+/* The rules of the list of repositories, without the page: src/ui.test.ts runs this element. */
+
+/** What the field shows for the typed text: the matching entries, or the reason why there are none. */
+function pickerView({ state, repositories }, typed) {
+  const part = typed.trim().toLowerCase();
+  const entries = repositories.filter((r) => r.name.toLowerCase().includes(part));
+  const notice = state === 'loading' ? 'The repositories are being loaded…'
+    : state === 'none' || entries.length ? ''
+    : !repositories.length ? 'There is no repository to choose. Type a name as owner/name.'
+    : 'No repository on the list matches. The typed name can still be used; it is checked when you save.';
+  return { entries, notice };
+}
+
+/** What a key does to the list with `count` matches. `marked` is -1 without a marked entry. A key that isn't `used` keeps its usual effect. */
+function pickerKey(key, { open, marked, count }) {
+  const unused = { open, marked, chosen: false, used: false };
+  if (key === 'Enter') return open && count && marked >= 0 ? { open: false, marked, chosen: true, used: true } : { ...unused, open: false };
+  if (!count) return unused;
+  if (key === 'Escape') return open ? { open: false, marked: -1, chosen: false, used: true } : unused;
+  const mark = (to) => ({ open: true, marked: to, chosen: false, used: true });
+  if (key === 'ArrowDown') return mark(open ? Math.min(marked + 1, count - 1) : 0);
+  if (key === 'ArrowUp') return mark(open && marked >= 0 ? Math.max(marked - 1, 0) : count - 1);
+  return unused;
+}
+</script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -365,6 +397,7 @@ const pct = (n) => Math.round(n * 100) + '%';
 const label = (w) => w.replace('five_hour', '5 hours').replace('seven_day', 'week').replaceAll('_', ' ');
 const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const when = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const day = (iso) => new Date(iso).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
 const dur = (ms) => { const m = Math.floor(ms / 60000), h = Math.floor(m / 60); return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : m >= 60 ? `${h}h ${m % 60}m` : `${m}m ${Math.floor(ms / 1000) % 60}s`; };
 const tokens = (t) => t ? `${((t.input + t.cacheWrite) / 1e6).toFixed(2)}M in · ${((t.output + t.reasoning) / 1e6).toFixed(2)}M out · ${(t.cacheRead / 1e6).toFixed(2)}M cached` : '';
 
@@ -894,7 +927,7 @@ const WORKFLOWS = {
   goal: { name: 'Goal', what: 'Delivers a larger goal in an existing repository, with its own stack and rules, as a series of small changes.' },
 };
 const ID = { name: 'id', label: 'ID', placeholder: 'my-app', hint: 'Lowercase words joined by hyphens. Can’t be changed later.' };
-const REPO = { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.' };
+const REPO = { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.', picker: true };
 const settings = (checkpoints) => ({ title: 'Settings', fields: [
   { name: 'pauseAfter', label: 'Checkpoints', placeholder: 'none', full: true, hint: checkpoints },
   { name: 'models.author', label: 'Model for planning', placeholder: 'OpenCode’s default' },
@@ -934,19 +967,95 @@ const FORMS = {
     settings('Where it waits for you: roadmap or roadmap items like F01, separated by commas.'),
   ],
 };
-const fieldHtml = (f, value, fixed) => {
+const fieldHtml = (f, value, fixed, picker) => {
   const id = `f-${f.name}`;
   // Shown only once the factory has found that the work branch is the default branch.
   if (f.confirm) return `<div id="confirm-branch" class="full confirm" hidden><label class="choice" for="${id}"><input id="${id}" name="${f.name}" type="checkbox" aria-describedby="${id}-problem"><span><b>${f.label}</b></span></label><p id="${id}-problem" class="problem" hidden></p></div>`;
-  const attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem" ${fixed ? 'disabled' : ''}`;
+  const attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem${picker ? ` ${id}-notice` : ''}" ${fixed ? 'disabled' : ''}`;
   const text = `placeholder="${esc(f.placeholder ?? '')}" autocomplete="off" spellcheck="false" autocapitalize="off"`;
   const hint = fixed ? 'Fixed since the project was started.' : f.hint;
+  const input = f.area ? `<textarea ${attrs} rows="${f.area}" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>` : `<input ${attrs} ${f.time ? 'type="time"' : `type="text" ${text}`} value="${esc(value)}">`;
   return `<div class="${f.area || f.full ? 'full' : ''}"><label for="${id}">${f.label}</label>${
-    f.area ? `<textarea ${attrs} rows="${f.area}" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>` : `<input ${attrs} ${f.time ? 'type="time"' : `type="text" ${text}`} value="${esc(value)}">`
+    // Not in the tab order, which a list that scrolls would join by itself.
+    picker ? `<div class="picker">${input}<ul id="${id}-list" role="listbox" aria-label="Repositories" tabindex="-1" hidden></ul></div><p id="${id}-notice" class="notice muted" role="status"></p>` : input
   }<p id="${id}-problem" class="problem" hidden></p><small id="${id}-hint">${hint ?? ''}</small></div>`;
 };
 const formInputs = () => [...$('project-fields').querySelectorAll('[name]')];
 const formValues = () => Object.fromEntries(formInputs().filter((e) => !e.disabled && (e.type !== 'checkbox' || e.checked)).map((e) => [e.name, e.value]));
+
+/** Asks for the repositories a new project can use. The answer changes the returned object, which then calls its `draw`. */
+function offerRepositories() {
+  const offer = { state: 'none', repositories: [], draw: () => {} };
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (!token) return offer;
+  offer.state = 'loading';
+  const load = async () => {
+    const r = await fetch('/api/repositories', { headers: { 'x-factory': '1', 'x-factory-token': encodeURIComponent(token) } });
+    if (!r.ok) throw new Error(await r.text());
+    return (await r.json()).repositories;
+  };
+  load().then((repositories) => Object.assign(offer, { state: 'ready', repositories }), (e) => { offer.state = 'none'; console.warn(e); }).then(() => offer.draw());
+  return offer;
+}
+
+/** Lets a text field choose from the offered repositories. Returns what draws it again after the offer or the text has changed. */
+function pickerOn(input, offer) {
+  const list = $(`${input.id}-list`);
+  let open = false, marked = -1, entries = [], away = false;
+  const draw = () => {
+    const view = pickerView(offer, input.value);
+    entries = view.entries;
+    const html = entries.map((r, i) => `<li id="${list.id}-${i}" role="option"><span>${esc(r.name)}</span><small>${r.pushedAt ? day(r.pushedAt) : 'no push yet'}</small></li>`).join('');
+    const visible = open && entries.length > 0;
+    const opens = visible && list.hidden, fresh = opens || list.dataset.html !== html;
+    if (list.dataset.html !== html) list.innerHTML = list.dataset.html = html;
+    list.hidden = !visible;
+    if (fresh) list.scrollTop = 0;
+    // On a phone, the form's buttons would cover a part of it.
+    if (opens) list.scrollIntoView({ block: 'nearest' });
+    [...list.children].forEach((e, i) => e.setAttribute('aria-selected', String(visible && i === marked)));
+    const current = visible ? list.children[marked] : undefined;
+    current?.scrollIntoView({ block: 'nearest' });
+    // A plain text field for screen readers too, when there is no list.
+    const aria = offer.state === 'none' ? {} : { role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': list.id, 'aria-expanded': String(visible), 'aria-activedescendant': current?.id };
+    ['role', 'aria-autocomplete', 'aria-controls', 'aria-expanded', 'aria-activedescendant'].forEach((a) => aria[a] === undefined ? input.removeAttribute(a) : input.setAttribute(a, aria[a]));
+    const notice = $(`${input.id}-notice`);
+    if (notice.textContent !== view.notice) notice.textContent = view.notice;
+  };
+  const show = (now, mark = -1) => { open = now; marked = mark; draw(); };
+  const choose = (i) => {
+    input.value = entries[i].name;
+    // As if typed, for what else listens. That opens the list, so it is closed afterwards.
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    show(false);
+  };
+  input.addEventListener('input', () => show(true));
+  input.addEventListener('click', () => { if (!open) show(true); });
+  input.addEventListener('focus', () => {
+    // Not when the window comes back, or while saving: then the form sets the focus, and the list would cover the reason.
+    if (!away && !$('project-save').disabled) show(true);
+    away = false;
+  });
+  input.addEventListener('blur', () => {
+    // Still the active element when the whole window loses the focus.
+    away = document.activeElement === input;
+    if (!away) show(false);
+  });
+  input.addEventListener('keydown', (e) => {
+    const next = pickerKey(e.key, { open, marked, count: entries.length });
+    if (next.used) e.preventDefault();
+    if (next.chosen) choose(next.marked);
+    else if (next.open !== open || next.marked !== marked) show(next.open, next.marked);
+  });
+  // Pressing keeps the focus in the field; leaving it would close the list before the click.
+  list.addEventListener('mousedown', (e) => e.preventDefault());
+  list.addEventListener('click', (e) => {
+    const entry = e.target.closest('[role="option"]');
+    if (entry) choose([...list.children].indexOf(entry));
+  });
+  draw();
+  return draw;
+}
 
 /** The choice of the workflow, for a new project. A factory process older than this page knows only rewrites. */
 const choiceHtml = (chosen, known) => `<fieldset><legend>Workflow</legend>${Object.entries(WORKFLOWS).map(([id, w]) =>
@@ -970,7 +1079,10 @@ function showProblems(problems) {
   });
   const elsewhere = problems.filter((p) => !inputs.some((e) => e.name === p.field)).map((p) => `${p.field} ${p.reason}.`);
   $('project-problem').textContent = [problems.length > elsewhere.length ? 'Not saved: see the marked fields.' : '', ...elsewhere].filter(Boolean).join(' ');
-  inputs.find((e) => e.getAttribute('aria-invalid'))?.focus();
+  const first = inputs.find((e) => e.getAttribute('aria-invalid'));
+  // Leaving it first closes a list that was opened while saving.
+  first?.blur();
+  first?.focus();
 }
 
 /** Opens the form for a new project, or for the one with this ID. */
@@ -993,14 +1105,20 @@ async function openForm(id) {
   $('project-save').textContent = id ? 'Save' : 'Add project';
   $('project-save').disabled = false;
   $('project-workflow').innerHTML = id ? '' : choiceHtml(workflow, Object.keys(defaults));
+  // When editing, the list would miss the project's own repository.
+  const offer = id ? null : offerRepositories();
   const fill = (values) => {
-    $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.filter((f) => !(id && f.name === 'id')).map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name))).join('')}</fieldset>`).join('');
+    $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.filter((f) => !(id && f.name === 'id')).map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name), offer && f.picker)).join('')}</fieldset>`).join('');
     $('project-problem').textContent = '';
     ['target.repo', 'target.branch'].forEach((name) => $(`f-${name}`).addEventListener('input', () => {
       if (!$('confirm-branch')) return;
       $('confirm-branch').hidden = true;
       $('f-confirmDefaultBranch').checked = false;
     }));
+    if (offer) {
+      const draws = FORMS[workflow].flatMap((s) => s.fields).filter((f) => f.picker).map((f) => pickerOn($(`f-${f.name}`), offer));
+      offer.draw = () => draws.forEach((draw) => draw());
+    }
   };
   fill(stored ?? defaults[workflow]);
   let before = JSON.stringify(formValues());
@@ -1015,6 +1133,7 @@ async function openForm(id) {
     if (untouched) before = JSON.stringify(formValues());
     // What both have in common moves along.
     ['id', 'target.repo', 'models.author', 'models.implement', 'models.gate', 'schedule.windowStart', 'schedule.windowEnd'].forEach((name) => { $(`f-${name}`).value = now[name]; });
+    offer?.draw();
   };
   const mayClose = () => JSON.stringify(formValues()) === before || confirm('Discard what you entered?');
   dialog.oncancel = (e) => { if (e.target === dialog && !mayClose()) e.preventDefault(); };
