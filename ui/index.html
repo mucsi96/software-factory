@@ -923,7 +923,7 @@ async function refreshProject() {
     $('resume').onclick = () => act('resume');
   } else if (f.phase === 'paused') {
     banner.className = 'banner paused';
-    banner.innerHTML = `<h3>⏸ Paused${f.until ? ` until ${when(f.until)}` : ''}</h3><p>${esc(f.reason)}</p>${f.until ? '' : '<p class="muted">The factory checks every minute and continues by itself.</p>'}`;
+    banner.innerHTML = `<h3>⏸ Paused${f.until ? ` until ${when(f.until)}` : ''}</h3><p>${esc(f.reason)}</p>${f.until ? '' : '<p class="muted">The factory tries again by itself and continues when it can.</p>'}`;
     banner.hidden = false;
   } else if (f.final) {
     banner.className = 'banner done';

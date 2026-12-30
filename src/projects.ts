@@ -65,6 +65,15 @@ const overrideProblems = (project: Record<string, unknown>, workflow: Config['wo
   ];
 };
 
+const newRepositoryProblems = ({ newRepository, baseBranch }: Record<string, unknown>): Problem[] => {
+  if (newRepository === undefined) return [];
+  if (newRepository !== true) return [{ field: 'newRepository', reason: 'can only be `true`; leave it out for a repository that exists' }];
+  // A missing or malformed one is reported already.
+  return typeof baseBranch === 'string' && baseBranch.trim() && !isRef(baseBranch) && baseBranch !== 'main'
+    ? [{ field: 'baseBranch', reason: 'must be `main`: a new repository starts with that branch' }]
+    : [];
+};
+
 /** Everything wrong with a project, without asking GitHub; empty when it can be used. */
 export const projectProblems = (id: string, project: unknown): Problem[] => {
   const badId = isId(id);
@@ -74,7 +83,7 @@ export const projectProblems = (id: string, project: unknown): Problem[] => {
     return [...problems, { field: 'workflow', reason: 'must be `rewrite` or `goal`' }];
   }
   const fields = FIELDS[workflow];
-  const known = new Set(['workflow', ...Object.keys(fields).map((f) => f.split('.')[0]), ...OVERRIDES]);
+  const known = new Set(['workflow', ...Object.keys(fields).map((f) => f.split('.')[0]), ...(workflow === 'goal' ? ['newRepository'] : []), ...OVERRIDES]);
   return [
     ...problems,
     ...Object.entries(fields).flatMap(([field, check]) => {
@@ -82,6 +91,7 @@ export const projectProblems = (id: string, project: unknown): Problem[] => {
       const reason = typeof value !== 'string' || !value.trim() ? 'is missing' : check(value);
       return reason ? [{ field, reason }] : [];
     }),
+    ...(workflow === 'goal' ? newRepositoryProblems(project) : []),
     ...overrideProblems(project, workflow),
     ...Object.keys(project)
       .filter((key) => !known.has(key))

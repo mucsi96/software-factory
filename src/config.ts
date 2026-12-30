@@ -56,6 +56,8 @@ export type GoalConfig = SharedConfig & {
   workflow: 'goal';
   goal: string;
   baseBranch: string;
+  /** The factory creates `target.repo` at the first start. It stays after that. */
+  newRepository?: true;
 };
 
 export type Config = RewriteConfig | GoalConfig;

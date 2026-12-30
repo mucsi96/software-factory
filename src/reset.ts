@@ -9,7 +9,7 @@ import { goalBlocker, goalUndo } from './goal-reset.ts';
 import { isComplete } from './overview.ts';
 import { lockedPid, readJournal } from './progress.ts';
 import { must, run } from './sh.ts';
-import { journal, saveState } from './state.ts';
+import { journal, loadState, saveState } from './state.ts';
 import { RUNTIME_FILE } from './runtime.ts';
 import { workflowOf } from './workflows.ts';
 
@@ -137,7 +137,8 @@ export const reset = (config: Config, paths: Paths, confirm: string): string => 
   });
   mkdirSync(paths.out, { recursive: true });
 
-  saveState(paths.state, { fixAttempts: {}, blocked: null });
+  // Its repository stays, and without this the project would take it for somebody else's.
+  saveState(paths.state, { fixAttempts: {}, blocked: null, repository: loadState(paths.state).repository });
   // A running factory stays held, so nothing starts until the owner resumes.
   const running = lockedPid(paths) !== null;
   writeFileSync(
