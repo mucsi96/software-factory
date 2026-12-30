@@ -190,7 +190,7 @@ test('goal: with a boilerplate the first stage takes it over, once, and leaves a
   assert.equal(nextStage(GOAL, tree(created))?.stage.id, 'roadmap');
   const next = nextStage(workflow, tree(created));
   assert.deepEqual([next?.stage.id, next?.stage.kind, next?.pr], ['boilerplate', 'boilerplate', 'factory-bootstrap - boilerplate']);
-  assert.match(next?.prompt ?? '', /`team\/rules`.*`\.factory\/template\/`.*"A boilerplate" of the `goal-delivery` skill.*titled `factory-bootstrap - boilerplate`/);
+  assert.match(next?.prompt ?? '', /the agent instructions and the tech stack of the boilerplate `team\/rules`.*`\.factory\/template\/`.*"A boilerplate" of the `goal-delivery` skill.*titled `factory-bootstrap - boilerplate`/);
   assert.equal(kindOf(workflow, 'factory-bootstrap - boilerplate'), 'boilerplate');
   assert.equal(kindOf(GOAL, 'factory-bootstrap - boilerplate'), null);
   // Whatever else was taken over; the items still begin with the first ID.
@@ -243,7 +243,7 @@ test('goal: only in a repository that the factory created are sessions and gates
   told({ ...goal, newRepository: true }).forEach((rules) => assert.doesNotMatch(rules, /boilerplate/));
   told({ ...goal, newRepository: true, boilerplate: 'team/rules' }).forEach((rules) => {
     assert.match(rules, paragraph);
-    assert.match(rules, /\n\nIts skills, OpenSpec workflow and agent instructions are taken over from the boilerplate `team\/rules`\. Once they are in this repository, follow them\. The section "A boilerplate" of the `goal-delivery` skill applies too\.(\n\n|$)/);
+    assert.match(rules, /\n\nIts skills, OpenSpec workflow and agent instructions are taken over from the boilerplate `team\/rules`, and its tech stack is taken over too, if it has an application and the goal names no other stack\. Once they are in this repository, follow them\. The section "A boilerplate" of the `goal-delivery` skill applies too\.(\n\n|$)/);
   });
   const rewrite = { workflow: 'rewrite', target: { repo: 'o/r', branch: 'rewrite' } } as Config;
   [goal, rewrite].flatMap(told).forEach((rules) => assert.doesNotMatch(rules, /created this repository|A new repository/));

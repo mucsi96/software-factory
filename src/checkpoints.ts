@@ -47,7 +47,7 @@ const describeCheckpoint = (id: string, config: Config): string =>
     : id === 'inventory'
       ? 'Checkpoint after the inventory: the backlog (openspec/backlog.md) is on the migration branch.'
       : id === 'boilerplate'
-        ? `Checkpoint after the boilerplate: the skills, the agent instructions and openspec/config.yaml${config.workflow === 'goal' && config.boilerplate ? ` taken over from ${config.boilerplate}` : ''} are on the work branch. Adjust them there now.`
+        ? `Checkpoint after the boilerplate: the skills, the agent instructions, openspec/config.yaml and, if there is one, the application${config.workflow === 'goal' && config.boilerplate ? ` taken over from ${config.boilerplate}` : ''} are on the work branch. Adjust them there now.`
         : id === 'roadmap'
           ? `Checkpoint after the roadmap: the items (${workflowOf(config).backlog}) are on the work branch. Reorder, change or skip them ([-]) there now.${config.workflow === 'goal' && config.newRepository ? ' A stack that the roadmap names (`Stack:`) can be changed there too.' : ''}`
           : `Checkpoint after backlog item ${id}: it is archived.`;

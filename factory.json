@@ -85,7 +85,9 @@
       "boilerplate": [
         "ci",
         "openspec-validate",
+        "deploy-guard",
         "plan",
+        "acceptance",
         "comments"
       ],
       "roadmap": [
