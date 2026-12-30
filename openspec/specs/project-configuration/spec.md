@@ -78,7 +78,7 @@ The owner SHALL be able to remove a project after typing its ID. Its history, co
 - **THEN** removal is refused with the advice to pause it first
 
 ### Requirement: Access token for configuration
-Adding, editing, removing and resetting projects over the dashboard, and listing the repositories of the factory's GitHub login, SHALL require an access token that the factory generates and shows only in its terminal. Viewing, pausing and resuming projects SHALL work without it. The token SHALL never appear in dashboard responses or logs.
+Adding, editing, removing and resetting projects over the dashboard, listing the repositories of the factory's GitHub login, and dictating SHALL require an access token that the factory generates and shows only in its terminal. Viewing, pausing and resuming projects SHALL work without it. The token SHALL never appear in dashboard responses or logs.
 
 #### Scenario: Change without a token
 - **WHEN** a browser on the LAN submits a new project without the token
