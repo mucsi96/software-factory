@@ -5,7 +5,7 @@ The factory delivers them top to bottom.
 
 Status: `[ ]` todo · `[~]` in progress · `[x]` archived · `[-]` skipped (reason given)
 
-- [~] **F01 `repository-picker` (new)** - Pick the repository from a list: clicking the field shows the repositories worked on most recently, and typing narrows them.
+- [x] **F01 `repository-picker` (new)** - Pick the repository from a list: clicking the field shows the repositories worked on most recently, and typing narrows them.
   - Scope: the Repository field of the form for a new project, for both workflows. A click or keyboard focus opens the list before anything is typed, most recently pushed first. Typing filters by any part of `owner/name`; mouse, keyboard and touch can choose. The list has the repositories the factory's GitHub login can push to, without archived ones and those that already belong to a project. A name that isn't listed can still be typed, and the checks on saving stay. If GitHub can't be asked, the field says so and works as plain text.
   - Notes: "touched" is read as the repository's last push (`pushed_at`), whoever pushed. The list can name private repositories and the dashboard is open to the LAN, so it needs the access token, unlike the rest of what is only viewed; without it the field stays plain text. The same field is reused by F08. That exception changes a requirement of `project-configuration`, so the sync described in F02's notes is needed before this item is archived.
 - [ ] **F02 `project-configuration` (extend)** - No working hours: "Works from" and "Works until" are gone, and a started project works at any time.
