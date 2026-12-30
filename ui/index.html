@@ -490,13 +490,14 @@ const WORKFLOWS = {
   rewrite: { name: 'Rewrite', what: 'Rebuilds the application of the repository on the stack of a template, on an empty branch.' },
   goal: { name: 'Goal', what: 'Delivers a larger goal as a series of small changes, in an existing repository with its own stack and rules, or in a new one.' },
 };
-const REPO = { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.', picker: true };
+const REPO = { name: 'target.repo', label: 'Repository', placeholder: 'owner/name', hint: 'On GitHub. The factory makes its own clone.', picker: 'repositories' };
 const settings = (checkpoints) => ({ title: 'Settings', fields: [
   { name: 'pauseAfter', label: 'Checkpoints', placeholder: 'none', full: true, hint: checkpoints },
   { name: 'models.author', label: 'Model for planning', placeholder: 'OpenCode’s default' },
   { name: 'models.implement', label: 'Model for implementing', placeholder: 'OpenCode’s default' },
   { name: 'models.gate', label: 'Model for the gates', placeholder: 'OpenCode’s default', full: true },
 ] });
+/** `picker`: which list of the offered repositories the field has. */
 const FORMS = {
   rewrite: [
     { title: 'Project', fields: [
@@ -517,6 +518,8 @@ const FORMS = {
       { ...REPO, creates: true },
       // `existing`: not asked for a new repository.
       { name: 'baseBranch', existing: true, label: 'Base branch', placeholder: 'the default branch', hint: 'When the goal is reached, a pull request to it waits for you.' },
+      // `created`: only asked for a new repository.
+      { name: 'boilerplate', created: true, label: 'Boilerplate', placeholder: 'none', hint: 'Optional. A repository whose skills, OpenSpec workflow and agent instructions the new one takes over.', picker: 'boilerplates' },
     ] },
     { title: 'Goal', fields: [
       { name: 'goal', label: 'What should be reached', placeholder: 'Visitors can search the films by title, genre and year. …', area: 8, dictate: true, hint: 'In your own words: what people can do afterwards, what matters, what to leave out. The factory turns it into a roadmap of small changes.' },
@@ -524,6 +527,17 @@ const FORMS = {
     settings('Where it waits for you: roadmap or roadmap items like F01, separated by commas.'),
   ],
 };
+
+/** Whether the form asks for the field. `creates`: a new repository is chosen. `created`: the repository in the form is a new one, which a project being edited can already have. */
+function isAsked(field, { creates, created }) {
+  return !(field.existing && creates) && !(field.created && !created);
+}
+
+/** What stands below a field. One that isn't `known` to the running factory can't be filled in. */
+function hintOf({ hint = '' }, { fixed, known }) {
+  if (!known) return 'The running factory is older than this page and needs a restart before this can be filled in.';
+  return fixed ? 'Fixed since the project was started.' : hint;
+}
 
 /** What the form says about a problem with something it has no field for. Only a factory process older than this page still demands an ID. */
 function problemElsewhere({ field, reason }) {
@@ -941,7 +955,7 @@ async function refreshProject() {
   } else if (f.hold?.unstarted) {
     banner.className = 'banner held';
     banner.innerHTML = `<h3>✋ Not started yet</h3>
-      ${f.repoUrl === null ? `<p>Starting it creates the private repository <b>${esc(f.repo)}</b> on GitHub.</p>` : ''}
+      ${f.repoUrl === null ? `<p>Starting it creates the private repository <b>${esc(f.repo)}</b> on GitHub${f.boilerplate ? `. It takes over the skills, the OpenSpec workflow and the agent instructions of <b>${esc(f.boilerplate)}</b>` : ''}.</p>` : ''}
       <p>The factory clones nothing and starts no agent until you start this project. From then on, its repositories and branches are fixed.${f.pid ? '' : ' The factory is not running: starting only records it, run <code>npm run factory -- run</code> too.'}</p>
       <button id="resume" class="primary">Start</button> <button data-edit-project>Edit…</button>`;
     banner.hidden = false;
@@ -1071,11 +1085,10 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) togg
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('menu-items').hidden) { toggleMenu(false); $('menu').focus(); } });
 
 /* ---------- The form of a project ---------- */
-const fieldHtml = (f, value, fixed, picker) => {
+const fieldHtml = (f, value, { fixed, known, picker }) => {
   const id = `f-${f.name}`;
-  const attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem${picker ? ` ${id}-notice` : ''}" ${fixed ? 'disabled' : ''}`;
+  const attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem${picker ? ` ${id}-notice` : ''}" ${fixed || !known ? 'disabled' : ''}`;
   const text = `placeholder="${esc(f.placeholder ?? '')}" autocomplete="off" spellcheck="false" autocapitalize="off"`;
-  const hint = fixed ? 'Fixed since the project was started.' : f.hint;
   const input = f.area ? `<textarea ${attrs} rows="${f.area}" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>` : `<input ${attrs} type="text" ${text} value="${esc(value)}">`;
   return `<div class="${f.area || f.full ? 'full' : ''}"><label for="${id}">${f.label}</label>${
     // The list opens below the notice, so it never covers the button there. Not in the tab order, which a list that scrolls would join by itself.
@@ -1083,7 +1096,7 @@ const fieldHtml = (f, value, fixed, picker) => {
   }${
     // The time is outside the status, so that screen readers don't read every second.
     f.dictate ? `<div class="dictation"><button type="button" id="${id}-dictate"></button><span id="${id}-time" class="time"></span><span id="${id}-dictation" role="status"></span></div>` : ''
-  }<p id="${id}-problem" class="problem" hidden></p><small id="${id}-hint">${hint ?? ''}</small></div>`;
+  }<p id="${id}-problem" class="problem" hidden></p><small id="${id}-hint">${hintOf(f, { fixed, known })}</small></div>`;
 };
 const formInputs = () => [...$('project-fields').querySelectorAll('[name]')];
 const entered = (inputs = formInputs()) => Object.fromEntries(inputs.map((e) => [e.name, e.value]));
@@ -1091,14 +1104,14 @@ const entered = (inputs = formInputs()) => Object.fromEntries(inputs.map((e) => 
 const formValues = () => entered(formInputs().filter((e) => !e.disabled));
 
 /**
- * The repositories a new project can use, asked for at once if this browser knows the access token.
+ * The repositories a new project can use, and those that can be a boilerplate, asked for at once if this browser knows the access token.
  * `load` tries again while there is no list; only with `mayAsk` it opens the token dialog. Every change calls `draw`.
  * `canCreate`: whether the running factory can create a new one.
  */
 function offerRepositories(canCreate) {
-  const offer = { state: 'locked', repositories: [], canCreate, draw: () => {} };
+  const offer = { state: 'locked', repositories: [], boilerplates: [], canCreate, draw: () => {} };
   let busy = false;
-  const become = (state, repositories = []) => { Object.assign(offer, { state, repositories }); offer.draw(); };
+  const become = (state, { repositories = [], boilerplates = [] } = {}) => { Object.assign(offer, { state, repositories, boilerplates }); offer.draw(); };
   offer.load = async (mayAsk = false) => {
     if (busy || offer.state === 'ready' || !(mayAsk || localStorage.getItem(TOKEN_KEY))) return;
     busy = true;
@@ -1111,7 +1124,7 @@ function offerRepositories(canCreate) {
     };
     try {
       const r = await change('/api/repositories', undefined, { method: 'GET', ask });
-      if (r) become(pickerState(r.status), r.ok ? (await r.json()).repositories : []);
+      if (r) become(pickerState(r.status), r.ok ? await r.json() : {});
     } catch (e) {
       console.warn(e);
       become('unreachable');
@@ -1123,12 +1136,12 @@ function offerRepositories(canCreate) {
   return offer;
 }
 
-/** Lets a text field choose from the offered repositories, and with `creates` a new one. Returns what draws it again after the offer or the text has changed. */
-function pickerOn(input, offer, creates) {
+/** Lets a text field choose from one of the offered lists, and with `creates` a new repository. Returns what draws it again after the offer or the text has changed. */
+function pickerOn(input, offer, { picker, creates }) {
   const list = $(`${input.id}-list`), notice = $(`${input.id}-notice`);
   let open = false, marked = -1, entries = [], away = false;
   const draw = () => {
-    const view = pickerView(offer, input.value, creates);
+    const view = pickerView({ ...offer, repositories: offer[picker] }, input.value, creates);
     entries = view.entries;
     const html = entries.map((r, i) => `<li id="${list.id}-${i}" role="option" ${r.creates ? 'class="creates"' : ''}><span>${esc(r.name)}</span>${r.creates ? '' : `<small>${r.pushedAt ? day(r.pushedAt) : 'no push yet'}</small>`}</li>`).join('');
     const visible = open && entries.length > 0;
@@ -1346,7 +1359,7 @@ async function openForm(id) {
   const defaults = goal ? { rewrite, goal } : { rewrite };
   const r = id ? await fetch(`/api/projects/${id}/config`) : null;
   if (r && !r.ok) return alert(goal ? `Could not open the form: ${await r.text()}` : RESTART);
-  const { values: stored, fixed = [] } = r ? await r.json() : { values: null };
+  const { values: stored, fixed = [], newRepository: isNew = false } = r ? await r.json() : { values: null };
   let workflow = stored?.workflow ?? 'rewrite';
   const dialog = $('project-dialog');
   $('project-title').textContent = id ? `Edit ${id}` : 'Add a project';
@@ -1356,24 +1369,32 @@ async function openForm(id) {
   $('project-save').textContent = id ? 'Save' : 'Add project';
   $('project-save').disabled = false;
   $('project-workflow').innerHTML = id ? '' : choiceHtml(workflow, Object.keys(defaults));
-  // When editing, the list would miss the project's own repository.
-  const offer = id ? null : offerRepositories(newRepository);
+  const offer = !id || (isNew && !fixed.includes('boilerplate')) ? offerRepositories(newRepository) : null;
+  /** How the running factory lets a field be used. When editing, the list for the repository would miss the project's own. */
+  const usable = (f, values) => {
+    const known = Object.hasOwn(values, f.name), isFixed = fixed.includes(f.name);
+    return { known, fixed: isFixed, picker: Boolean(offer && f.picker) && known && !isFixed && !(id && f.picker === 'repositories') };
+  };
   let dictation = null;
-  /** Asks only for what the repository in the field needs. When editing, that is never a new one. */
+  /** Asks only for what the repository in the field needs. When editing, it is a new one only while it is still the project's own. */
   const showNeeded = () => {
-    const fields = FORMS[workflow].flatMap((s) => s.fields);
-    const creates = fields.some((f) => f.creates && isNewRepository($(`f-${f.name}`).value));
-    fields.filter((f) => f.existing).forEach((f) => {
-      const input = $(`f-${f.name}`);
-      input.disabled = input.parentElement.hidden = creates;
+    const values = stored ?? defaults[workflow];
+    const repo = $('f-target.repo').value;
+    const creates = !id && workflow === 'goal' && isNewRepository(repo);
+    const created = creates || (isNew && repo.trim().toLowerCase() === stored['target.repo'].toLowerCase());
+    FORMS[workflow].flatMap((s) => s.fields).filter((f) => f.existing || f.created).forEach((f) => {
+      const input = $(`f-${f.name}`), { known, fixed: isFixed } = usable(f, values);
+      const asked = isAsked(f, { creates, created });
+      input.closest('fieldset > div').hidden = !asked;
+      input.disabled = !asked || !known || isFixed;
     });
   };
-  $('project-fields').oninput = offer && showNeeded;
+  $('project-fields').oninput = showNeeded;
   const fill = (values) => {
-    $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.map((f) => fieldHtml(f, values[f.name], fixed.includes(f.name), offer && f.picker)).join('')}</fieldset>`).join('');
+    $('project-fields').innerHTML = FORMS[workflow].map((s) => `<fieldset><legend>${s.title}</legend>${s.fields.map((f) => fieldHtml(f, values[f.name] ?? '', usable(f, values))).join('')}</fieldset>`).join('');
     $('project-problem').textContent = '';
     if (offer) {
-      const draws = FORMS[workflow].flatMap((s) => s.fields).filter((f) => f.picker).map((f) => pickerOn($(`f-${f.name}`), offer, f.creates));
+      const draws = FORMS[workflow].flatMap((s) => s.fields).filter((f) => usable(f, values).picker).map((f) => pickerOn($(`f-${f.name}`), offer, f));
       offer.draw = () => draws.forEach((draw) => draw());
     }
     const spoken = FORMS[workflow].flatMap((s) => s.fields).find((f) => f.dictate);
@@ -1384,6 +1405,7 @@ async function openForm(id) {
     }) : null;
   };
   fill(stored ?? defaults[workflow]);
+  showNeeded();
   /** Each workflow's form as it was opened, and what was typed there, so that looking at the other one loses nothing. */
   const opened = { [workflow]: JSON.stringify(entered()) }, typed = {};
   $('project-workflow').onchange = (e) => {
