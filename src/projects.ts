@@ -37,35 +37,30 @@ const FIELDS: Record<Config['workflow'], Record<string, Check>> = {
   goal: { 'target.repo': isRepo, 'target.branch': isRef, goal: isText, baseBranch: isRef },
 };
 
-const OVERRIDES = ['models', 'pricing', 'quota', 'opencode', 'budget', 'schedule', 'pauseAfter', 'ci', 'gates'];
+const OVERRIDES = ['models', 'pricing', 'quota', 'opencode', 'budget', 'pauseAfter', 'ci', 'gates'];
 
 const valueAt = (value: unknown, field: string): unknown =>
   field.split('.').reduce<unknown>((v, key) => (isObject(v) && Object.hasOwn(v, key) ? v[key] : undefined), value);
 
 const isModel: Check = (v) => (/^[^\s-]\S*\/\S+$/.test(v) ? null : 'must be a model in the format `provider/model`, like `claude-agent/opus`');
 
-const isTime: Check = (v) => (/^([01]?\d|2[0-3]):[0-5]\d$/.test(v) ? null : 'must be a time like `22:00`');
-
 /** The checkpoints a project can name besides its items: the bootstrap stages of its workflow. */
 const CHECKPOINTS: Record<Config['workflow'], string[]> = { rewrite: ['scaffold', 'inventory'], goal: ['roadmap'] };
 
 /** Problems of the settings that can be changed on the dashboard and would otherwise fail only in a session. */
 const overrideProblems = (project: Record<string, unknown>, workflow: Config['workflow']): Problem[] => {
-  const { models, schedule, pauseAfter } = project;
-  const checked = (parent: string, keys: string[], check: Check, required: boolean): Problem[] =>
+  const { models, pauseAfter } = project;
+  const checked = (parent: string, keys: string[], check: Check): Problem[] =>
     keys.flatMap((key) => {
       const value = valueAt(project, `${parent}.${key}`);
-      if (!required && (value === undefined || value === null)) return [];
+      if (value === undefined || value === null) return [];
       const reason = typeof value !== 'string' || !value ? 'is missing' : check(value);
       return reason ? [{ field: `${parent}.${key}`, reason }] : [];
     });
-  const window = isObject(schedule) ? checked('schedule', ['windowStart', 'windowEnd'], isTime, true) : [];
   const stages = CHECKPOINTS[workflow];
   const unknown = Array.isArray(pauseAfter) ? pauseAfter.filter((id) => !stages.includes(String(id)) && !/^F\d+$/.test(String(id))) : [];
   return [
-    ...(models === undefined ? [] : checked('models', ['author', 'implement', 'gate'], isModel, false)),
-    ...window,
-    ...(isObject(schedule) && !window.length && schedule.windowStart === schedule.windowEnd ? [{ field: 'schedule.windowEnd', reason: 'must differ from the start' }] : []),
+    ...(models === undefined ? [] : checked('models', ['author', 'implement', 'gate'], isModel)),
     ...(unknown.length ? [{ field: 'pauseAfter', reason: `can only name ${stages.map((id) => `\`${id}\``).join(', ')} and backlog items like \`F01\`, not ${unknown.map((id) => `\`${String(id)}\``).join(', ')}` }] : []),
   ];
 };
@@ -157,8 +152,13 @@ export const selectProjects = (factory: Factory, wanted: string | undefined, rea
   return ids;
 };
 
-/** The content of project.json as it is, without the defaults. */
-export const readProject = (factory: Factory, id: string): unknown => JSON.parse(readFileSync(projectFile(factory, id), 'utf8'));
+/** The content of project.json without the defaults, and without the `schedule` that earlier versions had. */
+export const readProject = (factory: Factory, id: string): unknown => {
+  const content: unknown = JSON.parse(readFileSync(projectFile(factory, id), 'utf8'));
+  if (!isObject(content)) return content;
+  const { schedule: _schedule, ...project } = content;
+  return project;
+};
 
 /** The other project that works on this repository, if any. GitHub ignores case in names. */
 export const projectOfRepo = (factory: Factory, repo: string, except: string): string | null =>

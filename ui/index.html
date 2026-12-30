@@ -58,7 +58,6 @@
   #project-form legend { float: left; grid-column: 1 / -1; padding: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
   #project-form .full { grid-column: 1 / -1; }
   #project-form textarea { width: 100%; background: #0b0d11; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 13px/1.45 system-ui, sans-serif; resize: vertical; }
-  #project-form input[type="time"] { color-scheme: dark; }
   #project-form input:disabled { color: var(--muted); background: none; }
   #project-form [aria-invalid="true"] { border-color: var(--bad); }
   #project-form small { display: block; color: var(--muted); margin-top: 4px; }
@@ -262,7 +261,7 @@
   <div class="project-only menu">
     <button id="menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-items" aria-label="More actions" title="More actions">⋯</button>
     <div id="menu-items" role="menu" aria-labelledby="menu" hidden>
-      <button id="edit-project" role="menuitem" data-edit-project>Edit project…<small>Texts, models, schedule and checkpoints</small></button>
+      <button id="edit-project" role="menuitem" data-edit-project>Edit project…<small>Texts, models and checkpoints</small></button>
       <button id="start-over" role="menuitem" class="danger">Start over…<small>Close the factory's PRs, delete its branches, archive its history</small></button>
       <button role="menuitem" class="danger" data-remove-project>Remove project…<small>Archive its history, delete its clones. GitHub stays as it is</small></button>
     </div>
@@ -945,8 +944,6 @@ const settings = (checkpoints) => ({ title: 'Settings', fields: [
   { name: 'models.author', label: 'Model for planning', placeholder: 'OpenCode’s default' },
   { name: 'models.implement', label: 'Model for implementing', placeholder: 'OpenCode’s default' },
   { name: 'models.gate', label: 'Model for the gates', placeholder: 'OpenCode’s default', full: true },
-  { name: 'schedule.windowStart', label: 'Works from', time: true, hint: 'Leave both empty to work at any time.' },
-  { name: 'schedule.windowEnd', label: 'Works until', time: true },
 ] });
 const FORMS = {
   rewrite: [
@@ -986,7 +983,7 @@ const fieldHtml = (f, value, fixed, picker) => {
   const attrs = `id="${id}" name="${f.name}" aria-describedby="${id}-hint ${id}-problem${picker ? ` ${id}-notice` : ''}" ${fixed ? 'disabled' : ''}`;
   const text = `placeholder="${esc(f.placeholder ?? '')}" autocomplete="off" spellcheck="false" autocapitalize="off"`;
   const hint = fixed ? 'Fixed since the project was started.' : f.hint;
-  const input = f.area ? `<textarea ${attrs} rows="${f.area}" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>` : `<input ${attrs} ${f.time ? 'type="time"' : `type="text" ${text}`} value="${esc(value)}">`;
+  const input = f.area ? `<textarea ${attrs} rows="${f.area}" placeholder="${esc(f.placeholder)}">${esc(value)}</textarea>` : `<input ${attrs} type="text" ${text} value="${esc(value)}">`;
   return `<div class="${f.area || f.full ? 'full' : ''}"><label for="${id}">${f.label}</label>${
     // Not in the tab order, which a list that scrolls would join by itself.
     picker ? `<div class="picker">${input}<ul id="${id}-list" role="listbox" aria-label="Repositories" tabindex="-1" hidden></ul></div><p id="${id}-notice" class="notice muted" role="status"></p>` : input
@@ -1173,7 +1170,7 @@ async function openForm(id) {
     fill({ ...defaults[workflow], ...typed[workflow] });
     if (untouched) before = JSON.stringify(formValues());
     // What both have in common moves along.
-    ['id', 'target.repo', 'models.author', 'models.implement', 'models.gate', 'schedule.windowStart', 'schedule.windowEnd'].forEach((name) => { $(`f-${name}`).value = now[name]; });
+    ['id', 'target.repo', 'models.author', 'models.implement', 'models.gate'].forEach((name) => { $(`f-${name}`).value = now[name]; });
     offer?.draw();
   };
   const mayClose = () => JSON.stringify(formValues()) === before || confirm('Discard what you entered?');

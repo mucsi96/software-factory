@@ -21,7 +21,6 @@ const defaults = {
   models: { author: null, implement: null, gate: null },
   opencode: { archiveSessions: true },
   budget: { sessionTimeoutMinutes: 90, maxFixAttempts: 3, maxAgentRetries: 2, blockedPollMinutes: 5, errorRetryMinutes: 60 },
-  schedule: null,
   pauseAfter: { goal: ['roadmap'] },
   ci: { timeoutMinutes: 75, pollSeconds: 30, noChecksGraceMinutes: 5 },
   gates: { rewrite: { scaffold: ['ci'], inventory: ['ci'], requirements: ['ci'], plan: ['ci'], step: ['ci', 'review'], archive: ['ci'] }, goal: { roadmap: ['ci'], plan: ['ci', 'plan'], step: ['ci', 'review'], archive: ['ci'] } },
@@ -505,9 +504,7 @@ test('every problem of a new project names its field, and nothing is saved', () 
       [{ 'template.repo': 'o/empty' }, { 'template.ref': /has no `main`/ }],
       [{ 'template.ref': 'main' }, { 'template.ref': /`o\/stack` has no `main`/ }],
       [{ 'models.gate': 'opus' }, { 'models.gate': /provider\/model/ }],
-      [{ 'schedule.windowStart': '22:00' }, { 'schedule.windowEnd': /^is missing$/ }],
-      [{ 'schedule.windowStart': '25:00', 'schedule.windowEnd': '07:00' }, { 'schedule.windowStart': /time/ }],
-      [{ 'schedule.windowStart': '07:00', 'schedule.windowEnd': '07:00' }, { 'schedule.windowEnd': /differ/ }],
+      [{ 'schedule.windowStart': '22:00', 'schedule.windowEnd': '07:00' }, { 'schedule.windowStart': /can't be set here/, 'schedule.windowEnd': /can't be set here/ }],
       [{ pauseAfter: 'scaffold, later' }, { pauseAfter: /not `later`/ }],
       [{ workflow: 'port' }, { workflow: /`rewrite` or `goal`/ }],
       [{ goal: 'Search films.', confirmDefaultBranch: 'main' }, { goal: /can't be set here/, confirmDefaultBranch: /can't be set here/ }],
@@ -563,21 +560,29 @@ test('a started project keeps its repositories and branches; the rest can change
     assert.deepEqual(Object.keys(await problemsOf(await save(path, { 'product.title': '', 'models.author': 'opus' }))), ['product.title', 'models.author']);
     assert.deepEqual(projectJson(factory, 'learn-language'), before);
 
-    const r = await save(path, { ...editor.values, 'product.title': 'Sprachen', 'models.implement': 'x/new', 'models.gate': '', 'schedule.windowStart': '22:00', 'schedule.windowEnd': '07:00', pauseAfter: 'F01 F02' });
+    const r = await save(path, { ...editor.values, 'product.title': 'Sprachen', 'models.implement': 'x/new', 'models.gate': '', pauseAfter: 'F01 F02' });
     assert.equal(r.status, 200, await r.clone().text());
     assert.deepEqual(projectJson(factory, 'learn-language'), {
       ...before,
       product: { name: 'learn-language', title: 'Sprachen', summary: 'an app' },
       models: { implement: 'x/new' },
-      schedule: { windowStart: '22:00', windowEnd: '07:00' },
       pauseAfter: ['F01', 'F02'],
     });
     // Only what is given changes.
-    assert.equal((await save(path, { 'schedule.windowStart': '', 'schedule.windowEnd': '' })).status, 200);
-    assert.equal('schedule' in projectJson(factory, 'learn-language'), false);
+    assert.equal((await save(path, { pauseAfter: '' })).status, 200);
+    assert.equal('pauseAfter' in projectJson(factory, 'learn-language'), false);
     assert.equal(projectJson(factory, 'learn-language').product.title, 'Sprachen');
     // Nothing that GitHub knows can have changed, so an outage doesn't matter.
     assert.deepEqual(asked(), []);
+  }));
+
+test('a schedule of an earlier version is gone after the next save', () =>
+  withGitHub({ 'learn-language': rewrite }, async ({ factory, save }) => {
+    const before = { ...rewrite, budget: { maxFixAttempts: 5 } };
+    writeFileSync(join(factory.projects, 'learn-language/project.json'), JSON.stringify({ ...before, schedule: { windowStart: '22:00', windowEnd: '07:00' } }));
+    const r = await save('/api/projects/learn-language/config', { 'product.title': 'Sprachen' });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(projectJson(factory, 'learn-language'), { ...before, product: { name: 'learn-language', title: 'Sprachen', summary: 'an app' } });
   }));
 
 test('before the start, repository and branches can still change, with the same checks', () =>
@@ -857,8 +862,19 @@ test('Enter without a marked repository submits the form, and Escape closes only
 test('the form of a new project starts with the shared defaults', () =>
   withDashboard({}, async ({ call }) => {
     const { values, goal: forGoal } = (await (await call('/api/defaults')).json()) as Record<'values' | 'goal', Record<string, string>>;
-    assert.deepEqual([values.workflow, values['target.repo'], values['models.author'], values['schedule.windowStart'], values.pauseAfter], ['rewrite', '', '', '', '']);
+    assert.deepEqual([values.workflow, values['target.repo'], values['models.author'], values.pauseAfter], ['rewrite', '', '', '']);
     assert.deepEqual([forGoal.workflow, forGoal.goal, forGoal.baseBranch, forGoal.pauseAfter, 'product.name' in forGoal], ['goal', '', '', 'roadmap', false]);
+  }));
+
+test('the settings in every form are the checkpoints and the models, without working hours', () =>
+  withDashboard(two, async ({ call }) => {
+    const get = async (path: string) => (await call(path)).json() as Promise<any>;
+    const { values, goal: forGoal } = await get('/api/defaults');
+    const existing = await Promise.all(Object.keys(two).map(async (id) => (await get(`/api/projects/${id}/config`)).values));
+    for (const form of [values, forGoal, ...existing]) {
+      const settings = Object.keys(form).filter((name) => !/^(workflow|goal|baseBranch|(target|product|legacy|template)\..+)$/.test(name));
+      assert.deepEqual(settings.sort(), ['models.author', 'models.gate', 'models.implement', 'pauseAfter']);
+    }
   }));
 
 test("a project's page gets the stages of its workflow, with their agents", () =>

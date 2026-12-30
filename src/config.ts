@@ -32,7 +32,6 @@ type SharedConfig = {
     maxFixAttempts: number;
     maxAgentRetries: number;
   };
-  schedule: { windowStart: string; windowEnd: string } | null;
   /**
    * Checkpoints after which the factory stops and waits for `resume` (dashboard button or CLI):
    * a bootstrap stage (`scaffold`, `inventory`; `roadmap` for a goal) or an item ID (paused after that item is archived).
@@ -121,8 +120,9 @@ export type Paths = {
 };
 
 export const loadFactory = (file: string): Factory => {
-  const { workDir, maxParallelSessions = 2, minFreeDiskGb = 10, name: _name, product, legacy, template, target, ...defaults } = JSON.parse(readFileSync(file, 'utf8')) as SharedDefaults &
-    FormerProject & { workDir: string; maxParallelSessions?: number; minFreeDiskGb?: number; name?: string };
+  // `name` and `schedule` are settings of earlier versions.
+  const { workDir, maxParallelSessions = 2, minFreeDiskGb = 10, name: _name, schedule: _schedule, product, legacy, template, target, ...defaults } = JSON.parse(readFileSync(file, 'utf8')) as SharedDefaults &
+    FormerProject & { workDir: string; maxParallelSessions?: number; minFreeDiskGb?: number; name?: string; schedule?: unknown };
   // With less than one, every session would wait forever.
   if (!Number.isInteger(maxParallelSessions) || maxParallelSessions < 1) {
     throw new Error(`maxParallelSessions in ${file} must be a whole number of at least 1.`);

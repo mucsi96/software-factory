@@ -36,8 +36,6 @@ const valuesOf = (workflow: Workflow, config: Defaults & Partial<Omit<RewriteCon
         'template.ref': config.template?.ref ?? '',
       }),
   ...Object.fromEntries(MODELS.map((role) => [`models.${role}`, config.models[role] ?? ''])),
-  'schedule.windowStart': config.schedule?.windowStart ?? '',
-  'schedule.windowEnd': config.schedule?.windowEnd ?? '',
   pauseAfter: (config.pauseAfter ?? []).join(', '),
 });
 
@@ -65,10 +63,8 @@ const fill = (base: Values, given: Values): Values => ({ ...base, ...Object.from
 /** The project the values describe. A setting equal to the shared default isn't stored, so it follows the default. */
 const projectOf = (factory: Factory, v: Values, existing: Partial<Project>): Project => {
   const defaults = defaultsOf(factory, v.workflow as Workflow);
-  const { models: _models, schedule: _schedule, pauseAfter: _pauseAfter, ...kept } = existing;
+  const { models: _models, pauseAfter: _pauseAfter, ...kept } = existing;
   const models = Object.fromEntries(MODELS.map((role) => [role, v[`models.${role}`] || null] as const).filter(([role, model]) => model !== defaults.models[role]));
-  const [windowStart, windowEnd] = [v['schedule.windowStart'], v['schedule.windowEnd']];
-  const schedule = windowStart || windowEnd ? { windowStart, windowEnd } : null;
   const pauseAfter = v.pauseAfter.split(/[\s,]+/).filter(Boolean);
   const target = { repo: v['target.repo'], branch: v['target.branch'] };
   return {
@@ -83,7 +79,6 @@ const projectOf = (factory: Factory, v: Values, existing: Partial<Project>): Pro
           template: { repo: v['template.repo'], ref: v['template.ref'] },
         }),
     ...(Object.keys(models).length ? { models } : {}),
-    ...(isDeepStrictEqual(schedule, defaults.schedule) ? {} : { schedule }),
     ...(isDeepStrictEqual(pauseAfter, defaults.pauseAfter ?? []) ? {} : { pauseAfter }),
   };
 };
