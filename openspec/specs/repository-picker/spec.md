@@ -31,12 +31,13 @@ The list SHALL contain the GitHub repositories that the factory's GitHub login c
 - **THEN** the list has all 223
 
 ### Requirement: Open the list before typing
-In the form for a new project, for both workflows, a click on the Repository field or moving to it with the keyboard SHALL open the list. An empty field SHALL show the whole list, each entry with the repository's name and the day of its last push. Leaving the field SHALL close the list and keep its text.
+In the form for a new project, for both workflows, a click on the Repository field or moving to it with the keyboard SHALL open the list. An empty field SHALL show the whole list, each repository with its name and the day of its last push; for a goal, "Create a new repository" comes first. Leaving the field SHALL close the list and keep its text.
 
 #### Scenario: Click on the empty field
-- **WHEN** the owner opens the form and clicks the empty Repository field
+- **WHEN** the owner opens the form, which begins with the workflow Rewrite, and clicks the empty Repository field
 - **THEN** the list is open with `o/film-tracker`, the repository pushed to last, at the top
 - **AND** no entry is chosen and the field is still empty
+- **AND** for a goal, `o/film-tracker` is the second entry, after "Create a new repository"
 
 #### Scenario: Reach the field with the keyboard
 - **WHEN** the owner moves to the empty Repository field with Tab
@@ -57,7 +58,7 @@ In the form for a new project, for both workflows, a click on the Repository fie
 - **THEN** the reason is visible and not covered by the list, which opens on the next click or keystroke
 
 ### Requirement: Narrow the list by typing
-Typing SHALL reduce the list to the repositories whose `owner/name` contains the typed text anywhere, ignoring case and surrounding spaces, in unchanged order.
+Typing SHALL reduce the list to the repositories whose `owner/name` contains the typed text anywhere, ignoring case and surrounding spaces, in unchanged order. "Create a new repository" SHALL stay if its own text contains the typed text.
 
 #### Scenario: Part of the name
 - **WHEN** the list is `o/film-tracker`, `team/shop`, `o/old-films`, `o/notes` and the owner types `FILM`
@@ -70,6 +71,11 @@ Typing SHALL reduce the list to the repositories whose `owner/name` contains the
 #### Scenario: Text removed
 - **WHEN** the owner deletes everything that was typed
 - **THEN** the whole list is shown again
+
+#### Scenario: New repository while typing
+- **WHEN** a goal's list is "Create a new repository", `o/film-tracker`, `o/news` and the owner types `new`
+- **THEN** the list shows "Create a new repository", `o/news`
+- **AND** with `film` it shows only `o/film-tracker`
 
 ### Requirement: Choose an entry with mouse, keyboard or touch
 A click or tap on an entry SHALL put its `owner/name` into the field and close the list. Arrow Down and Arrow Up SHALL mark an entry, Enter SHALL choose the marked one, and Escape SHALL close the list. The field, the list and the marked entry SHALL be announced to screen readers.
@@ -107,11 +113,11 @@ The field SHALL accept any typed text, also one that isn't on the list. Saving S
 - **THEN** saving is rejected at the Repository field with the ID of that project
 
 ### Requirement: Plain text when the list is not available
-When the list can't be loaded, the Repository field SHALL say why and SHALL keep working as a text field, so that a project can still be added. A later click on the field SHALL try again.
+When the repositories can't be loaded, the Repository field SHALL say why and SHALL keep working as a text field, so that a project can still be added. A later click on the field SHALL try again. For a goal, "Create a new repository" SHALL stay available as the only entry.
 
 #### Scenario: Browser without the access token
 - **WHEN** a browser that doesn't know the access token opens the form
-- **THEN** no list and no repository name is shown, and no token dialog opens by itself
+- **THEN** no repository name is shown, for a rewrite no list either, and no token dialog opens by itself
 - **AND** the field offers to enter the access token to choose from a list
 
 #### Scenario: Access token entered at the field
