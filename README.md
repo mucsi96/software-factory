@@ -294,6 +294,34 @@ You can also write `project.json` by hand, for what the form doesn't offer (budg
 application in another repository). A project whose file you create yourself starts within seconds, without
 waiting, and without the checks on GitHub.
 
+#### A new repository
+
+A goal can also start without a repository. For that, write its `project.json` by hand with `"newRepository": true`, the name the
+repository is to have, below an owner for whom your GitHub login can create repositories, and the base branch `main`:
+
+```json
+{
+  "workflow": "goal",
+  "newRepository": true,
+  "target": { "repo": "mucsi96/film-search", "branch": "factory/film-search" },
+  "goal": "Visitors find a film by a part of its title.",
+  "baseBranch": "main"
+}
+```
+
+When the project starts for the first time, the factory creates the **private** repository with one commit on `main`: a `README.md`, and
+`.github/workflows/check.yml`, a check that runs on every pull request and fails if a file has the markers of an unresolved merge
+conflict. The project's own build and tests are to replace it. Then the project continues like any goal project.
+
+`gh` needs the scopes `repo` and `workflow` for this. `gh auth status` lists the ones it has; `gh auth refresh -s workflow` adds the second one.
+
+If the repository can't be created, the project is shown as paused with the reason. The factory tries again every
+`blockedPollMinutes` (5) and continues where it stopped, without creating a second one. It never uses a repository with
+this name that was there before: rename or delete that one, or remove the project and add it again with another name.
+
+[Starting over](#starting-over) and removing the project keep the repository. Starting over continues with it; after a removal,
+delete it on GitHub if you don't need it. One that you delete while the project exists isn't created again. Leave `newRepository` in the file.
+
 **Remove project…** in the same menu asks you to type the project's ID, then:
 
 - moves its history, costs and logs, its settings and the inventory's private map to
@@ -491,7 +519,7 @@ the base branch. Two things differ:
   branch, because that branch is deleted; the plan lists them.
 - It is refused when the project works directly on the repository's default branch or on its base branch.
 
-What you have merged into the base branch stays, the roadmap included. The project then continues with that roadmap.
+A repository that the factory created stays too, with its first commit. What you have merged into the base branch stays, the roadmap included. The project then continues with that roadmap.
 
 ### Dashboard
 
@@ -673,6 +701,7 @@ src/ui.ts, ui/index.html      the dashboard
 src/editor.ts                 adding and editing projects on the dashboard, with the checks on GitHub
 src/naming.ts                 the ID of a new project: the question to the model, the check of its answer, a number if it is taken
 src/dictation.ts              dictation: what is missing for it, and a recording turned into text with Whisper
+src/repository.ts             the new repository of a goal: created on GitHub with its first commit
 src/remove.ts                 removing a project: history archived, clones deleted, GitHub untouched
 src/token.ts                  the access token for changes on the dashboard
 src/overview.ts               the overview: a summary per project, those that need the owner first, totals

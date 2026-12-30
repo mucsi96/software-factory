@@ -22,11 +22,12 @@ import type { CostMeta } from './costs.ts';
 import { percent, windowLabel } from './quota.ts';
 import { isComplete } from './overview.ts';
 import { itemOf } from './pr.ts';
+import { createRepository, isToBeCreated } from './repository.ts';
 import { sessionSlots } from './slots.ts';
 import type { State } from './state.ts';
 import { journal, journalPause, loadState, saveState } from './state.ts';
 import type { Ctx, Outcome } from './supervisor.ts';
-import { cycleSafely, hold, openCtx, projectLoop, stop, supervise } from './supervisor.ts';
+import { cycleSafely, hold, openCtx, pauseAndRetry, projectLoop, stop, supervise } from './supervisor.ts';
 import { serveUi } from './ui.ts';
 import { isExpected, kindOf, nextStage, sessionRules, stageOfKind, workflowOf } from './workflows.ts';
 import { duration, factoryRuntime, readRuntime, runningTime, runtimeTracker, startFactoryRuntime } from './runtime.ts';
@@ -163,6 +164,16 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   const repo = config.target.repo;
   const workflow = workflowOf(config);
   const repos = config.workflow === 'rewrite' ? { target: repo, legacy: config.legacy, template: config.template } : { target: repo };
+
+  if (config.workflow === 'goal' && isToBeCreated(config, state)) {
+    await waitForDisk(ctx.factory, (pause) => journalPause(paths.state, pause));
+    try {
+      createRepository(config, paths, state);
+    } catch (e) {
+      // Not an error of the cycle: that would end in an issue, and there is no repository for it.
+      return pauseAndRetry(ctx, e instanceof Error ? e.message : String(e));
+    }
+  }
 
   // Before anything else touches the target: without its own .git, git would act on the factory's checkout around it.
   if (!ctx.prepared || !hasClones(paths, repos)) {

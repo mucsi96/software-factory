@@ -147,6 +147,12 @@ test('every invalid field of a project is rejected by name', () => {
   assert.deepEqual(rejected({ workflow: 'goal', goal: ' ' }), ['target.repo', 'target.branch', 'goal', 'baseBranch']);
   assert.deepEqual(rejected({ ...rewrite, legacy: { ...former.legacy, repo: '/tmp/x' }, template: { ...former.template, repo: 'x' } }), ['legacy.repo', 'template.repo']);
   assert.deepEqual(rejected({ ...goal, legacy: former.legacy, bugdet: {} }), ['legacy', 'bugdet']);
+  // Only a goal can have its repository created, which then starts with `main`.
+  assert.deepEqual(rejected({ ...goal, newRepository: true }), []);
+  [false, 'true', null, {}].forEach((newRepository) => assert.deepEqual(rejected({ ...goal, newRepository }), ['newRepository'], String(newRepository)));
+  assert.deepEqual(rejected({ ...rewrite, newRepository: true }), ['newRepository']);
+  assert.deepEqual(rejected({ ...goal, newRepository: true, baseBranch: 'develop' }), ['baseBranch']);
+  assert.deepEqual(rejected({ ...goal, newRepository: true, baseBranch: '-f' }), ['baseBranch']);
   // A checkpoint of the other workflow would never be reached.
   assert.deepEqual(rejected({ ...goal, pauseAfter: ['roadmap', 'F01'] }), []);
   assert.deepEqual(rejected({ ...goal, pauseAfter: ['scaffold'] }), ['pauseAfter']);

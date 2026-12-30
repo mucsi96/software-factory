@@ -12,6 +12,8 @@ export type State = {
   blocked: Blocked | null;
   /** Only of a goal, and current only while it is complete. */
   final?: FinalPr | null;
+  /** Only of a goal with a new repository: whether the factory has begun to create it, or is done with that. */
+  repository?: 'creating' | 'created';
 };
 
 /** New every time: projects change their state in place. */

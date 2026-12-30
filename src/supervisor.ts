@@ -95,6 +95,15 @@ export const hold = (ctx: Ctx, h: Hold): Outcome => {
   return 'held';
 };
 
+/** Shows the project as paused with this reason, journaled once, and tells the loop to try again after a while. */
+export const pauseAndRetry = (ctx: Ctx, reason: string): Outcome => {
+  const last = readJournal(ctx.paths, 1)[0];
+  if (!(last?.event === 'paused' && last.reason === reason)) {
+    journalPause(ctx.paths.state, { ms: ctx.config.budget.blockedPollMinutes * 60_000, openEnded: true, reason });
+  }
+  return 'blocked';
+};
+
 /** What keeps the project from a cycle: a block that isn't resolved yet, or the owner's pause. */
 const waitsFor = (ctx: Ctx): Outcome | null => {
   const { config, paths, state } = ctx;
