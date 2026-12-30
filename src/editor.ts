@@ -25,7 +25,7 @@ const valuesOf = (workflow: Workflow, config: Defaults & Partial<Omit<RewriteCon
   workflow,
   'target.repo': config.target?.repo ?? '',
   ...(workflow === 'goal'
-    ? { goal: config.goal ?? '', baseBranch: config.baseBranch ?? '' }
+    ? { goal: config.goal ?? '', baseBranch: config.baseBranch ?? '', boilerplate: config.boilerplate ?? '' }
     : {
         'product.name': config.product?.name ?? '',
         'product.title': config.product?.title ?? '',
@@ -42,17 +42,17 @@ const valuesOf = (workflow: Workflow, config: Defaults & Partial<Omit<RewriteCon
 /** What decides where the project works. The clones and the work branch are made from it, so it is fixed after the start. */
 const FIXED: Record<Workflow, string[]> = {
   rewrite: ['workflow', 'target.repo', 'legacy.repo', 'legacy.ref', 'template.repo', 'template.ref'],
-  goal: ['workflow', 'target.repo', 'baseBranch'],
+  goal: ['workflow', 'target.repo', 'baseBranch', 'boilerplate'],
 };
 
 /** The form's starting point for a new project of this workflow. */
 export const newValues = (factory: Factory, workflow: Workflow): Values => valuesOf(workflow, defaultsOf(factory, workflow));
 
-/** The form of an existing project. */
-export const editorOf = (factory: Factory, id: string): { values: Values; started: boolean; fixed: string[] } => {
+/** The form of an existing project. `newRepository`: whether its repository is one that the factory creates, or has created. */
+export const editorOf = (factory: Factory, id: string): { values: Values; started: boolean; fixed: string[]; newRepository: boolean } => {
   const { config, paths } = loadProject(factory, id);
   const started = isStarted(paths);
-  return { values: valuesOf(config.workflow, config), started, fixed: started ? FIXED[config.workflow] : [] };
+  return { values: valuesOf(config.workflow, config), started, fixed: started ? FIXED[config.workflow] : [], newRepository: config.workflow === 'goal' && config.newRepository === true };
 };
 
 /** One line each, because the texts become part of prompts and configuration files. Only the goal, which is quoted as a whole, keeps its lines. */
@@ -63,14 +63,14 @@ const fill = (base: Values, given: Values): Values => ({ ...base, ...Object.from
 /** The project the values describe, on this work branch. A setting equal to the shared default isn't stored, so it follows the default. */
 const projectOf = (factory: Factory, v: Values, workBranch: string, existing: Partial<Project>): Project => {
   const defaults = defaultsOf(factory, v.workflow as Workflow);
-  const { models: _models, pauseAfter: _pauseAfter, ...kept } = existing;
+  const { models: _models, pauseAfter: _pauseAfter, boilerplate: _boilerplate, ...kept } = existing as Partial<Project> & Pick<GoalConfig, 'boilerplate'>;
   const models = Object.fromEntries(MODELS.map((role) => [role, v[`models.${role}`] || null] as const).filter(([role, model]) => model !== defaults.models[role]));
   const pauseAfter = v.pauseAfter.split(/[\s,]+/).filter(Boolean);
   const target = { repo: v['target.repo'], branch: workBranch };
   return {
     ...kept,
     ...(v.workflow === 'goal'
-      ? { workflow: 'goal', target, goal: v.goal, baseBranch: v.baseBranch }
+      ? { workflow: 'goal', target, goal: v.goal, baseBranch: v.baseBranch, ...(v.boilerplate ? { boilerplate: v.boilerplate } : {}) }
       : {
           workflow: 'rewrite',
           target,
@@ -86,6 +86,8 @@ const projectOf = (factory: Factory, v: Values, workBranch: string, existing: Pa
 const goalBranch = (id: string): string => `factory/${id}`;
 
 const belongsTo = (other: string): Problem => ({ field: 'target.repo', reason: `already belongs to the project \`${other}\`` });
+
+const UNKNOWN_REPOSITORY = "doesn't exist on GitHub, or the factory's GitHub login can't see it";
 
 /**
  * Fills in the repositories and branches that were left empty, and checks them all on GitHub. Problems found without asking it come along.
@@ -117,7 +119,7 @@ const settle = (factory: Factory, id: string | null, given: Values, existing: Pa
     if (wrong.has(field)) return null;
     const info = ask(v[field]);
     if (info) v[field] = info.full_name;
-    else if (!derived.has(field)) problems.push({ field, reason: "doesn't exist on GitHub, or the factory's GitHub login can't see it" });
+    else if (!derived.has(field)) problems.push({ field, reason: UNKNOWN_REPOSITORY });
     return info;
   };
   const branch = (field: string, info: RepoInfo | null): void => {
@@ -155,10 +157,20 @@ const settle = (factory: Factory, id: string | null, given: Values, existing: Pa
 /** What a request has as `target.repo` for a goal whose repository the factory is to create. No repository is called so, without an owner. */
 const NEW_REPOSITORY = 'new';
 
-/** Like `settle`, for a repository that is still to be created: there is nothing to ask GitHub about. */
+/** Like `settle`, for a repository that is still to be created: there is nothing to ask GitHub about but its boilerplate. */
 const settleNew = (factory: Factory, id: string, given: Values, existing: Partial<Project>, workBranch: string): { project: Project; problems: Problem[] } => {
-  const project = projectOf(factory, { ...given, baseBranch: given.baseBranch || 'main' }, workBranch, { ...existing, newRepository: true } as Partial<Project>);
-  return { project, problems: projectProblems(id, project) };
+  const settled = (boilerplate: string): { project: Project; problems: Problem[] } => {
+    const project = projectOf(factory, { ...given, baseBranch: given.baseBranch || 'main', boilerplate }, workBranch, { ...existing, newRepository: true } as Partial<Project>);
+    return { project, problems: projectProblems(id, project) };
+  };
+  const asGiven = settled(given.boilerplate);
+  if (!given.boilerplate || asGiven.problems.some((p) => p.field === 'boilerplate')) return asGiven;
+  const info = repoInfo(given.boilerplate, factory.dir);
+  const rejected = (reason: string) => ({ ...asGiven, problems: [...asGiven.problems, { field: 'boilerplate', reason }] });
+  if (!info) return rejected(UNKNOWN_REPOSITORY);
+  if (!hasBranch(info.full_name, info.default_branch, factory.dir)) return rejected('has no commit, so there is nothing to take over');
+  // GitHub's own name, which differs after a rename.
+  return settled(info.full_name);
 };
 
 const isWorkflow = (value: string): value is Workflow => Object.hasOwn(FIXED, value);
@@ -232,6 +244,8 @@ export const editProject = (factory: Factory, id: string, given: Values): Proble
     if (current.workflow === 'rewrite' && given['legacy.repo'] === undefined && current['legacy.repo'] === current['target.repo']) values['legacy.repo'] = '';
     // In another repository, the stored branch could be the default branch or somebody's own.
     const sameRepo = values['target.repo'].toLowerCase() === current['target.repo'].toLowerCase();
+    // Only a new repository can have a boilerplate, and the form doesn't ask for one when another repository is chosen.
+    if (!sameRepo && given.boilerplate === undefined && current.workflow === 'goal') values.boilerplate = '';
     const { newRepository, ...rest } = existing as Project & Pick<GoalConfig, 'newRepository'>;
     const { project, problems } =
       newRepository && sameRepo
