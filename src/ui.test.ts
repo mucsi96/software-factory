@@ -1433,7 +1433,7 @@ test('the boilerplate is optional, says what is taken over, and has its own list
   const field = FORMS.goal.flatMap((s) => s.fields).find((f) => f.name === 'boilerplate');
   assert.ok(field);
   assert.deepEqual([field.picker, field.creates], ['boilerplates', undefined]);
-  assert.match(hintOf(field, { fixed: false, known: true }), /^Optional\. .*skills, OpenSpec workflow and agent instructions/);
+  assert.match(hintOf(field, { fixed: false, known: true }), /^Optional\. .*skills, OpenSpec workflow, agent instructions and tech stack/);
   assert.match(hintOf(field, { fixed: true, known: true }), /^Fixed since the project was started/);
   // The defaults of an older process don't have the field.
   assert.match(hintOf(field, { fixed: false, known: false }), /older than this page and needs a restart/);
