@@ -404,6 +404,7 @@ const GITHUB: Record<string, { full_name?: string; default_branch?: string; arch
   'o/empty': { branches: [] },
   'o/renamed': { full_name: 'o/learn-language' },
   'team/shop': {},
+  'team/rules': { push: false },
   'o/worked': { branches: ['main', 'factory/film-search'] },
   'o/worked-below': { branches: ['main', 'factory/film-search/old', 'factory/film-search-2'] },
   'o/watchlist': {},
@@ -715,6 +716,11 @@ test('every problem of a new goal project names its field, and nothing is saved'
       [{ 'target.repo': 'new', baseBranch: 'develop' }, { baseBranch: /must be `main`: a new repository starts with that branch/ }],
       [{ 'target.repo': 'new', goal: '', 'models.gate': 'opus' }, { goal: /^is missing$/, 'models.gate': /provider\/model/ }],
       [{ newRepository: 'true' }, { newRepository: /can't be set here/ }],
+      [{ 'target.repo': 'new', boilerplate: 'o/nope' }, { boilerplate: /^doesn't exist on GitHub, or the factory's GitHub login can't see it$/ }],
+      [{ 'target.repo': 'new', boilerplate: '/home/me/rules' }, { boilerplate: /`owner\/name`/ }],
+      [{ 'target.repo': 'new', boilerplate: 'o/empty' }, { boilerplate: /^has no commit, so there is nothing to take over$/ }],
+      [{ 'target.repo': 'new', boilerplate: 'o/nope', goal: '' }, { boilerplate: /doesn't exist/, goal: /^is missing$/ }],
+      [{ boilerplate: 'team/rules' }, { boilerplate: /only a new repository .*can have one/ }],
       [{ pauseAfter: 'scaffold' }, { pauseAfter: /not `scaffold`/ }],
       [{ 'product.name': 'films', 'template.repo': 'o/template' }, { 'product.name': /can't be set here/, 'template.repo': /can't be set here/ }],
     ];
@@ -751,6 +757,32 @@ test('a goal with a new repository is saved with the repository named like its I
     assert.equal(readCheckpoints(projectPaths(factory, 'film-search')).pause?.unstarted, true);
     // Only questions: who the login is, and whether the name is free.
     assert.deepEqual(asked(), ['api user', 'api user', 'api repos/o/film-search']);
+  }));
+
+test('a new repository is saved with its boilerplate, which GitHub is only asked about', () =>
+  withGitHub({ 'learn-language': rewrite }, async ({ factory, call, save, asked, model }) => {
+    const r = await save('/api/projects', { ...fresh, boilerplate: ' team/rules ' });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(projectJson(factory, 'film-search'), {
+      newRepository: true,
+      workflow: 'goal',
+      target: { repo: 'o/film-search', branch: 'factory/film-search' },
+      goal: 'Visitors find films.',
+      baseBranch: 'main',
+      boilerplate: 'team/rules',
+    });
+    assert.equal(readCheckpoints(projectPaths(factory, 'film-search')).pause?.unstarted, true);
+    assert.equal(existsSync(projectPaths(factory, 'film-search').target), false);
+    assert.deepEqual(asked(), ['api user', 'api repos/team/rules', 'api repos/team/rules/git/ref/heads/main', 'api repos/o/film-search']);
+    const { factory: shown } = (await (await call('/api/projects/film-search/state')).json()) as { factory: { repo: string; boilerplate: string | null } };
+    assert.deepEqual([shown.repo, shown.boilerplate], ['o/film-search', 'team/rules']);
+
+    // Another default branch; and one of a project, under GitHub's own name for it.
+    for (const [id, given, saved] of [['by-trunk', 'o/stack', 'o/stack'], ['by-project', 'o/renamed', 'o/learn-language']]) {
+      model.answers(id);
+      assert.equal((await save('/api/projects', { ...fresh, boilerplate: given })).status, 200, id);
+      assert.equal(projectJson(factory, id).boilerplate, saved);
+    }
   }));
 
 test('of two goals with a new repository added at the same time, each gets its own', () =>
@@ -791,6 +823,54 @@ test('a goal whose repository is still to be created can change before its start
     assert.equal((await save(path, { 'target.repo': 'o/film-tracker' })).status, 200);
     const { newRepository: _newRepository, ...rest } = before;
     assert.deepEqual(projectJson(factory, 'film-search'), { ...rest, target: { repo: 'o/film-tracker', branch: 'factory/film-search' } });
+  }));
+
+test('before the start, the boilerplate can change or go, and an existing repository drops it', () =>
+  withGitHub({}, async ({ factory, call, save, outage }) => {
+    assert.equal((await save('/api/projects', { ...fresh, boilerplate: 'team/rules' })).status, 200);
+    const path = '/api/projects/film-search/config';
+    const before = projectJson(factory, 'film-search');
+    const { boilerplate: _boilerplate, ...without } = before;
+    const { newRepository: _newRepository, ...existing } = without;
+    const editor = async () => (await (await call(path)).json()) as { values: Record<string, string>; newRepository: boolean; fixed: string[] };
+    const { values, newRepository, fixed } = await editor();
+    assert.deepEqual([values.boilerplate, newRepository, fixed], ['team/rules', true, []]);
+
+    // Without the field it stays. It is checked like a new one, also when it didn't change.
+    assert.equal((await save(path, { goal: 'Visitors rate films.' })).status, 200);
+    assert.deepEqual(projectJson(factory, 'film-search'), { ...before, goal: 'Visitors rate films.' });
+    assert.match((await problemsOf(await save(path, { ...values, boilerplate: 'o/nope' }))).boilerplate, /doesn't exist/);
+    outage();
+    assert.equal((await save(path, values)).status, 500);
+    outage(false);
+    assert.equal((await save(path, { ...values, boilerplate: 'o/watchlist' })).status, 200);
+    assert.deepEqual(projectJson(factory, 'film-search'), { ...before, boilerplate: 'o/watchlist' });
+    assert.equal((await save(path, { ...values, boilerplate: '' })).status, 200);
+    assert.deepEqual(projectJson(factory, 'film-search'), without);
+
+    assert.equal((await save(path, values)).status, 200);
+    assert.match((await problemsOf(await save(path, { ...values, 'target.repo': 'o/film-tracker' }))).boilerplate, /only a new repository .*can have one/);
+    assert.deepEqual(projectJson(factory, 'film-search'), before);
+    assert.equal((await save(path, { 'target.repo': 'o/film-tracker' })).status, 200);
+    assert.deepEqual(projectJson(factory, 'film-search'), { ...existing, target: { repo: 'o/film-tracker', branch: 'factory/film-search' } });
+    const moved = await editor();
+    assert.deepEqual([moved.values.boilerplate, moved.newRepository], ['', false]);
+  }));
+
+test('after the start, the boilerplate is fixed', () =>
+  withGitHub({}, async ({ factory, call, save }) => {
+    assert.equal((await save('/api/projects', { ...fresh, boilerplate: 'team/rules' })).status, 200);
+    await call('/api/projects/film-search/resume', change);
+    const path = '/api/projects/film-search/config';
+    const before = projectJson(factory, 'film-search');
+    const { values, newRepository, fixed } = (await (await call(path)).json()) as { values: Record<string, string>; newRepository: boolean; fixed: string[] };
+    assert.deepEqual([newRepository, fixed], [true, ['workflow', 'target.repo', 'baseBranch', 'boilerplate']]);
+    for (const boilerplate of ['o/notes', '']) {
+      assert.deepEqual(await problemsOf(await save(path, { boilerplate })), { boilerplate: "can't be changed after the project has been started" });
+    }
+    assert.deepEqual(projectJson(factory, 'film-search'), before);
+    assert.equal((await save(path, { ...values, goal: 'Visitors rate films.' })).status, 200);
+    assert.deepEqual(projectJson(factory, 'film-search'), { ...before, goal: 'Visitors rate films.' });
   }));
 
 test('a started goal keeps the setting of its new repository when its goal changes', () =>
@@ -838,7 +918,7 @@ test('a started goal project keeps its repository and branches; its goal can cha
     const path = '/api/projects/film-search/config';
     const editor = (await (await call(path)).json()) as { values: Record<string, string>; fixed: string[] };
     assert.deepEqual([editor.values.workflow, editor.values.goal, editor.values.baseBranch, 'product.name' in editor.values], ['goal', 'Search films.', 'main', false]);
-    assert.deepEqual(editor.fixed, ['workflow', 'target.repo', 'baseBranch']);
+    assert.deepEqual(editor.fixed, ['workflow', 'target.repo', 'baseBranch', 'boilerplate']);
     const before = projectJson(factory, 'film-search');
     for (const [field, value] of Object.entries({ 'target.repo': 'o/old-app', baseBranch: 'develop' })) {
       assert.deepEqual(await problemsOf(await save(path, { ...editor.values, goal: 'Changed', [field]: value })), { [field]: "can't be changed after the project has been started" });
@@ -878,6 +958,17 @@ test('read-only and archived repositories and those of projects are not offered'
     assert.deepEqual((await offered(await call('/api/repositories', asking(token)))).map((r) => r.name), ['o/notes']);
     lists(unusable);
     assert.deepEqual(await offered(await call('/api/repositories', asking(token))), []);
+  }));
+
+test('as a boilerplate every repository is offered, from the same answer of GitHub', () =>
+  withGitHub(two, async ({ token, call, lists, asked }) => {
+    const archived = { archived: true, permissions: { push: false } };
+    lists([listed('o/learn-language', '2026-12-29'), listed('team/rules', '2026-12-15', { permissions: { push: false } }), listed('o/notes', '2026-12-01'), listed('o/old', '2026-11-01', archived), listed('o/empty', null)]);
+    const { repositories, boilerplates } = (await (await call('/api/repositories', asking(token))).json()) as Record<string, { name: string; pushedAt: string | null }[]>;
+    assert.deepEqual(boilerplates.map((r) => r.name), ['o/learn-language', 'team/rules', 'o/notes', 'o/old', 'o/empty']);
+    assert.deepEqual(boilerplates[1], { name: 'team/rules', pushedAt: '2026-12-15T10:00:00Z' });
+    assert.deepEqual(repositories.map((r) => r.name), ['o/notes', 'o/empty']);
+    assert.equal(asked().length, 1);
   }));
 
 test('all repositories are offered, also when GitHub needs several pages for them', () =>
@@ -1302,7 +1393,7 @@ test('the form of a new project starts with the shared defaults', () =>
     // What a page newer than the process looks for before it offers a new repository.
     assert.equal(newRepository, true);
     assert.deepEqual([values.workflow, values['target.repo'], values['models.author'], values.pauseAfter], ['rewrite', '', '', '']);
-    assert.deepEqual([forGoal.workflow, forGoal.goal, forGoal.baseBranch, forGoal.pauseAfter, 'product.name' in forGoal], ['goal', '', '', 'roadmap', false]);
+    assert.deepEqual([forGoal.workflow, forGoal.goal, forGoal.baseBranch, forGoal.boilerplate, forGoal.pauseAfter, 'product.name' in forGoal], ['goal', '', '', '', 'roadmap', false]);
   }));
 
 type FormRules = {
@@ -1318,8 +1409,8 @@ test('the page asks for everything a new project needs, but not for an ID', () =
     for (const known of [values, forGoal]) {
       const names = FORMS[known.workflow].flatMap((section) => section.fields).map((f) => f.name);
       assert.equal(names.includes('id'), false);
-      // The workflow is a choice of its own, and the old application's repository is only for requests.
-      assert.deepEqual(names.sort(), Object.keys(known).filter((name) => !['workflow', 'legacy.repo'].includes(name)).sort());
+      // The workflow is a choice of its own, and the old application's repository is only for requests. So is the boilerplate, until the form offers it.
+      assert.deepEqual(names.sort(), Object.keys(known).filter((name) => !['workflow', 'legacy.repo', 'boilerplate'].includes(name)).sort());
     }
   }));
 
@@ -1411,7 +1502,7 @@ test('the settings in every form are the checkpoints and the models, without wor
     const { values, goal: forGoal } = await get('/api/defaults');
     const existing = await Promise.all(Object.keys(two).map(async (id) => (await get(`/api/projects/${id}/config`)).values));
     for (const form of [values, forGoal, ...existing]) {
-      const settings = Object.keys(form).filter((name) => !/^(workflow|goal|baseBranch|(target|product|legacy|template)\..+)$/.test(name));
+      const settings = Object.keys(form).filter((name) => !/^(workflow|goal|baseBranch|boilerplate|(target|product|legacy|template)\..+)$/.test(name));
       assert.deepEqual(settings.sort(), ['models.author', 'models.gate', 'models.implement', 'pauseAfter']);
       const branches = Object.keys(form).filter((name) => /branch|ref$/i.test(name));
       assert.deepEqual(branches, form.workflow === 'goal' ? ['baseBranch'] : ['legacy.ref', 'template.ref']);

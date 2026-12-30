@@ -206,6 +206,7 @@ const projectApi = (config: Config, paths: Paths, worked: boolean): Api => {
         hold,
         final: phase.phase === 'done' ? final : null,
         base: config.workflow === 'goal' ? config.baseBranch : null,
+        boilerplate: config.workflow === 'goal' ? (config.boilerplate ?? null) : null,
         maxFixAttempts: config.budget.maxFixAttempts,
         blockedPollMinutes: config.budget.blockedPollMinutes,
         errorRetryMinutes: config.budget.errorRetryMinutes,
@@ -352,11 +353,13 @@ export const uiServer = (factory: Factory, token: string, works: (id: string) =>
     return json(removal);
   };
 
-  /** The repositories a new project can use, latest push first. */
+  /** The repositories a new project can use, and those that can be the boilerplate of a new one: all, because it is only read. Latest push first. */
   const repositories = async (): Promise<Reply> => {
     try {
-      const usable = (await ownRepos(factory.dir)).filter((r) => r.permissions?.push && !r.archived && !projectOfRepo(factory, r.full_name, ''));
-      return json({ repositories: usable.map((r) => ({ name: r.full_name, pushedAt: r.pushed_at })) });
+      const all = await ownRepos(factory.dir);
+      const usable = all.filter((r) => r.permissions?.push && !r.archived && !projectOfRepo(factory, r.full_name, ''));
+      const entries = (repos: typeof all) => repos.map((r) => ({ name: r.full_name, pushedAt: r.pushed_at }));
+      return json({ repositories: entries(usable), boilerplates: entries(all) });
     } catch (e) {
       // The details contain paths and nothing the owner needs in the form.
       console.warn(`[ui] ${e instanceof Error ? e.message : String(e)}`);
