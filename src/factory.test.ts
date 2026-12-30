@@ -253,7 +253,7 @@ test('the checkpoint after the boilerplate says what can be adjusted now, and co
   assert.equal(currentHold(goal, p, progress(false, false)), null);
   assert.deepEqual(currentHold(goal, p, progress(true, false)), {
     id: 'boilerplate',
-    reason: 'Checkpoint after the boilerplate: the skills, the agent instructions and openspec/config.yaml taken over from team/rules are on the work branch. Adjust them there now.',
+    reason: 'Checkpoint after the boilerplate: the skills, the agent instructions, openspec/config.yaml and, if there is one, the application taken over from team/rules are on the work branch. Adjust them there now.',
   });
   writeFileSync(p.checkpoints, JSON.stringify({ resumed: { boilerplate: 'x' } }));
   assert.deepEqual([currentHold(goal, p, progress(true, false)), currentHold(goal, p, progress(true, true))?.id], [null, 'roadmap']);

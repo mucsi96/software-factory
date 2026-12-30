@@ -37,6 +37,9 @@ demonstrably does what its spec scenarios say.
 If your task says that the factory created the repository, the section "A new repository" of `goal-delivery` says what else to run for
 the first step of `application`. It wins over the list below.
 
+**A boilerplate pull request** (`factory-bootstrap - boilerplate`) has no step and no scenarios: the section "A boilerplate" of `goal-delivery` says what to
+run, instead of the list below.
+
 Load the `factory-gate` and `goal-delivery` skills and read how the repository runs its tests. Then:
 
 1. **Scenario tests.** For every scenario the step's checkboxes cover, find its test (design.md and the pull

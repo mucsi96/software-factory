@@ -153,7 +153,8 @@ else if (command === 'pr merge') {
     prs.filter((p) => p.state === 'OPEN' && (p.baseRefName === branch || (p.headRefName === branch && !p.isCrossRepository))).forEach((p) => { p.state = 'CLOSED'; });
     save();
   } else { read('rev-parse', '--verify', 'refs/' + ref); console.log('{}'); }
-} else if (command !== 'pr comment') { console.error('unexpected: ' + args.join(' ')); process.exit(1); }
+} else if (command === 'repo view') console.log(repo);
+else if (command !== 'pr comment') { console.error('unexpected: ' + args.join(' ')); process.exit(1); }
 `;
 
 /**
@@ -174,6 +175,10 @@ const roadmap = '${ROADMAP}', name = /Change name: .([a-z0-9-]+)/.exec(prompt)?.
 const work = {
   'factory-goal-boilerplate': ['factory/bootstrap-boilerplate', 'factory-bootstrap - boilerplate', () => {
     cpSync('.factory/template/AGENTS.md.reference', 'AGENTS.md');
+    cpSync('.factory/template/package.json', 'package.json');
+    rmSync('.github/workflows/check.yml');
+    const pipeline = readFileSync('.factory/template/.github/workflows/pipeline.yml', 'utf8');
+    writeFileSync('.github/workflows/pipeline.yml', pipeline.replace('  deploy:\n', "  deploy:\n    if: vars.DEPLOY_ENABLED == 'true'\n"));
     mkdirSync('openspec');
     writeFileSync('openspec/config.yaml', 'schema: spec-driven\n');
   }],
@@ -726,16 +731,27 @@ test('a repository that was there before is never used; once it is renamed, its 
   }));
 
 /** What the sessions and gates of a repository with the boilerplate `o/rules` are told in addition. */
-const BOILERPLATE = /taken over from the boilerplate `o\/rules`\. Once they are in this repository, follow them\. The section "A boilerplate" of the `goal-delivery` skill applies too\./;
+const BOILERPLATE = /taken over from the boilerplate `o\/rules`, and its tech stack is taken over too, .*?\. Once they are in this repository, follow them\. The section "A boilerplate" of the `goal-delivery` skill applies too\./;
 
-/** The boilerplate `o/rules` on that "GitHub". */
+const PIPELINE = `on:
+  pull_request:
+jobs:
+  test:
+    steps:
+      - run: npm test
+  deploy:
+    steps:
+      - run: kubectl apply -f app.yml
+`;
+
+/** The boilerplate `o/rules` on that "GitHub", with an application and a pipeline that deploys it. */
 const withRules = (dir: string) => {
   const [hub, seed] = [join(dir, 'hub/o/rules.git'), join(dir, 'rules')];
   [hub, seed].forEach((d) => mkdirSync(d, { recursive: true }));
   git(hub, 'init', '-q', '--bare', '-b', 'main');
   git(seed, 'init', '-q', '-b', 'main');
   const push = (instructions: string): void => {
-    put(seed, { 'AGENTS.md': instructions, 'CLAUDE.md': '@AGENTS.md\n', 'src/films.ts': 'films' });
+    put(seed, { 'AGENTS.md': instructions, 'CLAUDE.md': '@AGENTS.md\n', 'src/films.ts': 'films', 'package.json': '{}', '.github/workflows/pipeline.yml': PIPELINE });
     git(seed, 'add', '-A');
     git(seed, 'commit', '-qm', 'rules');
     git(seed, 'push', '-q', hub, 'main');
@@ -753,7 +769,7 @@ test('a new repository takes over its boilerplate before the roadmap, through it
     assert.equal(once(), 'continue');
     const [pr] = JSON.parse(readFileSync(join(dir, 'prs.json'), 'utf8')) as StoredPr[];
     assert.deepEqual([pr.title, pr.headRefName, pr.baseRefName], ['factory-bootstrap - boilerplate', 'factory/bootstrap-boilerplate', WORK]);
-    assert.match(sessions()[0].prompt, /^Run the bootstrap stage `boilerplate`\. Take over .* of the boilerplate `o\/rules`, which is cloned in `\.factory\/template\/`/);
+    assert.match(sessions()[0].prompt, /^Run the bootstrap stage `boilerplate`\. Take over .* and the tech stack of the boilerplate `o\/rules`, which is cloned in `\.factory\/template\/`/);
     // Its own instructions don't instruct the session, and nothing gets from it to GitHub.
     assert.deepEqual(['AGENTS.md', 'CLAUDE.md', 'AGENTS.md.reference', 'CLAUDE.md.reference', 'src/films.ts'].map((f) => existsSync(join(paths.template, f))), [false, false, true, true, true]);
     assert.equal(git(paths.template, 'remote'), '');
@@ -765,15 +781,21 @@ test('a new repository takes over its boilerplate before the roadmap, through it
     writeFileSync(join(dir, 'fail-gate.json'), JSON.stringify({ agent: 'factory-goal-plan-gate', issue }));
     assert.deepEqual([once(), events('merged').length], ['continue', 0]);
     assert.ok(readFileSync(join(dir, 'findings.md'), 'utf8').includes(issue));
+    // So does one of the application that doesn't start.
+    const broken = '`npm start` in AGENTS.md fails.';
+    writeFileSync(join(dir, 'fail-gate.json'), JSON.stringify({ agent: 'factory-goal-acceptance-gate', issue: broken }));
+    assert.deepEqual([once(), events('merged').length], ['continue', 0]);
+    assert.ok(readFileSync(join(dir, 'findings.md'), 'utf8').includes(broken));
     assert.deepEqual([once(), events('merged').length], ['continue', 1]);
     assert.deepEqual(events('gate-finished').map((e) => [e.gate, e.pass]), [
-      ['ci', true], ['openspec-validate', true], ['plan', false],
-      ['ci', true], ['openspec-validate', true], ['plan', true], ['comments', true],
+      ['ci', true], ['openspec-validate', true], ['deploy-guard', true], ['plan', false],
+      ['ci', true], ['openspec-validate', true], ['deploy-guard', true], ['plan', true], ['acceptance', false],
+      ['ci', true], ['openspec-validate', true], ['deploy-guard', true], ['plan', true], ['acceptance', true], ['comments', true],
     ]);
-    assert.equal(git(hub, 'show', `${WORK}:AGENTS.md`), 'Write few comments.\nFixed.');
+    assert.equal(git(hub, 'show', `${WORK}:AGENTS.md`), 'Write few comments.\nFixed.\nFixed.');
 
     assert.equal(once(), 'held');
-    assert.match(String(events('held')[0].reason), /^Checkpoint after the boilerplate: .* taken over from o\/rules are on the work branch/);
+    assert.match(String(events('held')[0].reason), /^Checkpoint after the boilerplate: .* the application taken over from o\/rules are on the work branch/);
     assert.equal(existsSync(paths.template), false);
 
     // Deleted by its owner, it is missed by nobody: the roadmap and the first item follow.
@@ -784,7 +806,8 @@ test('a new repository takes over its boilerplate before the roadmap, through it
     cli('resume');
     assert.deepEqual(Array.from({ length: 7 }, once), [...Array.from({ length: 6 }, () => 'continue'), 'done']);
     assert.deepEqual(sessions().map((s) => [s.agent, s.template]), [
-      ['factory-goal-boilerplate', true], ['factory-goal-plan-gate', true], ['factory-goal-fix', true], ['factory-goal-plan-gate', true],
+      ['factory-goal-boilerplate', true], ['factory-goal-plan-gate', true], ['factory-goal-fix', true],
+      ['factory-goal-plan-gate', true], ['factory-goal-acceptance-gate', true], ['factory-goal-fix', true], ['factory-goal-plan-gate', true], ['factory-goal-acceptance-gate', true],
       ['factory-goal-roadmap', false], ['factory-goal-plan-gate', false],
       ['factory-goal-plan', false], ['factory-goal-plan-gate', false],
       ['factory-goal-implement', false], ['factory-goal-review-gate', false], ['factory-goal-acceptance-gate', false],

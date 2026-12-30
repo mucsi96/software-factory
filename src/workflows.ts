@@ -140,7 +140,7 @@ export const goalWorkflow = (id: string, boilerplate?: string): Workflow => {
               // It always leaves an OpenSpec configuration, also if the boilerplate has none.
               done: hasOpenspec,
               prompt: () =>
-                `Take over the skills, the OpenSpec workflow and the agent instructions of the boilerplate \`${boilerplate}\`, which is cloned in \`.factory/template/\`, as the section "A boilerplate" of the \`goal-delivery\` skill says.`,
+                `Take over the skills, the OpenSpec workflow, the agent instructions and the tech stack of the boilerplate \`${boilerplate}\`, which is cloned in \`.factory/template/\`, as the section "A boilerplate" of the \`goal-delivery\` skill says.`,
             } satisfies BootstrapStage,
           ]),
       {
@@ -207,7 +207,7 @@ const newRepositoryRules = ({ newRepository, boilerplate }: GoalConfig): string[
         'The factory created this repository for the project, so it began without an application. The section "A new repository" of the `goal-delivery` skill applies too.',
         ...(boilerplate === undefined
           ? []
-          : [`Its skills, OpenSpec workflow and agent instructions are taken over from the boilerplate \`${boilerplate}\`. Once they are in this repository, follow them. The section "A boilerplate" of the \`goal-delivery\` skill applies too.`]),
+          : [`Its skills, OpenSpec workflow and agent instructions are taken over from the boilerplate \`${boilerplate}\`, and its tech stack is taken over too, if it has an application and the goal names no other stack. Once they are in this repository, follow them. The section "A boilerplate" of the \`goal-delivery\` skill applies too.`]),
       ]
     : [];
 

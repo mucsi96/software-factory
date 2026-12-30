@@ -41,7 +41,8 @@ If your task says that the factory created the repository, the section "A new re
 a roadmap and in the plan of `application`. It wins over the list below.
 
 **A boilerplate pull request** (`factory-bootstrap - boilerplate`): the section "A boilerplate" of `goal-delivery` says what to check, instead of
-the lists below. The original is in `.factory/template/`; compare with it yourself. In a later pull request of such a project, what was taken over is part of the
+the lists below. The original is in `.factory/template/`; compare with it yourself. If your task says that the
+tech stack is taken over too, that includes the application, its pipeline and its switched-off deployment. In a later pull request of such a project, what was taken over is part of the
 repository's own rules.
 
 **A roadmap pull request:**

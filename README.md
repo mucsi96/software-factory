@@ -275,7 +275,7 @@ goal project never continues an existing branch, because its ID is a new name. A
 Click the **Repository** field to choose from the repositories your GitHub login can push to, the one with the latest
 push first. Typing narrows the list by any part of `owner/name`; the arrow keys and Enter choose from it too. Archived
 repositories and those of other projects aren't listed. For a goal, the first choice is **Create a new repository**. It opens
-the field **Boilerplate**, for a repository whose [way of working](#a-boilerplate) the new one takes over. You can
+the field **Boilerplate**, for a repository whose [way of working and tech stack](#a-boilerplate) the new one takes over. You can
 still type a name that isn't on the list. The list needs the [access token](#access-token) in this browser. Without it, the
 field is a plain text field with a button to enter the token; a goal can still get a new repository.
 When GitHub can't be asked or the running factory is older than the page, the field says so and takes a typed name; the
@@ -322,9 +322,9 @@ whom your GitHub login can create repositories, and the base branch `main`:
 
 When the project starts for the first time, the factory creates the **private** repository with one commit on `main`: a `README.md`, and
 `.github/workflows/check.yml`, a check that runs on every pull request and fails if a file has the markers of an unresolved merge
-conflict. The first item of the roadmap replaces it with the project's own build and tests. Then the project continues like any goal project, and its page links the repository.
+conflict. The project's own build and tests replace it: those of the boilerplate's application, or else of the first item of the roadmap. Then the project continues like any goal project, and its page links the repository.
 
-There is no application yet, so the roadmap begins with one: its first item, `application`, delivers the smallest application that starts and shows
+Unless an application comes from a [boilerplate](#a-boilerplate), there is none yet, so the roadmap begins with one: its first item, `application`, delivers the smallest application that starts and shows
 its name, with its build, tests and CI. The features of the goal follow. If `main` has an application by the
 time you [start over](#starting-over), the new roadmap has no such item.
 
@@ -343,7 +343,7 @@ The roadmap names the **stack** in one line above its items, for example
   Without either, the factory chooses one that it can build and test on this machine and in GitHub Actions, without paid services or secrets.
 - To change it, edit that line on the work branch while the project waits at the checkpoint after the roadmap, then press **Resume**. Without
   that checkpoint the factory goes on at once, so say it in the goal.
-- The toolchain of a stack that you or these skills name must be installed on this machine. Otherwise the first step can't pass its gates, and the project is blocked with the reason.
+- The toolchain of a stack that you, these skills or the boilerplate's application bring must be installed on this machine. Otherwise the first pull request with the application can't pass its gates, and the project is blocked with the reason.
 
 The checks of a private repository use the Actions minutes of your GitHub account. The first check takes seconds per run, but GitHub
 counts every job as at least one minute. The pipeline that replaces it builds and tests the application on every pull request, so it uses more.
@@ -352,7 +352,7 @@ counts every job as at least one minute. The pipeline that replaces it builds an
 
 ##### A boilerplate
 
-The new repository can take over the way of working of a repository you already have. Choose it in the field **Boilerplate**, which the form shows
+The new repository can take over the way of working and the tech stack of a repository you already have. Choose it in the field **Boilerplate**, which the form shows
 while a new repository is chosen. It is optional. Until the project's first start, **Edit…** can change or empty it; entering an existing repository
 instead of the new one drops it. In a `project.json` written by hand, it stands next to `"newRepository": true`:
 
@@ -366,16 +366,31 @@ Your GitHub login must be able to read it, and it needs at least one commit. The
 - the **project skills**, and the files that install further ones;
 - the **OpenSpec workflow**: `openspec/config.yaml` with its rules, guidance and lifecycle. Its description of the product is written anew. Without
   such a file, the new repository gets a basic one;
-- the **agent instructions**: the conventions in `AGENTS.md` and `CLAUDE.md`, without what they say about the product, its structure and its commands.
+- the **agent instructions**: the conventions in `AGENTS.md` and `CLAUDE.md`, without what they say about the product. The structure, the stack and the
+  commands stay as far as they are true for the new repository;
+- the **application**, as the smallest one that starts and shows the new project's name, on the same stack, whatever that is: its structure, build, dependencies,
+  test setup, scripts and CI, and what every feature needs, such as the layout, the sign-in and the database connection. The roadmap then has no item that sets one up.
 
-Its specs, changes and roadmaps, its application, CI and deployment, its README and license, settings of agent tools (`opencode.json`, `.claude/settings.json`, hooks,
-agents, commands) and secrets stay behind, and so does a skill named like one of the factory's.
+Its specs, changes and roadmaps, the features of its application with their screens, tables, jobs and tests, its README and license, settings of agent tools (`opencode.json`, `.claude/settings.json`, hooks,
+agents, commands) and secrets stay behind, and so does a skill named like one of the factory's. If the boilerplate belongs to another owner than the new repository, its license comes along with the code, as `LICENSE.boilerplate`.
 
-If the goal names no stack, the roadmap takes the one that these skills describe. The line `Stack:` in the roadmap wins over a skill. So if you
+**No application is taken over** if the boilerplate has none (a library or a collection of rules is none), or if the goal names another stack, also for a part
+of it. The pull request says so. The first check then stays, and the roadmap begins with the item `application`, as in any new repository.
+
+**Tests and CI.** The boilerplate's workflows replace the first check. They run on pull requests to any branch and need no secret; a job that does is adapted or left out, and
+the pull request says so. If the boilerplate has no test, one is added that looks for the project's name; if it has no CI, a workflow that builds and tests the application.
+
+**Deployment is switched off.** Jobs that deploy or publish come along, but run only while the repository variable `DEPLOY_ENABLED` is `true`, which the factory
+never sets. Their images, packages and hosts are named after the new repository or are variables, so they can't reach the boilerplate's. To switch
+deployment on when the project is done, set the variables and secrets that `AGENTS.md` lists, then `gh variable set DEPLOY_ENABLED --body true --repo <owner/name>`. While it is
+`true`, the pull request that takes over a boilerplate fails its gates. The later ones aren't checked for it.
+
+If no application is taken over and the goal names no stack, the roadmap takes the one that these skills describe. The line `Stack:` in the roadmap wins over a skill. So if you
 [change it](#a-new-repository) there, delete the skills that no longer fit in the same commit: the factory keeps them, and later sessions would still read
-them. The first step of `application` adds the stack, the structure and the commands to the `AGENTS.md` that was taken over, and keeps what it says.
+them. The first step of `application` then adds the stack, the structure and the commands to the `AGENTS.md` that was taken over, and keeps what it says.
 
-The gates of this pull request are CI, the OpenSpec validation, an agent that compares it with the boilerplate, and the review comments. To
+The gates of this pull request are CI, the OpenSpec validation, the check that nothing deploys (`deploy-guard`), an agent that compares it with the boilerplate, one that starts, builds, checks and tests
+the application with the commands in `AGENTS.md`, and the review comments. The stack's toolchain must be installed on this machine for that; otherwise the project is blocked with the reason. To
 look at the result yourself before the roadmap is written, add the [checkpoint](#checkpoints-pausing-and-intervening) `boilerplate`.
 
 The boilerplate itself is only read. The factory clones it for this stage and deletes the clone afterwards, so later changes to it, or its
@@ -432,7 +447,7 @@ speech into text, once [Whisper is installed](#dictation). The factory then:
 1. creates the work branch, `factory/<id>`, from the base branch (the default branch unless you name another one);
 2. writes a **roadmap** of small changes, `openspec/roadmaps/<id>.md`, and waits for you at a checkpoint. Reorder, change or
    skip (`[-]`) its items on the work branch, then press **Resume**. Clear **Checkpoints** in the form to go on without waiting. In a
-   new repository, the first item sets up the application, and you can change its [stack](#a-new-repository) there too;
+   new repository without an application from a [boilerplate](#a-boilerplate), the first item sets one up, and you can change its [stack](#a-new-repository) there too;
 3. delivers the items one by one, each as an OpenSpec change: a pull request with the plan, one per
    implementation step, and one that archives the change. Each merges into the work branch after its gates pass;
 4. opens a **final pull request** to the base branch and leaves it to you.
@@ -446,7 +461,7 @@ edit that on the work branch.
 
 - **CI on pull requests to the work branch.** A workflow limited to `main` (`pull_request: branches: [main]`) doesn't run there, and
   a pull request without checks fails its `ci` gate. If the repository has no CI, override the gate lists (`gates`) in `project.json`.
-- **No deployment from the work branch or from pull requests.** Goal projects have no `deploy-guard` gate.
+- **No deployment from the work branch or from pull requests.** Goal projects have no `deploy-guard` gate, except for the pull request that takes over a [boilerplate](#a-boilerplate).
 - **Merge commits allowed**, and no required approvals on the work branch: the factory merges with your GitHub login.
 - **Issues turned on**, because the factory opens one when it is blocked.
 - **Tests that can run twice on this machine.** Fixed ports, or fixed names of containers and databases, collide with
@@ -535,7 +550,7 @@ The factory is meant to run unattended, but you can steer it at any time.
   (in a `project.json` it is just the list):
   `scaffold` (default: the walking skeleton, project skills, `AGENTS.md` and `openspec/config.yaml`
   are merged; adjust them, for example add the database schema to a skill, before any feature is
-  built), `inventory` (the backlog is merged), for a goal `boilerplate` (what a [boilerplate](#a-boilerplate) gave the new repository is merged) and
+  built), `inventory` (the backlog is merged), for a goal `boilerplate` (what a [boilerplate](#a-boilerplate) gave the new repository is merged: skills, instructions, OpenSpec workflow and, if there is one, the application) and
   `roadmap` (default), or a backlog item ID such as `F01` (that item is
   archived: a good moment to review the first real feature). The process keeps running while held.
 - **Pause** any time with the dashboard's **Pause** button or `npm run factory -- pause [reason]`.
