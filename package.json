@@ -6,7 +6,7 @@
   "scripts": {
     "factory": "node src/factory.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/*.test.ts"
+    "test": "node --import ./src/test-temp.ts --test src/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
