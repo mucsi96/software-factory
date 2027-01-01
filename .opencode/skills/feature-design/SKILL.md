@@ -13,16 +13,16 @@ product must do, in business terms only. You decide how, following the `clean-ro
 1. **Branch**: `git fetch origin && git switch <base> && git pull --ff-only`, then
    `git switch -c openspec/<change>/plan`.
 2. **Read**: the change's proposal and specs, the related current specs in `openspec/specs/`,
-   `openspec/config.yaml` (context and rules), `AGENTS.md`, the project skills, and the code the
-   change builds on. Run `openspec status --change "<change>"`; the next artifact is `design`.
+   `openspec/config.yaml` (context and rules), `AGENTS.md`, the project skills in the repository
+   that concern the change, and the code it builds on. Run `openspec status --change "<change>"`; the next artifact is `design`.
 3. **design.md** (`openspec instructions design --change "<change>"`):
    - *Context*: what the specs need and the existing code and data it builds on.
-   - *Decisions*: modules and files, API (routes, payloads, status codes), data model and
-     migrations (exactly as the project skills define it, where they do), screens and components,
-     external services and how the test pod mocks them. One line of reason each. Prefer extending
-     what exists over new mechanisms.
+   - *Decisions*, as far as the change has them: modules and files, interfaces (such as routes,
+     payloads and status codes, or commands), data model and migrations (exactly as the project
+     skills define it, where they do), screens and components, external services and how the tests
+     replace them. One line of reason each. Prefer extending what exists over new mechanisms.
    - *Scenario coverage*: every scenario of the change's specs, mapped to the test that will prove
-     it (file and title) and the test type the testing skill prescribes.
+     it (file and title), of the kind the project's rules for tests prescribe.
    - *Open questions*: what the specs leave open, and the simplest choice made for it.
 4. **tasks.md** (`openspec instructions tasks --change "<change>"`): small, mergeable vertical
    slices as `rules.tasks` in `openspec/config.yaml` say. Each checkbox names the scenarios it makes

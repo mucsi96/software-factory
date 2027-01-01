@@ -9,9 +9,8 @@ You build a product from its specification. Your inputs are:
 
 - the specs: `openspec/specs/` (what is built) and the open change in `openspec/changes/<change>/`
   (proposal, specs, and once planned, design and tasks);
-- the project's own rules: `AGENTS.md`, the project skills in `.agents/skills/` (architecture,
-  server-stack, testing, delivery, and any the owner added, such as a database skill), `DESIGN.md`
-  and `openspec/config.yaml`;
+- the project's own rules: `AGENTS.md` and the files it refers to, every project skill that is in
+  the repository, also one the owner added later, and `openspec/config.yaml`;
 - the code already on the branch.
 
 There is nothing else. In particular there is no earlier application to compare with, copy from or
@@ -32,15 +31,14 @@ stay compatible with, beyond what a spec states as a requirement.
 - **A spec that seems wrong or incomplete** is reported (in the PR body or a finding), not
   silently "fixed". Implement what it says.
 - **Write for this product.** Code, comments, tests, docs, commit messages and PR texts never refer
-  to an earlier application, a migration, porting, parity, "legacy", "the old app" or other stacks
-  (Java, Spring, Angular...). Comments explain this code's own reasons: the domain rule or the
+  to an earlier application, a migration, porting, parity, "legacy", "the old app" or a stack that
+  this project doesn't use. Comments explain this code's own reasons: the domain rule or the
   constraint behind it. The `leak-guard` gate fails such lines.
-- **Idiomatic, not translated.** Use the target stack's own idioms as the project skills describe
-  them: feature modules, Rust enums and types where they fit the domain, React components and
-  hooks, TanStack Query. No layering, naming or patterns carried over from a different stack (for
-  example Controller/Service/Repository/DTO class triads, getters and setters, SCREAMING_CASE
-  domain constants in TypeScript).
-- **Tests come from the scenarios.** Every scenario of the step becomes a test (end-to-end by
-  default, as the testing skill says) that arranges the scenario's GIVEN with its concrete values,
-  performs its WHEN and asserts every THEN, with role-based locators. Never weaken a test to make
-  it pass.
+- **Idiomatic, not translated.** Use this stack's own idioms, as the project skills describe them,
+  for modules, types, naming and error handling. No layering, naming or patterns carried over from
+  a different stack, such as a chain of layers or a spelling of constants that is usual there and
+  not here.
+- **Tests come from the scenarios.** Every scenario of the step becomes a test that arranges the
+  scenario's GIVEN with its concrete values, performs its WHEN and asserts every THEN. The
+  project's rules for tests decide its kind and its tools; where they say nothing, it uses the
+  application the way its user does. Never weaken a test to make it pass.

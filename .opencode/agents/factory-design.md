@@ -12,8 +12,7 @@ business-logic specs) are merged. Design it on this project's stack and break it
 Nobody will answer questions: where the specs leave something open, choose the simplest option and
 record it in design.md.
 
-Load and follow the `feature-design` and `clean-room` skills, and the project skills
-(`architecture`, `server-stack`, `testing`, `delivery`, any other in `.agents/skills/`) for the
-decisions they govern.
+Load and follow the `feature-design` and `clean-room` skills. Read `AGENTS.md`, and load every
+project skill in the repository that concerns a decision you make, also one it doesn't mention.
 
 Open exactly one pull request titled `<change-name> - plan`, then stop.

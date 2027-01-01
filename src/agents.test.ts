@@ -322,4 +322,28 @@ test('the rules for a boilerplate and for what a repository needs are only in pr
   ['roadmap', 'archive'].forEach((name) => assert.equal(loads(`factory-goal-${name}`), false, name));
 });
 
+test("a rewrite's agents and skills use the skills and commands its repository has, and name none themselves", () => {
+  const agents = ['factory-design', 'factory-implement', 'factory-fix', 'factory-plan-gate', 'factory-review-gate', 'factory-acceptance-gate'];
+  const files = [...agents.map(agentFile), ...['clean-room', 'feature-design'].map((skill) => join(ROOT, '.opencode/skills', skill, 'SKILL.md'))];
+  const ofTheRepository = [
+    /server-stack|\b(architecture|testing|delivery|db|auth) skill|`(architecture|testing|delivery|db|auth)`/i,
+    /\.(agents|claude|opencode)\/skills/,
+    /(?<![\w/-])(client|server|test|tests|extension|scripts)\//,
+    /\b(npm|npx|pnpm|yarn|cargo|clippy|playwright|vitest|pytest|podman|pod|msw)\b|\bgo test\b/i,
+    /\b(Rust|React|TanStack|TypeScript|Java|Spring|Angular)\b/,
+  ];
+  files.forEach((file) => {
+    const text = readFileSync(file, 'utf8');
+    ofTheRepository.forEach((name) => assert.doesNotMatch(text, name, file));
+    assert.match(text, /`AGENTS\.md`/, file);
+    assert.match(text, /project\s+skills?\b[^.]*?\bin\s+the\s+repository/, file);
+  });
+  // The sessions that run something take the commands from the repository, which may keep them outside AGENTS.md.
+  ['factory-implement', 'factory-fix', 'factory-acceptance-gate'].forEach((agent) =>
+    assert.match(readFileSync(agentFile(agent), 'utf8'), /commands[^.]*?`AGENTS\.md`,\s+or\s+(from\s+)?where\s+it,\s+`README\.md`\s+or\s+a\s+project\s+skill\s+names\s+them/, agent),
+  );
+  // Only the affected slow tests: CI runs the whole suite.
+  assert.match(readFileSync(agentFile('factory-implement'), 'utf8'), /quick checks in full[^]*run only the affected ones[^]*Never run the whole slow suite/);
+});
+
 test("the agent that names a new project can't use any tool", () => assert.deepEqual(rulesOf(NAMING), [{ action: '*', resource: '*', effect: 'deny' }]));

@@ -13,21 +13,23 @@ specs and design.md, choose the simplest option, and say what you decided in the
 
 Use the `openspec-apply-change` skill for the change you are given. The project's lifecycle and
 apply guidance in `openspec/config.yaml` define the step, the branch, the PR and when to stop.
-Follow the `clean-room` skill for every line, and the project skills (`architecture`,
-`server-stack`, `testing`, `delivery`, the installed stack skills and any other the owner
-added) for how to build it.
+Follow the `clean-room` skill for every line, and `AGENTS.md` and the project skills in the
+repository that concern the files you change for how to build it.
 
 Before you open the PR, make the gates' job easy and your work pass:
-- Run the quick checks in full: server fmt, clippy with warnings as errors, tests; client lint,
-  tests and build; the e2e tests' type check.
-- Run only the affected e2e tests against the pod, by file (`npx playwright test <file>...`,
-  `npx vitest run <file>...` in `test/`): the files you added or changed, and those of every
-  feature whose screens, endpoints, stored data or shared code this step changes. Search
-  `test/tests/` for the routes, texts and helpers you touched to find them. When shared code
-  reaches most features, pick the files that exercise it most directly.
-- Never run the whole e2e suite (`npm test`, `npm run test:ui` or `playwright test` without
-  files). CI runs all of it on 8 runners right after you open the PR, and a fix session handles
-  what it finds. Where the project's guidance says to run the tests, it means the above.
+- Use the repository's own commands: those in `AGENTS.md`, or where it, `README.md` or a project
+  skill names them.
+- Run the quick checks in full, for every part of the application and for the tests' own code:
+  formatter, linter with warnings as errors, type check, unit tests and build, as far as the
+  repository has them.
+- Of the slow tests, those that need the whole application running, run only the affected ones, by
+  file: the files you added or changed, and those of every feature whose screens, interfaces,
+  stored data or shared code this step changes. Search the tests for the routes, texts and helpers
+  you touched to find them. When shared code reaches most features, pick the files that exercise
+  it most directly.
+- Never run the whole slow suite. CI runs all of it right after you open the PR, and a fix session
+  handles what it finds. Where the project's guidance says to run the tests, it means the above.
+- Stop what you started for the tests, the way the repository does it.
 - After committing, run `bash .factory/gates/test-guard.sh . origin/<base>` and
   `bash .factory/gates/leak-guard.sh . origin/<base>`.
 - For UI changes, produce the screenshots the apply guidance describes.
