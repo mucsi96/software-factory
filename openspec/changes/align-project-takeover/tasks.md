@@ -5,7 +5,7 @@ Checks: `npm run typecheck`, `npm test` and `shellcheck --severity=warning gates
 
 ## 1. Nothing deploys from a repository the factory set up
 
-- [ ] 1.1 Let `gates/deploy-guard.sh` check every job and know publishing commands (design 7), and say so in the README. Verify with a test in `src/gates.test.ts` for each scenario of "Every deploying job is switched off", and by running the job check on a copy of the running rewrite's pipeline (read with `gh api`, not committed), which must pass.
+- [x] 1.1 Let `gates/deploy-guard.sh` check every job and know publishing commands (design 7), and say so in the README. Verify with a test in `src/gates.test.ts` for each scenario of "Every deploying job is switched off", and by running the job check on a copy of the running rewrite's pipeline (read with `gh api`, not committed), which must pass.
 - [ ] 1.2 Guard the steps of goals in created repositories (design 8): `gates.newRepository` in `factory.json`, `loadProject` in `src/projects.ts`, and in the README the gates of a new repository and what happens when `DEPLOY_ENABLED` is set early. Verify with tests in `src/projects.test.ts` for a created repository, an existing one and an own list, and with the changed list in `src/agents.test.ts`.
 
 ## 2. One set of rules

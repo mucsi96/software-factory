@@ -76,8 +76,8 @@ is a gate pipeline that fails closed.
   `server/target`), and `.factory/out/`, which is how gate findings and screenshots reach the next
   session. The verdict file is deleted before every gate.
 - **Independent gates.** Gates run cheapest first and stop at the first failure.
-  - Deterministic: CI must be green; every review comment is answered (below); nothing can deploy (every deploy job waits for the
-    `DEPLOY_ENABLED` repository variable, which only you set); no tests are skipped or deleted;
+  - Deterministic: CI must be green; every review comment is answered (below); nothing can deploy (every job that deploys, or
+    publishes a package, an image or a release, waits for the `DEPLOY_ENABLED` repository variable, which only you set); no tests are skipped or deleted;
     nothing of the old implementation leaks in (`leak-guard`, below).
   - Agents: a requirements gate (legacy-aware: are the specs complete in business logic and free
     of implementation?); a plan gate (does the design cover every scenario and follow the project
@@ -384,6 +384,9 @@ the pull request says so. If the boilerplate has no test, one is added that look
 never sets. Their images, packages and hosts are named after the new repository or are variables, so they can't reach the boilerplate's. To switch
 deployment on when the project is done, set the variables and secrets that `AGENTS.md` lists, then `gh variable set DEPLOY_ENABLED --body true --repo <owner/name>`. While it is
 `true`, the pull request that takes over a boilerplate fails its gates. The later ones aren't checked for it.
+
+The gate `deploy-guard` checks every job by itself. A job with a command or an action that it knows to deploy or publish must have `vars.DEPLOY_ENABLED == 'true'` in its `if`, or in the `if` of each step
+that does so, without an `||` outside brackets that lets it run anyway. The finding names the file, the job and the lines. A workflow that it can't read, such as one with a job written in a single line, fails too.
 
 If no application is taken over and the goal names no stack, the roadmap takes the one that these skills describe. The line `Stack:` in the roadmap wins over a skill. So if you
 [change it](#a-new-repository) there, delete the skills that no longer fit in the same commit: the factory keeps them, and later sessions would still read
