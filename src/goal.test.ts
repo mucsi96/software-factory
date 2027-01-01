@@ -886,13 +886,7 @@ const withRewrite = (fn: (d: Sandbox) => void): void =>
     template: { repo: 'o/rules', ref: 'next' },
     pauseAfter: ['scaffold'],
   }, (d) => {
-    const [hub, seed] = [repository(d.dir), join(d.dir, 'seed')];
-    // So far, `leak-guard` can only look for shared names in an old application like this one.
-    put(seed, { 'server/Meal.java': 'enum Meal {\n  LATE_LUNCH,\n}\n' });
-    git(seed, 'add', '-A');
-    git(seed, 'commit', '-qm', 'third');
-    git(seed, 'push', '-q', hub, 'main');
-    renameSync(hub, d.hub);
+    renameSync(repository(d.dir), d.hub);
     fn(d);
   });
 

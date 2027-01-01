@@ -183,10 +183,10 @@ done by sessions that never see the legacy application.
   location and the target's `main` branch through git. Blind agents can't load the requirements
   skills. The inventory's map from backlog items to legacy tests and sources
   (`BACKLOG-SOURCES.md`) is never committed and lives inside the legacy checkout.
-- **`leak-guard` checks every PR.** It fails on the terms in `gates/leak-terms.txt` (the old
-  stacks' names, "legacy" and similar wording) in any added line or file path, and lists names that
-  also exist in the legacy code (types, enum constants) as hints, which the review gate judges: a
-  natural domain name is fine, a cluster of translated names is not. Edit `leak-terms.txt` to tune it.
+- **`leak-guard` checks every PR.** It fails on the terms in `gates/leak-terms.txt` ("legacy" and similar
+  wording) and on the project's own [`leakTerms`](#names-of-the-old-stack) in any added line or file path. It lists names that
+  also exist in the legacy code (types, enum constants), in whatever language that is, as hints, which the review gate judges: a
+  natural domain name is fine, a cluster of translated names is not.
 
 What the firewall can't do: the `rewrite` branch shares history with `main`, so a blind agent
 determined to dig through `git log` past the branch's first commit could still find legacy code.
@@ -240,6 +240,19 @@ What the factory builds is a **project** with its own directory, `work/projects/
 The dashboard writes this file when you add or edit a project (see below). All settings in
 `factory.json` but `maxParallelSessions` and `minFreeDiskGb`, which all projects share, are defaults: to change one for the project only, add it to `project.json` (for example
 `"budget": { "maxFixAttempts": 5 }`; objects are merged by key, lists are replaced).
+
+#### Names of the old stack
+
+The old application can be on any stack: the sessions that read it find out from its repository where its tests, screens, interfaces and other deliverables are.
+What its stack is called only you can say. List the names in `leakTerms` of a rewrite's `project.json`, and `leak-guard` rejects them in every pull request of this project:
+
+```json
+"leakTerms": ["(?i)\\bdjango\\b", "\\bmodels\\.Model\\b"]
+```
+
+Each entry is a Perl expression on one line, so a backslash is written twice in JSON; `(?i)` ignores case. Leave out names that the new stack has too. An expression that Perl
+can't read fails the gate, which names it. The setting isn't in the dashboard's form, which leaves it as it is. It takes effect with the next cycle, and without it the checkpoint
+after the scaffold reminds you of it.
 
 ### The template
 
@@ -596,8 +609,9 @@ While a project is held (or the factory is stopped), you can change:
 | --- | --- | --- |
 | Project skills, `AGENTS.md`, `openspec/config.yaml`, specs, the backlog (reorder, edit, skip with `[-]`) | the `rewrite` branch: push, or merge your own PR | the next session |
 | The factory's agents and skills | `.opencode/agents/`, `.opencode/skills/` | the next session |
-| Gate scripts, leak terms, firewall permissions | `gates/`, `templates/` | the next cycle |
+| Gate scripts, general leak terms, firewall permissions | `gates/`, `templates/` | the next cycle |
 | The project's texts (a goal too), models and checkpoints | **Edit project…** on the dashboard, or `work/projects/<id>/project.json` | the next cycle |
+| The [names of the old stack](#names-of-the-old-stack) (`leakTerms`) | `work/projects/<id>/project.json` | the next cycle |
 | `factory.json` | here | the next `run` (restart it) |
 
 And while it runs:
@@ -882,8 +896,7 @@ folder above every `.agents/skills/`, so they would replace the target's version
 ## Reusing it for another migration
 
 Add a rewrite project for the other repository, with its product and template repository, on the
-dashboard. Before you start it, adapt `gates/leak-terms.txt` (the old stack's names) and the parts that name
-learn-language: the examples in the skills.
+dashboard, and the [names of its old stack](#names-of-the-old-stack) in its `project.json`.
 
 ## License
 

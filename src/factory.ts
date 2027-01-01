@@ -139,6 +139,14 @@ const fixPr = async (ctx: Ctx, pr: Pr, kind: PrKind, findings: string, failed: s
   return 'continue';
 };
 
+/** Next to the gate scripts, so `leak-guard` and a session's own check see the same list. Without the setting, none is left over. */
+const installLeakTerms = (config: Config, paths: Paths): void => {
+  const file = join(paths.target, '.factory/leak-terms.txt');
+  const terms = config.workflow === 'rewrite' ? (config.leakTerms ?? []) : [];
+  if (terms.length) writeFileSync(file, `${terms.join('\n')}\n`);
+  else rmSync(file, { force: true });
+};
+
 /**
  * Copies the gate scripts and config into the target's `.factory/`, and generates
  * the permissions in the project's directory, before every cycle, so edits made while the factory is
@@ -149,6 +157,7 @@ const installFactoryFiles = (ctx: Ctx): void => {
   const { config, paths } = ctx;
   cpSync(paths.gates, join(paths.target, '.factory/gates'), { recursive: true });
   writeFileSync(join(paths.target, '.factory/factory.json'), `${JSON.stringify(config, null, 2)}\n`);
+  installLeakTerms(config, paths);
   installPermissions(config, paths);
 };
 

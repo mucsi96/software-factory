@@ -363,10 +363,7 @@ test("a rewrite's scaffold is gated by the same rules, and a template without an
 });
 
 test('no agent or skill asks for a skill or a folder of one particular template', () => {
-  const skills = readdirSync(join(ROOT, '.opencode/skills'))
-    // Still names the folders of one old application.
-    .filter((skill) => skill !== 'backlog-inventory')
-    .map((skill) => join(ROOT, '.opencode/skills', skill, 'SKILL.md'));
+  const skills = readdirSync(join(ROOT, '.opencode/skills')).map((skill) => join(ROOT, '.opencode/skills', skill, 'SKILL.md'));
   const agents = readdirSync(join(ROOT, '.opencode/agents')).map((file) => join(ROOT, '.opencode/agents', file));
   [...agents, ...skills].forEach((file) => assert.doesNotMatch(readFileSync(file, 'utf8'), /server-stack|\bclient\/|\.factory\/templates/, file));
 });
@@ -413,6 +410,22 @@ test("a rewrite's requirements and steps have their rules in the factory, also i
   assert.match(implement, /titled `<change> - <N\.M> - <summary>`/);
   // No lifecycle action of one particular configuration.
   ['factory-requirements', 'factory-implement'].forEach((agent) => assert.doesNotMatch(readFileSync(agentFile(agent), 'utf8'), /requirements-review-pr|one-step-per-pr-gate/, agent));
+});
+
+test('the sessions that read an old application find out where it keeps its tests and deliverables, whatever its stack is', () => {
+  const skills = ['backlog-inventory', 'requirements-extraction'].map((skill) => readFileSync(join(ROOT, '.opencode/skills', skill, 'SKILL.md'), 'utf8'));
+  const agents = ['factory-inventory', 'factory-requirements', 'factory-requirements-gate', 'factory-requirements-fix'].map((agent) => readFileSync(agentFile(agent), 'utf8'));
+  [...skills, ...agents].forEach((text) => {
+    assert.doesNotMatch(text, /(?<![\w/-])(client|server|src|test|tests|extension|scripts)\/|legacy\/(?!BACKLOG-SOURCES\.md)[\w*]/);
+    assert.doesNotMatch(text, /\b(Java|Spring|Angular|TypeScript|JavaScript|Python|Django|Rust|React|Kotlin|PHP|Ruby)\b|\bmat-|snack bar/i);
+  });
+  const [inventory, extraction] = skills.map((text) => text.replace(/\s+/g, ' '));
+  assert.match(inventory, /Nothing is known about its languages, folders and frameworks: find out from the repository/);
+  assert.match(inventory, /Find them all, whatever they are called and wherever they are/);
+  assert.match(inventory, /Every legacy test must be covered by exactly one increment/);
+  assert.match(inventory, /Every other deliverable that someone uses, such as an import tool, is covered by an increment too/);
+  assert.match(extraction, /Find out from the repository where they are and how they are named/);
+  assert.match(extraction, /`\.factory\/gates\/leak-terms\.txt` and, if it is there, `\.factory\/leak-terms\.txt`/);
 });
 
 test("the agent that names a new project can't use any tool", () => assert.deepEqual(rulesOf(NAMING), [{ action: '*', resource: '*', effect: 'deny' }]));
