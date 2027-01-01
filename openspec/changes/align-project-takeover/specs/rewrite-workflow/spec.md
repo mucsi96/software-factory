@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets a rewrite start from its template by the same rules by which a new repository starts from its boilerplate, and develop by the rules it took over.
+Rebuilds any application on the stack of any template. Lets a rewrite start from its template by the same rules by which a new repository starts from its boilerplate, and develop by the rules it took over.
 
 ## ADDED Requirements
 
@@ -10,7 +10,7 @@ Lets a rewrite start from its template by the same rules by which a new reposito
 The first pull request of a rewrite SHALL take over the template by the rules that hold for a boilerplate: its project skills, agent instructions, OpenSpec workflow, pipeline, and the smallest running application on its stack, whatever that is. What stays behind SHALL be the same too. The name and the description of the product SHALL come from the project's settings. The repository's own license SHALL stay.
 
 #### Scenario: Same source, both workflows
-- **WHEN** a rewrite with the template `o/film-tracker` and a goal with a new repository and the boilerplate `o/film-tracker` have merged their takeover
+- **WHEN** a rewrite with the template `team/rules` and a goal with a new repository and the boilerplate `team/rules` have merged their takeover
 - **THEN** both repositories have the same project skills with the same rules, the same OpenSpec rules, guidance and lifecycle, and the same jobs that build and test
 - **AND** they differ in the product's name and description, and in parts the goal doesn't need
 
@@ -53,7 +53,7 @@ The sessions of a rewrite SHALL follow the repository's instructions, skills and
 - **THEN** no gate reports that as a finding
 
 #### Scenario: Rewrite from an earlier version
-- **WHEN** the factory is updated while `learn-language` has an open step pull request
+- **WHEN** the factory is updated while the rewrite `recipe-box` has an open step pull request
 - **THEN** this project continues with it, and its `openspec/config.yaml`, skills and instructions are unchanged
 
 ### Requirement: Skills and commands the repository has
@@ -109,3 +109,37 @@ The factory SHALL change nothing in the template's repository. Its sessions SHAL
 #### Scenario: Start over
 - **WHEN** the owner starts the rewrite over
 - **THEN** it begins with the stage Scaffold again, from the newest state of the template's branch
+
+### Requirement: Old application on any stack
+The stages that read the old application SHALL work whatever its languages, folders and frameworks are. They SHALL find out from the repository where its tests, screens, interfaces and other deliverables are.
+
+#### Scenario: Another layout
+- **WHEN** the old application is a Django project with its tests in `shop/tests/` and a command-line import tool in `tools/`
+- **THEN** the inventory covers every test in `shop/tests/` and the import tool with an item
+
+#### Scenario: Names shared with the old code
+- **WHEN** the old application has the Python class `OrderReminder`, and a step of the rewrite adds a type with this name
+- **THEN** the check for wording of the old application passes and lists `OrderReminder` as a hint for the review gate
+
+### Requirement: Names of the old stack per project
+Wording that talks about an old application SHALL be rejected in every rewrite. The names of the old stack SHALL be a setting of the project, `leakTerms` in its `project.json`, and SHALL be rejected only there. Without this setting, the checkpoint after the scaffold SHALL say that it can be added. A term that can't be used SHALL fail the check.
+
+#### Scenario: Own terms
+- **WHEN** the `project.json` of the rewrite `recipe-box` has `"leakTerms": ["(?i)\\bdjango\\b"]`, and a step adds the comment "Like the Django view"
+- **THEN** its gate `leak-guard` fails and names the line and the term
+
+#### Scenario: Stack of another project
+- **WHEN** another rewrite without this setting has a template in Django, and a step adds the same comment
+- **THEN** its gate `leak-guard` passes
+
+#### Scenario: General wording
+- **WHEN** a step of any rewrite adds the comment "Same as in the legacy app"
+- **THEN** its gate `leak-guard` fails
+
+#### Scenario: Kept when the project is edited
+- **WHEN** the owner changes the planning model of `recipe-box` on the dashboard
+- **THEN** its `leakTerms` are unchanged
+
+#### Scenario: Unusable term
+- **WHEN** the project has the term `(`
+- **THEN** its gate `leak-guard` fails and names the term

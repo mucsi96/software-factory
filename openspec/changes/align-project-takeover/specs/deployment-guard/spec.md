@@ -41,7 +41,7 @@ The check SHALL guard the takeover pull request and every step pull request of a
 - **THEN** its gate `deploy-guard`, right after `ci`, fails, and a fix session gets the finding
 
 #### Scenario: Existing repository
-- **WHEN** a goal works on `o/film-tracker`, which existed before and deploys from `main`
+- **WHEN** a goal works on `o/film-club`, which existed before and deploys from `main`
 - **THEN** its step pull requests have no gate `deploy-guard`
 
 #### Scenario: Own list of gates
