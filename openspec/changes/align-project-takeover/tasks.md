@@ -23,7 +23,7 @@ Checks: `npm run typecheck`, `npm test` and `shellcheck --severity=warning gates
 
 ## 4. Clean up after a restart
 
-- [ ] 4.1 Delete `templates/openspec-config.yaml`, and the names of an old stack from `gates/leak-terms.txt`. Merge it only after the factory was restarted with group 3 and these names are in the `project.json` of the running rewrite: the pull request says so at the top, with the JSON to copy. Verify that `git grep -n "openspec-config\|target-scaffold" -- ':!openspec/changes'` finds nothing, that the test of `leak-guard` passes with general wording only, and that all checks pass.
+- [x] 4.1 Delete `templates/openspec-config.yaml`, and the names of an old stack from `gates/leak-terms.txt`. Merge it only after the factory was restarted with group 3 and these names are in the `project.json` of the running rewrite: the pull request says so at the top, with the JSON to copy. Verify that `git grep -n "openspec-config\|target-scaffold" -- ':!openspec/changes'` finds nothing, that the test of `leak-guard` passes with general wording only, and that all checks pass.
 
 ## 5. The factory names no real project
 

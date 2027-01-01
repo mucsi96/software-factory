@@ -343,7 +343,7 @@ test("leak-guard fails on general wording in every rewrite, and on the old stack
   assert.equal(general.code, 1, general.out);
   assert.match(general.out, /src\/a\.rs:1: \[\(\?i\)\\blegacy\\b\] \/\/ Same as/);
 
-  const other = guard({ 'src/a.rs': '// Like the Django view\n' });
+  const other = guard({ 'src/a.rs': '// Like the Django view, the Spring bean in Java and the Angular component\n' });
   assert.equal(other.code, 0, other.out);
 
   terms('(?i)\\bdjango\\b', '#region');

@@ -857,7 +857,6 @@ gates/*.sh, gates/leak-terms.txt  deterministic gates
                               what a repository starts from: project-foundation, for a rewrite's template, a
                               goal's boilerplate and the item application
 openspec/, .agents/skills/    OpenSpec for changes to the factory itself (see below)
-templates/openspec-config.yaml no longer used; only a factory started before still reads it
 templates/firewall.opencode.jsonc  firewall permissions, part of a rewrite's work/projects/<id>/opencode.jsonc
 docs/cutover.md               final verification and cutover (by hand)
 ```
