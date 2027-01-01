@@ -84,6 +84,26 @@ Keep every check the legacy test makes; a check that you drop is behavior that w
 missing. Then read the legacy code behind the scope for behavior no test covers (validation, empty
 and error states, limits, ordering) and add scenarios for it.
 
+## The requirements pull request
+
+For the requirements of one backlog item. These rules win over the repository's OpenSpec rules and
+lifecycle where they differ; follow those in everything else.
+
+1. **Branch**: `git fetch origin && git switch <base> && git pull --ff-only`, then
+   `git switch -c openspec/<change>/requirements`.
+2. **Only the proposal and the specs.** Write no design and no tasks, also if the repository's workflow
+   asks for all artifacts at once: a later session, which can't see the legacy application, writes them.
+3. **The proposal** names the backlog item (ID and capability) from `openspec/backlog.md` that the
+   change delivers, and says why in product terms.
+4. **The specs** have business logic only, as above. Every scenario has concrete example values (names,
+   words, numbers, dates relative to today) and observable outcomes, so that a test can be written from
+   it alone.
+5. Run `openspec validate "<change>" --strict` and the self-checks below.
+6. Commit only `openspec/changes/<change>/` and `openspec/backlog.md`, push, and open the pull request
+   with `gh pr create --base <base>`, titled `<change> - requirements`. In the body, summarize the
+   proposal in two or three sentences, and list the capabilities and the requirements with their
+   numbers of scenarios. Then stop.
+
 ## Self-checks before you open the pull request
 
 1. Would your text be the same if the legacy application had been written in another language

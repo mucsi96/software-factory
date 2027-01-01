@@ -198,6 +198,17 @@ export const ITEM_STAGES: readonly StageId[] = [...new Set([REWRITE, goalWorkflo
 const branchRule = (branch: string): string =>
   `All work happens on the branch \`${branch}\`. Create your branch from \`origin/${branch}\` and open pull requests against it (\`gh pr create --base ${branch}\`). Never commit to, push to or open pull requests against any other branch.`;
 
+/** The repository's own rules are written for people: what of them doesn't hold in a session of the factory. */
+const processRule =
+  "A software factory runs this session: its gates check your pull request, and it merges the pull request itself. No person answers, reviews or merges. This, the branch above and the pull request title you were given override what this repository's instructions, skills and OpenSpec lifecycle say about waiting for or asking a person, the branch to start from and to target, pull request titles, and who merges. Follow everything else they say.";
+
+const gateProcessRule = (branch: string): string =>
+  `The work branch is \`${branch}\`. The factory merges the pull request itself after its gates pass, whatever this repository's lifecycle says about a person or another branch.`;
+
+/** Only in a rewrite: the session that designs must not see what the one that writes the requirements saw. */
+const separatePlanningRule =
+  "A change is planned in two pull requests, also if this repository's lifecycle puts all planning artifacts into one: first its requirements (proposal and specs), and once they are merged its plan (design and tasks), by another session.";
+
 const goalText = (goal: string): string => `The owner's goal for this project:\n\n<goal>\n${goal.trim()}\n</goal>`;
 
 /** What sessions and gates are told in addition if the factory created the repository: the goal's other rules assume existing code. */
@@ -214,24 +225,24 @@ const newRepositoryRules = ({ newRepository, boilerplate }: GoalConfig): string[
 /** What every author and fix session is told after its task. */
 export const sessionRules = (config: Config): string =>
   config.workflow === 'rewrite'
-    ? branchRule(config.target.branch)
+    ? [branchRule(config.target.branch), processRule, separatePlanningRule].join('\n\n')
     : [
         goalText(config.goal),
         `The roadmap towards it is \`${roadmapFile(config.id)}\`. Do only the task above, not the rest of the goal.`,
         ...newRepositoryRules(config),
         branchRule(config.target.branch),
-        "A software factory runs this session: its gates check your pull request, and it merges the pull request itself. No person answers, reviews or merges. This, the branch above and the pull request title you were given override what this repository's instructions, skills and OpenSpec lifecycle say about waiting for or asking a person, the branch to start from and to target, pull request titles, and who merges. Follow everything else they say.",
+        processRule,
       ].join('\n\n');
 
 /** What every agent gate is told after its task, one paragraph per entry. */
 export const gateRules = (config: Config): string[] =>
   config.workflow === 'rewrite'
-    ? []
+    ? ['', gateProcessRule(config.target.branch), '', `${separatePlanningRule} That a pull request lacks what belongs to the other one is never a finding.`]
     : [
         '',
         goalText(config.goal),
         '',
-        `The roadmap towards it is \`${roadmapFile(config.id)}\`. The work branch is \`${config.target.branch}\`. The factory merges the pull request itself after its gates pass, whatever this repository's lifecycle says about a person or another branch.`,
+        `The roadmap towards it is \`${roadmapFile(config.id)}\`. ${gateProcessRule(config.target.branch)}`,
         ...newRepositoryRules(config).flatMap((rule) => ['', rule]),
       ];
 

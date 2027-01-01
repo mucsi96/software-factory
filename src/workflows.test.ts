@@ -230,9 +230,33 @@ test('goal: every session and gate gets the goal, the work branch, and that the 
     assert.match(rules, /merges the pull request itself/);
   });
   assert.match(sessionRules(goal), /--base factory\/film-search[^]*title you were given override/);
-  const rewrite = { workflow: 'rewrite', target: { repo: 'o/r', branch: 'rewrite' } } as Config;
-  assert.match(sessionRules(rewrite), /^All work happens on the branch `rewrite`\. .* any other branch\.$/);
-  assert.deepEqual(gateRules(rewrite), []);
+});
+
+const rewriteOf = (branch: string) => ({ workflow: 'rewrite', target: { repo: 'o/r', branch } }) as Config;
+
+test("the factory's process wins over the repository's lifecycle, with the same words in both workflows", () => {
+  const goal = { id: 'film-search', workflow: 'goal', target: { repo: 'o/r', branch: 'rewrite' }, goal: 'Find films.', baseBranch: 'main' } as Config;
+  [goal, rewriteOf('rewrite')].forEach((config) => {
+    const session = sessionRules(config);
+    assert.match(session, /(^|\n\n)All work happens on the branch `rewrite`\. .*--base rewrite.* any other branch\.\n\n/);
+    assert.match(session, /\n\nA software factory runs this session: its gates check your pull request, and it merges the pull request itself\. No person answers, reviews or merges\./);
+    assert.match(session, /override what this repository's instructions, skills and OpenSpec lifecycle say about waiting for or asking a person, the branch to start from and to target, pull request titles, and who merges\. Follow everything else they say\./);
+    assert.match(gateRules(config).join('\n'), /The work branch is `rewrite`\. The factory merges the pull request itself after its gates pass, whatever this repository's lifecycle says about a person or another branch\./);
+  });
+});
+
+test('rewrite: requirements and plan are separate pull requests whatever the lifecycle says, and no gate misses the part that follows', () => {
+  const rewrite = rewriteOf('rewrite');
+  const gate = gateRules(rewrite).join('\n');
+  const separate = /A change is planned in two pull requests, also if this repository's lifecycle puts all planning artifacts into one: first its requirements \(proposal and specs\), and once they are merged its plan \(design and tasks\), by another session\./;
+  [sessionRules(rewrite), gate].forEach((rules) => assert.match(rules, separate));
+  assert.match(gate, /That a pull request lacks what belongs to the other one is never a finding\./);
+  // The paragraphs follow the gate's task after an empty line.
+  assert.equal(gateRules(rewrite)[0], '');
+  // Sessions that build the new application hear them too: nothing may tell them of an old one.
+  [sessionRules(rewrite), gate].forEach((rules) => assert.doesNotMatch(rules, /legacy|old application|<goal>|roadmap/i));
+  const goal = { id: 'film-search', workflow: 'goal', target: { repo: 'o/r', branch: 'x' }, goal: 'Find films.', baseBranch: 'main' } as Config;
+  [sessionRules(goal), gateRules(goal).join('\n')].forEach((rules) => assert.doesNotMatch(rules, /two pull requests/));
 });
 
 test('goal: only in a repository that the factory created are sessions and gates told that it began without an application', () => {
