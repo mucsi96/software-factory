@@ -5,7 +5,7 @@ import { currentHold, pause, resume } from './checkpoints.ts';
 import { describePlan, reset, resetPlan } from './reset.ts';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import type { Config, Factory, GoalConfig, Paths, PrKind } from './config.ts';
+import type { Config, Factory, Paths, PrKind } from './config.ts';
 import { loadFactory } from './config.ts';
 import { hasOldLayout, importInstallation } from './import.ts';
 import { loadProject, projectIds, projectPaths, selectProjects } from './projects.ts';
@@ -13,6 +13,7 @@ import { waitForDisk } from './disk.ts';
 import { handOver } from './final.ts';
 import { installPermissions } from './permissions.ts';
 import { checkoutPr, ensureBranch, exposeLegacy, hasClones, prepareTemplate, prepareWorkspace, removeTemplate, syncBranch } from './git.ts';
+import type { Source } from './git.ts';
 import type { Pr } from './github.ts';
 import { comment, merge, openPrs, mergeable, retarget } from './github.ts';
 import { gatesOf, runGates } from './gates.ts';
@@ -29,6 +30,7 @@ import { journal, journalPause, loadState, saveState } from './state.ts';
 import type { Ctx, Outcome } from './supervisor.ts';
 import { cycleSafely, hold, openCtx, pauseAndRetry, projectLoop, stop, supervise } from './supervisor.ts';
 import { serveUi } from './ui.ts';
+import type { StageId } from './workflows.ts';
 import { isExpected, kindOf, nextStage, sessionRules, stageOfKind, workflowOf } from './workflows.ts';
 import { duration, factoryRuntime, readRuntime, runningTime, runtimeTracker, startFactoryRuntime } from './runtime.ts';
 
@@ -150,29 +152,42 @@ const installFactoryFiles = (ctx: Ctx): void => {
   installPermissions(config, paths);
 };
 
+/** What the project takes over, the stage that does it, and what the owner can do if it can't be cloned. */
+const sourceOf = (config: Config): { source: Source; stage: StageId; name: string; advice: string } | null => {
+  if (config.workflow === 'rewrite') return { source: config.template, stage: 'scaffold', name: 'template', advice: '' };
+  if (config.boilerplate === undefined) return null;
+  return {
+    source: { repo: config.boilerplate },
+    stage: 'boilerplate',
+    name: 'boilerplate',
+    advice: " - To go on without a boilerplate, remove `boilerplate` from the project's project.json.",
+  };
+};
+
 /**
- * Keeps a clone of the boilerplate while it is still to be taken over, and none afterwards: then what was merged counts,
- * and the original may be gone. Returns why there is no clone, in one line for the owner.
+ * Keeps a clone of the template or boilerplate while it is still to be taken over, and none afterwards: then what was merged
+ * counts, and the original may be gone. Returns why there is no clone, in one line for the owner.
  */
-const prepareBoilerplate = async ({ factory, paths }: Ctx, config: GoalConfig): Promise<string | null> => {
-  const { boilerplate } = config;
-  if (boilerplate === undefined || workflowOf(config).bootstrap.find((s) => s.id === 'boilerplate')?.done(paths.target)) {
+const prepareSource = async ({ factory, config, paths }: Ctx): Promise<string | null> => {
+  const from = sourceOf(config);
+  if (!from || workflowOf(config).bootstrap.find((s) => s.id === from.stage)?.done(paths.target)) {
     removeTemplate(paths.template);
     return null;
   }
-  const failed = `The boilerplate ${boilerplate} can't be cloned: `;
+  const { source, name, advice } = from;
+  const failed = `The ${name} ${source.repo} can't be cloned: `;
   // Tried again, it stays shown as paused with the reason.
   const last = readJournal(paths, 1)[0];
   const retries = last?.event === 'paused' && String(last.reason).startsWith(failed);
   try {
-    await prepareTemplate(boilerplate, paths.template, async () => {
+    await prepareTemplate(source, paths.template, async () => {
       await waitForDisk(factory, (pause) => journalPause(paths.state, pause));
-      if (!retries) journal(paths.state, 'cloning', { repo: boilerplate });
+      if (!retries) journal(paths.state, 'cloning', { repo: source.repo });
     });
     return null;
   } catch (e) {
     const reason = !(e instanceof Error) ? String(e) : typeof e.cause === 'string' ? e.cause : e.message;
-    return `${failed}${reason.trim().replace(/\s*\n\s*/g, ' ')} - To go on without a boilerplate, remove \`boilerplate\` from the project's project.json.`;
+    return `${failed}${reason.trim().replace(/\s*\n\s*/g, ' ')}${advice}`;
   }
 };
 
@@ -180,7 +195,7 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   const { config, paths, state } = ctx;
   const repo = config.target.repo;
   const workflow = workflowOf(config);
-  const repos = config.workflow === 'rewrite' ? { target: repo, legacy: config.legacy, template: config.template } : { target: repo };
+  const repos = config.workflow === 'rewrite' ? { target: repo, legacy: config.legacy } : { target: repo };
 
   if (config.workflow === 'goal' && isToBeCreated(config, state)) {
     await waitForDisk(ctx.factory, (pause) => journalPause(paths.state, pause));
@@ -209,11 +224,9 @@ const cycle = async (ctx: Ctx): Promise<Outcome> => {
   }
   syncBranch(paths.target, branch);
 
-  if (config.workflow === 'goal') {
-    const problem = await prepareBoilerplate(ctx, config);
-    // Like a repository that can't be created: an issue wouldn't say what to do.
-    if (problem) return pauseAndRetry(ctx, problem);
-  }
+  const problem = await prepareSource(ctx);
+  // Like a repository that can't be created: an issue wouldn't say what to do.
+  if (problem) return pauseAndRetry(ctx, problem);
 
   const factoryPrs = openPrs(repo, paths.target)
     .map((pr) => ({ pr, kind: kindOf(workflow, pr.title) }))

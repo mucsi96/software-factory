@@ -329,6 +329,7 @@ test('starting over archives the history, zeroes state, cost and running time, a
     out: join(work, 'target/.factory/out'),
     legacy: join(work, 'target/.factory/legacy'),
     legacySealed: join(work, '.legacy-sealed'),
+    template: join(work, 'target/.factory/template'),
     state: join(work, 'state.json'),
     checkpoints: join(work, 'checkpoints.json'),
     costs: join(work, 'costs.jsonl'),
@@ -337,6 +338,7 @@ test('starting over archives the history, zeroes state, cost and running time, a
   mkdirSync(p.logs, { recursive: true });
   mkdirSync(p.out, { recursive: true });
   mkdirSync(p.legacySealed, { recursive: true });
+  mkdirSync(p.template, { recursive: true });
   writeFileSync(join(p.logs, 'a-factory-scaffold.jsonl'), '{}\n');
   writeFileSync(join(p.out, 'verdict.json'), '{}');
   writeFileSync(join(p.legacySealed, 'BACKLOG-SOURCES.md'), '# map');
@@ -360,6 +362,8 @@ test('starting over archives the history, zeroes state, cost and running time, a
   const archive = reset(config, p, 'rewrite');
   assert.deepEqual(readdirSync(archive).sort(), ['.legacy-sealed_BACKLOG-SOURCES.md', 'costs.jsonl', 'journal.jsonl', 'logs', 'runtime.json', 'target_.factory_out'].sort());
   assert.equal(existsSync(p.costs), false);
+  // The newest state of the template is cloned then.
+  assert.equal(existsSync(p.template), false);
   assert.deepEqual(readRuntime(p), []);
   assert.deepEqual(JSON.parse(readFileSync(p.state, 'utf8')), { fixAttempts: {}, blocked: null });
   // The running factory stays held until the owner resumes.

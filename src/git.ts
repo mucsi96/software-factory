@@ -61,17 +61,17 @@ export const exposeLegacy = (paths: LegacyPaths, visible: boolean): void => {
   }
 };
 
-type WorkspacePaths = { target: string; template: string; out: string } & LegacyPaths;
+type WorkspacePaths = { target: string; out: string } & LegacyPaths;
 
-/** What a project works with. Only a rewrite has a legacy application and a template. */
-export type Repos = { target: string; legacy?: { repo: string; ref: string }; template?: { repo: string; ref: string } };
+/** What a project works with until it is done. Only a rewrite has a legacy application. */
+export type Repos = { target: string; legacy?: { repo: string; ref: string } };
 
-/** Whether every clone of the project is there. The legacy one counts in either of its places. */
+/** Whether every clone in `repos` is there. The legacy one counts in either of its places. */
 export const hasClones = (paths: WorkspacePaths, repos: Repos): boolean =>
-  isClone(paths.target) && (!repos.template || isClone(paths.template)) && (!repos.legacy || isClone(paths.legacySealed) || isClone(paths.legacy));
+  isClone(paths.target) && (!repos.legacy || isClone(paths.legacySealed) || isClone(paths.legacy));
 
 /**
- * Clones what is missing and brings the legacy and template checkouts up to date. `beforeClone`
+ * Clones what is missing and brings the legacy checkout up to date. `beforeClone`
  * is awaited before each clone, which can take minutes and a lot of disk space.
  */
 export const prepareWorkspace = async (
@@ -93,26 +93,26 @@ export const prepareWorkspace = async (
     update(repos.legacy.ref, paths.legacySealed);
     hideInstructions(paths.legacySealed);
   }
-  if (repos.template) {
-    await ensure(repos.template.repo, paths.template);
-    update(repos.template.ref, paths.template);
-    hideInstructions(paths.template);
-  }
   mkdirSync(paths.out, { recursive: true });
 };
 
+/** What a project takes over at its beginning: the template of a rewrite, or the boilerplate of a goal. Without a `ref`, its default branch. */
+export type Source = { repo: string; ref?: string };
+
+const remotesOf = (dir: string): string[] => must('git', ['remote'], dir).split('\n').filter(Boolean);
+
 /**
- * Clones the boilerplate of a goal, if it isn't there yet. It isn't updated afterwards, so its gates see what the author saw.
- * Without a remote, nothing in it reaches GitHub.
+ * Clones the source, if it isn't there yet. It isn't updated afterwards, so its gates see what the author saw.
+ * Without a remote, nothing in it reaches GitHub. That is the last step, so a clone that still has one is not complete.
  */
-export const prepareTemplate = async (repo: string, dir: string, beforeClone: () => unknown): Promise<void> => {
-  if (!isClone(dir)) {
-    await beforeClone();
-    await clone(repo, dir);
-  }
-  // Also after an interruption right behind the clone. A fork's clone has two.
-  must('git', ['remote'], dir).split('\n').filter(Boolean).forEach((remote) => must('git', ['remote', 'remove', remote], dir));
+export const prepareTemplate = async ({ repo, ref }: Source, dir: string, beforeClone: () => unknown): Promise<void> => {
+  if (isClone(dir) && !remotesOf(dir).length) return;
+  await beforeClone();
+  await clone(repo, dir);
+  if (ref !== undefined) update(ref, dir);
   hideInstructions(dir);
+  // A fork's clone has two.
+  remotesOf(dir).forEach((remote) => must('git', ['remote', 'remove', remote], dir));
 };
 
 export const removeTemplate = (dir: string): void => [dir, partialOf(dir)].forEach((d) => rmSync(d, { recursive: true, force: true }));
