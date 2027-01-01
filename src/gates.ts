@@ -19,7 +19,7 @@ const SCRIPT_GATES = new Set(['deploy-guard', 'test-guard', 'leak-guard']);
 /** Script gates run outside any agent session, so leak-guard may read the sealed legacy checkout for its identifier hints. */
 const scriptGate = (gate: string, pr: Pr, config: Config, paths: Paths): GateResult => {
   exposeLegacy(paths, false);
-  // A goal's repository has any layout, and its changes may remove tests along with the behavior they test.
+  // A goal's changes may remove tests along with the behavior they test.
   const options = gate === 'test-guard' && config.workflow === 'goal' ? ['--report-deleted'] : [];
   const r = run('bash', [join(paths.gates, `${gate}.sh`), ...options, paths.target, `origin/${pr.baseRefName}`, paths.legacySealed], paths.target);
   const output = `${r.stdout}\n${r.stderr}`.trim().slice(-6000);
