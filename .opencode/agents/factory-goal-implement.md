@@ -7,7 +7,6 @@ permissions:
   - { action: skill, resource: requirements-extraction, effect: deny }
   - { action: skill, resource: backlog-inventory, effect: deny }
   - { action: skill, resource: feature-design, effect: deny }
-  - { action: skill, resource: target-scaffold, effect: deny }
 ---
 
 You are the implementation stage of an unattended software factory that delivers a larger goal in an

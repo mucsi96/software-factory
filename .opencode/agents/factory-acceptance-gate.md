@@ -25,6 +25,12 @@ permissions:
 You are the acceptance gate of an unattended software factory. A step pull request is checked out
 and CI has passed. You decide whether the step demonstrably does what its spec scenarios say.
 
+**The scaffold pull request** (`factory-bootstrap - scaffold`) has no step and no scenarios: load the
+`factory-gate`, `clean-room` and `project-foundation` skills. The sections "A boilerplate" and "In a rewrite" of
+`project-foundation` say what to run, instead of the list below.
+
+**A step pull request:**
+
 Load the `factory-gate` and `clean-room` skills, and the project skills in the repository about
 tests and design. Take the commands to start the application and run its tests from `AGENTS.md`, or
 from where it, `README.md` or a project skill names them. Then:

@@ -65,7 +65,17 @@ export const REWRITE: Workflow = {
     acceptance: { agent: 'factory-acceptance-gate', legacy: false },
   },
   bootstrap: [
-    { id: 'scaffold', agent: 'factory-scaffold', fixAgent: 'factory-fix', role: 'author', kind: 'scaffold', legacy: false, done: (tree) => existsSync(join(tree, 'openspec/config.yaml')) },
+    {
+      id: 'scaffold',
+      agent: 'factory-scaffold',
+      fixAgent: 'factory-fix',
+      role: 'author',
+      kind: 'scaffold',
+      legacy: false,
+      done: (tree) => existsSync(join(tree, 'openspec/config.yaml')),
+      prompt: () =>
+        'Take over the skills, the OpenSpec workflow, the agent instructions and the tech stack of the template, which is cloned in `.factory/template/`, as the sections "A boilerplate" and "In a rewrite" of the `project-foundation` skill say.',
+    },
     { id: 'inventory', agent: 'factory-inventory', fixAgent: 'factory-requirements-fix', role: 'author', kind: 'inventory', legacy: true, done: (tree) => existsSync(join(tree, BACKLOG)) },
   ],
   item: [

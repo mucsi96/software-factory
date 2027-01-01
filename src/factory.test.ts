@@ -234,6 +234,15 @@ test('holds: a manual pause first, then the first reached checkpoint that was no
   assert.deepEqual(readCheckpoints(p).resumed, { scaffold: 'x' });
 });
 
+test('the checkpoint after the scaffold says what was taken over from the template', () => {
+  const p = { checkpoints: join(mkdtempSync(join(tmpdir(), 'factory-hold-')), 'checkpoints.json') } as Paths;
+  const config = { id: 'recipe-box', workflow: 'rewrite', template: { repo: 'team/rules', ref: 'main' }, pauseAfter: ['scaffold'] } as Config;
+  assert.deepEqual(currentHold(config, p, { bootstrap: [{ id: 'scaffold', done: true }], items: [], current: null }), {
+    id: 'scaffold',
+    reason: 'Checkpoint after the scaffold: the skills, the agent instructions, openspec/config.yaml and the application taken over from team/rules are on the work branch. Adjust them there now.',
+  });
+});
+
 test("the checkpoint after the roadmap says that the stack can be changed only in the factory's new repository", () => {
   const p = { checkpoints: join(mkdtempSync(join(tmpdir(), 'factory-hold-')), 'checkpoints.json') } as Paths;
   const goal = { id: 'film-search', workflow: 'goal', pauseAfter: ['roadmap'] } as Config;

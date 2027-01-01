@@ -138,7 +138,7 @@ const fixPr = async (ctx: Ctx, pr: Pr, kind: PrKind, findings: string, failed: s
 };
 
 /**
- * Copies the gate scripts, templates and config into the target's `.factory/`, and generates
+ * Copies the gate scripts and config into the target's `.factory/`, and generates
  * the permissions in the project's directory, before every cycle, so edits made while the factory is
  * held take effect on resume without a restart (agents and skills in .opencode/ are read by every
  * new session anyway).
@@ -146,15 +146,6 @@ const fixPr = async (ctx: Ctx, pr: Pr, kind: PrKind, findings: string, failed: s
 const installFactoryFiles = (ctx: Ctx): void => {
   const { config, paths } = ctx;
   cpSync(paths.gates, join(paths.target, '.factory/gates'), { recursive: true });
-  // The templates describe the application a rewrite creates; a goal's repository has its own conventions.
-  if (config.workflow === 'rewrite') {
-    cpSync(join(paths.factory, 'templates'), join(paths.target, '.factory/templates'), { recursive: true });
-    const openspecConfig = join(paths.target, '.factory/templates/openspec-config.yaml');
-    writeFileSync(
-      openspecConfig,
-      readFileSync(openspecConfig, 'utf8').replaceAll('{{BRANCH}}', config.target.branch).replaceAll('{{PRODUCT}}', () => `${config.product.title}, ${config.product.summary}`),
-    );
-  }
   writeFileSync(join(paths.target, '.factory/factory.json'), `${JSON.stringify(config, null, 2)}\n`);
   installPermissions(config, paths);
 };

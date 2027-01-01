@@ -1,13 +1,15 @@
 ---
 name: project-foundation
-description: What a repository that the software factory sets up stands on - how the skills, the OpenSpec workflow, the agent instructions, the design system and the application of a boilerplate are taken over, and what an application that is set up without one needs. Use in the factory-goal-* sessions that write, fix or gate the pull request factory-bootstrap - boilerplate, or plan, implement, fix or gate the item `application`, and in no other session.
+description: What a repository that the software factory sets up stands on - how the skills, the OpenSpec workflow, the agent instructions, the design system and the application of a boilerplate, or of a rewrite's template, are taken over, and what an application that is set up without one needs. Use in the sessions that write, fix or gate the pull request factory-bootstrap - boilerplate or factory-bootstrap - scaffold, or plan, implement, fix or gate the item `application` of a goal, and in no other session.
 ---
 
 # Project foundation
 
 A repository that the factory sets up gets its first application, and the rules that every later session follows, in one of two ways: taken
 over from a boilerplate, or built by the item `application` of the roadmap. This skill says what has to be there afterwards, for the author,
-the fixes and the gates. Your task, and the `goal-delivery` skill, say what else applies.
+the fixes and the gates. Your task, and for a goal the `goal-delivery` skill, say what else applies.
+
+A rewrite takes over its template by the same rules: read [In a rewrite](#in-a-rewrite) first.
 
 ## What a repository needs
 
@@ -123,7 +125,7 @@ commit doesn't remove a secret from the history. `AGENTS.md` or `README.md` name
   `.claude/settings*.json`, hooks, agents and commands.
 - Secrets, tokens and private addresses, also inside a file that is taken over.
 - A skill with the name of one of the factory's own, which it would replace: `backlog-inventory`, `clean-room`, `factory-gate`,
-  `feature-design`, `goal-delivery`, `project-foundation`, `requirements-extraction`, `target-scaffold`.
+  `feature-design`, `goal-delivery`, `project-foundation`, `requirements-extraction`.
 
 ### Its pull request
 
@@ -164,3 +166,28 @@ And with an application:
 **The acceptance gate.** It has no scenarios or screenshots to check here. Run the commands in `AGENTS.md` as they are written: start, build, check and test. One that doesn't work, or an application that
 starts and doesn't show the project's name, is a blocker. Stop what you started. If the body says that no application was taken over, there is nothing to run: pass. The plan
 gate judges the reason.
+
+## In a rewrite
+
+This section applies only to the pull request `factory-bootstrap - scaffold`, with which a rewrite begins. The template in `.factory/template/` is its
+boilerplate, and its tech stack is always taken over too. So [A boilerplate](#a-boilerplate) applies with all its parts,
+[The application](#the-application) and what the gates check included, as if your task said both. Only this differs:
+
+- **The product** comes from `product` in `.factory/factory.json`, and from nowhere else. Where the rules above speak of the goal, use its `summary`; it names no
+  other stack. The application shows its `title`. Images, packages, hosts and everything else that is to be named after the new repository is named after its `name`.
+- **The application always comes along.** If the template has none, build none yourself: bring the rest, and say so in the body. The pull request then fails its
+  gate, because a rewrite needs an application to start from, and the owner has to choose another template.
+- **The branch is empty but for `LICENSE`**, which stays as it is. There is no first check to replace.
+- **The roadmap is the backlog**, which a later session writes. Nothing here refers to it.
+- **No OpenSpec configuration in the template:** write one with `schema: spec-driven` and the context, and nothing else.
+- **The factory leaves no trace.** `openspec/config.yaml`, `AGENTS.md` and the skills name neither the factory and its process nor the work branch, also not in place of
+  what they say about branches and merging. The repository has the template's own workflow when the rewrite is done.
+- **No wording of an old application.** `bash .factory/gates/leak-guard.sh . origin/<base>` passes too. A rule of the template that has such a term is
+  reworded with the same meaning, not dropped, and the body names it.
+
+**What its gates check** is the same too, with these blockers in addition for the plan gate:
+
+- there is no application, whatever the body says: a rewrite needs an application to start from;
+- `LICENSE` was changed;
+- the configuration, the instructions or a skill name the factory, its process or the work branch;
+- a rule was dropped because of a term that only had to be reworded. One that was reworded with the same meaning is not a finding.

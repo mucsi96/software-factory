@@ -62,18 +62,18 @@ is a gate pipeline that fails closed.
   branch (backlog, active OpenSpec change, whether it has its design and tasks yet, `tasks.md`
   checkboxes, open PRs). It is restartable at any point and needs no database of its own.
 - **One session, one step, one pull request.** Every stage is a new `opencode run --agent
-  <stage>` session with clean context. This is film-tracker's `openspec/config.yaml` lifecycle
-  (plan, then one checkbox per PR, then an archive PR) with two differences: the factory merges
-  instead of a human, and the plan is two PRs (requirements, then design and tasks) written by
-  sessions on either side of the firewall.
+  <stage>` session with clean context: first the plan, then one checkbox per PR, then an archive PR. The
+  plan is two PRs (requirements, then design and tasks) written by sessions on either side of the firewall.
+- **The template decides how.** The stack, the project skills, the agent instructions, the pipeline and the OpenSpec
+  workflow come from [the template](#the-template), and every session follows them. Only where they speak of waiting
+  for a person, branches, titles, who merges or which planning artifacts share a PR, the factory's process wins.
 - **Every step is a new, clean session.** Each stage, each implementation step, each gate and each
   fix is its own `opencode run` (no `--session`, `--continue` or `--fork`), so it starts with empty
   context and one prompt. A retry is a new session too. The only child sessions are subagents an
   agent starts itself. Before every session the orchestrator also resets the workspace: it fetches
   and hard-resets the checkout to the merged `rewrite` (or checks out the PR being gated or fixed)
   and removes untracked files. It also stops the checkout's test pod in case a killed session left
-  one running. Two things persist on purpose: gitignored build caches (`node_modules`,
-  `server/target`), and `.factory/out/`, which is how gate findings and screenshots reach the next
+  one running. Two things persist on purpose: gitignored build caches (such as `node_modules`), and `.factory/out/`, which is how gate findings and screenshots reach the next
   session. The verdict file is deleted before every gate.
 - **Independent gates.** Gates run cheapest first and stop at the first failure.
   - Deterministic: CI must be green; every review comment is answered (below); nothing can deploy (every job that deploys, or
@@ -206,7 +206,7 @@ size for missing content and broken layouts.
 ## Setup (once)
 
 Requirements: Node 24+, `opencode` (logged in to your model provider), `openspec` 2.5+, `gh` (logged
-in), `podman`, `git`, plus the target stack's toolchains (Rust, Node) for the agents to build and test with.
+in), `git`, plus what the target's stack needs to build and test, such as its toolchains and `podman`, for the agents.
 
 ```bash
 git clone https://github.com/mucsi96/software-factory && cd software-factory
@@ -218,7 +218,7 @@ npm install            # only TypeScript, for `npm run typecheck`
 #    (see "Several projects" below). For a rewrite, the product's name, title and summary are all the
 #    blind scaffold knows about the product.
 
-# 3. For a rewrite, protect its work branch: PRs only, the new Pipeline check required (it exists after the
+# 3. For a rewrite, protect its work branch: PRs only, the checks of its pipeline required (they exist after the
 #    scaffold PR), no force pushes. No required approvals: the factory merges with your gh identity.
 ```
 
@@ -241,6 +241,23 @@ The dashboard writes this file when you add or edit a project (see below). All s
 `factory.json` but `maxParallelSessions` and `minFreeDiskGb`, which all projects share, are defaults: to change one for the project only, add it to `project.json` (for example
 `"budget": { "maxFixAttempts": 5 }`; objects are merged by key, lists are replaced).
 
+### The template
+
+A rewrite begins with the pull request `factory-bootstrap - scaffold`. It takes over the template by the same rules by which a new repository takes
+over [a boilerplate](#a-boilerplate): the project skills, the OpenSpec workflow, the agent instructions, the design system, and the smallest application
+that starts, on the template's stack, whatever that is, with its tests and pipeline. What stays behind is the same too, and deployment is switched off in the same way. Only this differs:
+
+- the name, the title and the description of the product come from `product` in `project.json`;
+- the template must have an application that starts. Without one, the pull request fails its gates, because a rewrite needs an application to start from;
+- the repository's own `LICENSE` stays;
+- nothing may have the wording of an old application (`leak-guard`, above). A rule of the template that does is reworded.
+
+`openspec/config.yaml` is the template's, with its rules, guidance and lifecycle; only the description of the product is new. So a rule you add to the template holds in
+the next rewrite, without a change in the factory, and when the rewrite is done, the repository has your usual workflow. What was taken over once isn't updated later.
+
+Its gates are CI, the OpenSpec validation, `deploy-guard`, `leak-guard`, an agent that compares it with the template, one that starts, builds, checks and tests the
+application with the commands in `AGENTS.md`, and the review comments. None of them sees the old application.
+
 ### Several projects
 
 The factory works on all projects in `work/projects/` at the same time, each in its own loop with its own
@@ -250,7 +267,7 @@ request at a time. While one project waits for CI, another one's agent works.
 To add one, press **Add project** on the [dashboard](#dashboard) and choose its workflow:
 
 - **Rewrite** rebuilds the repository's application, as described above. It needs the repository, the product's
-  name, title and summary, and the template repository. What you leave empty is filled in:
+  name, title and summary, and the [template](#the-template) repository. What you leave empty is filled in:
   the default branches of the repository and the template. It works on the branch `rewrite`.
 - **Goal** delivers a larger goal in an existing repository, or in [a new one](#a-new-repository) that the factory creates. It
   needs the repository and the goal; see [Goal projects](#goal-projects). It works on the branch `factory/<id>`.
@@ -557,8 +574,8 @@ The factory is meant to run unattended, but you can steer it at any time.
 
 - **Checkpoints.** `pauseAfter` in `factory.json` lists per workflow where the factory stops and waits for you
   (in a `project.json` it is just the list):
-  `scaffold` (default: the walking skeleton, project skills, `AGENTS.md` and `openspec/config.yaml`
-  are merged; adjust them, for example add the database schema to a skill, before any feature is
+  `scaffold` (default: what was taken over from [the template](#the-template) is merged: the application, project skills,
+  `AGENTS.md` and `openspec/config.yaml`; adjust them, for example add the database schema to a skill, before any feature is
   built), `inventory` (the backlog is merged), for a goal `boilerplate` (what a [boilerplate](#a-boilerplate) gave the new repository is merged: skills, instructions, OpenSpec workflow and, if there is one, the application) and
   `roadmap` (default), or a backlog item ID such as `F01` (that item is
   archived: a good moment to review the first real feature). The process keeps running while held.
@@ -575,7 +592,7 @@ While a project is held (or the factory is stopped), you can change:
 | --- | --- | --- |
 | Project skills, `AGENTS.md`, `openspec/config.yaml`, specs, the backlog (reorder, edit, skip with `[-]`) | the `rewrite` branch: push, or merge your own PR | the next session |
 | The factory's agents and skills | `.opencode/agents/`, `.opencode/skills/` | the next session |
-| Gate scripts, leak terms, firewall permissions, workflow template | `gates/`, `templates/` | the next cycle |
+| Gate scripts, leak terms, firewall permissions | `gates/`, `templates/` | the next cycle |
 | The project's texts (a goal too), models and checkpoints | **Edit project…** on the dashboard, or `work/projects/<id>/project.json` | the next cycle |
 | `factory.json` | here | the next `run` (restart it) |
 
@@ -815,12 +832,13 @@ gates/*.sh, gates/leak-terms.txt  deterministic gates
 .opencode/agents/factory-*.md the stages, the fixes and the agent gates; factory-goal-*.md are those of goal projects;
                               factory-project-id.md names a new project
 .opencode/skills/             legacy-aware: requirements-extraction, backlog-inventory
-                              legacy-blind: clean-room, feature-design, target-scaffold
+                              legacy-blind: clean-room, feature-design
                               both: factory-gate
-                              goal projects: goal-delivery (and factory-gate); project-foundation for a boilerplate
-                              and the item application
+                              goal projects: goal-delivery (and factory-gate)
+                              what a repository starts from: project-foundation, for a rewrite's template, a
+                              goal's boilerplate and the item application
 openspec/, .agents/skills/    OpenSpec for changes to the factory itself (see below)
-templates/openspec-config.yaml the target's OpenSpec workflow (film-tracker's, factory-merged)
+templates/openspec-config.yaml no longer used; only a factory started before still reads it
 templates/firewall.opencode.jsonc  firewall permissions, part of a rewrite's work/projects/<id>/opencode.jsonc
 docs/cutover.md               final verification and cutover (by hand)
 ```
@@ -831,9 +849,8 @@ clones. A clone you delete while the factory is paused or stopped is created aga
 from the state on GitHub. Because that directory is under this repository, OpenCode picks up the factory's agents, skills and permissions from
 `.opencode/` without copying them into the target. Inside the target, `.factory/` (git-excluded)
 holds the read-only template checkout (and the legacy checkout during legacy-aware sessions), the
-gate scripts, the config and the gates' output. The stack skills the agents follow (Rust, Axum, Diesel, React, shadcn, Playwright,
-delivery, architecture, testing) are film-tracker's. The scaffold stage installs them on `rewrite`
-exactly as film-tracker pins them.
+gate scripts, the config and the gates' output. The project skills the agents follow are those in the target's own
+repository: a rewrite's come from [its template](#the-template), a goal's were there or come from [a boilerplate](#a-boilerplate).
 
 ## Changing the factory with OpenSpec
 

@@ -43,7 +43,7 @@ const reached = (progress: Progress, id: string): boolean => {
 
 const describeCheckpoint = (id: string, config: Config): string =>
   id === 'scaffold'
-    ? 'Checkpoint after the scaffold: the project skills, AGENTS.md and openspec/config.yaml are on the migration branch. Adjust them (and the factory instructions) now.'
+    ? `Checkpoint after the scaffold: the skills, the agent instructions, openspec/config.yaml and the application${config.workflow === 'rewrite' ? ` taken over from ${config.template.repo}` : ''} are on the work branch. Adjust them there now.`
     : id === 'inventory'
       ? 'Checkpoint after the inventory: the backlog (openspec/backlog.md) is on the migration branch.'
       : id === 'boilerplate'

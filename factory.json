@@ -42,9 +42,11 @@
     "rewrite": {
       "scaffold": [
         "ci",
+        "openspec-validate",
         "deploy-guard",
         "leak-guard",
-        "review",
+        "plan",
+        "acceptance",
         "comments"
       ],
       "inventory": [

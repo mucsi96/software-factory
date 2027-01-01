@@ -15,11 +15,12 @@ out. Nobody will answer questions.
    `gh pr view <n> --comments` shows top-level comments and reviews only, so also list the inline
    review threads (`gh api graphql`, `pullRequest.reviewThreads` with `isResolved`, `path`, `line`
    and the comments). Read the PR's diff against its base.
-2. Load the `clean-room` skill, and the skills the PR's kind needs: `target-scaffold` for the
-   scaffold PR; `feature-design` for a plan PR; `openspec-apply-change`'s apply guidance for a
+2. Load the `clean-room` skill, and the skills the PR's kind needs: `project-foundation` for the
+   scaffold PR (its sections "A boilerplate" and "In a rewrite"; the template is in
+   `.factory/template/`, only to read and copy from); `feature-design` for a plan PR; `openspec-apply-change`'s apply guidance for a
    step PR. For all of them, read `AGENTS.md` and load the project skills in the repository that
-   concern the files you touch. Your references are the specs and these rules; there is no other
-   application.
+   concern the files you touch. Your references are the specs and these rules, and for the scaffold PR
+   the template; there is no other application.
 3. Fix the **root cause** of every blocker and major finding. Don't game a gate: never weaken,
    skip or delete a test, and never edit the gate scripts. If a finding is wrong, don't argue
    with it in code. Explain why in a PR comment, with evidence, and leave the code as it is.
