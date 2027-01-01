@@ -193,7 +193,10 @@ export const loadProject = (factory: Factory, id: string): { config: Config; pat
   const file = projectFile(factory, id);
   const project = readProject(factory, id) as Project;
   assertValid(id, project, file);
-  return { config: { ...(merge(defaultsOf(factory, project.workflow), project) as Omit<Config, 'id'>), id } as Config, paths: projectPaths(factory, id) };
+  const defaults = defaultsOf(factory, project.workflow);
+  const created = project.workflow === 'goal' && project.newRepository === true;
+  const gates = created ? { ...defaults.gates, ...factory.defaults.gates.newRepository } : defaults.gates;
+  return { config: { ...(merge({ ...defaults, gates }, project) as Omit<Config, 'id'>), id } as Config, paths: projectPaths(factory, id) };
 };
 
 /** Writes project.json in one step, so a reader never sees half of it. */

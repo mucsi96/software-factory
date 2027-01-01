@@ -336,6 +336,11 @@ The first step of that item delivers in one pull request:
 
 The gates check that the pipeline really built and tested the application, and that the commands work. **No deployment is set up**, and nothing is published.
 
+Every implementation step in a repository that the factory created, this one and all later ones, has the gate `deploy-guard` right after `ci`. It fails if a job can deploy or
+publish while the repository variable `DEPLOY_ENABLED` isn't `true`, and also if you have set that variable already. So set it only when the project is done. If you
+add items to a finished project that deploys, its next step fails this gate until you unset the variable: `gh variable delete DEPLOY_ENABLED --repo <owner/name>`. To go on
+while it deploys, give the project its own list for steps in `project.json` (`gates.step`), without `deploy-guard`: such a list counts as it is.
+
 The roadmap names the **stack** in one line above its items, for example
 `Stack: TypeScript on Node 24 with SQLite and Playwright, because the search needs one small server and Node is installed here.`
 
@@ -383,7 +388,7 @@ the pull request says so. If the boilerplate has no test, one is added that look
 **Deployment is switched off.** Jobs that deploy or publish come along, but run only while the repository variable `DEPLOY_ENABLED` is `true`, which the factory
 never sets. Their images, packages and hosts are named after the new repository or are variables, so they can't reach the boilerplate's. To switch
 deployment on when the project is done, set the variables and secrets that `AGENTS.md` lists, then `gh variable set DEPLOY_ENABLED --body true --repo <owner/name>`. While it is
-`true`, the pull request that takes over a boilerplate fails its gates. The later ones aren't checked for it.
+`true`, the pull request that takes over a boilerplate fails its gates, and so does [every later step](#a-new-repository).
 
 The gate `deploy-guard` checks every job by itself. A job with a command or an action that it knows to deploy or publish must have `vars.DEPLOY_ENABLED == 'true'` in its `if`, or in the `if` of each step
 that does so, without an `||` outside brackets that lets it run anyway. The finding names the file, the job and the lines. A workflow that it can't read, such as one with a job written in a single line, fails too.
@@ -464,7 +469,7 @@ edit that on the work branch.
 
 - **CI on pull requests to the work branch.** A workflow limited to `main` (`pull_request: branches: [main]`) doesn't run there, and
   a pull request without checks fails its `ci` gate. If the repository has no CI, override the gate lists (`gates`) in `project.json`.
-- **No deployment from the work branch or from pull requests.** Goal projects have no `deploy-guard` gate, except for the pull request that takes over a [boilerplate](#a-boilerplate).
+- **No deployment from the work branch or from pull requests.** In a repository that existed before, no `deploy-guard` gate checks this. In [a new one](#a-new-repository) it checks every step, and the pull request that takes over a [boilerplate](#a-boilerplate).
 - **Merge commits allowed**, and no required approvals on the work branch: the factory merges with your GitHub login.
 - **Issues turned on**, because the factory opens one when it is blocked.
 - **Tests that can run twice on this machine.** Fixed ports, or fixed names of containers and databases, collide with

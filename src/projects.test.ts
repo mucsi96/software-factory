@@ -108,6 +108,23 @@ test('a project gets the shared defaults, and overrides them key by key', () => 
   assert.deepEqual(projectIds(factory), ['film-search', 'plain']);
 });
 
+test('the steps of a goal are checked for deployment only in a repository that the factory created, unless the project has its own list', () => {
+  const { factory } = factoryIn();
+  factory.defaults.gates = loadFactory(join(import.meta.dirname, '../factory.json')).defaults.gates;
+  const gatesOf = (project: Project) => {
+    saveProject(factory, 'film-search', project);
+    return loadProject(factory, 'film-search').config.gates;
+  };
+  const existing = gatesOf(goal);
+  assert.equal(existing.step?.includes('deploy-guard'), false);
+
+  const fresh = { ...goal, newRepository: true } as Project;
+  assert.deepEqual(gatesOf(fresh), { ...existing, step: ['ci', 'deploy-guard', ...(existing.step ?? []).slice(1)] });
+  // Its own list counts as it is; one for another kind leaves the steps guarded.
+  assert.deepEqual(gatesOf({ ...fresh, gates: { step: ['ci', 'review'] } }), { ...existing, step: ['ci', 'review'] });
+  assert.equal(gatesOf({ ...fresh, gates: { plan: ['ci'] } }).step?.[1], 'deploy-guard');
+});
+
 test('a schedule of an earlier version has no effect, whatever it contains', () => {
   const night = { windowStart: '22:00', windowEnd: '07:00' };
   const { factory } = factoryIn({ ...former, schedule: night });
