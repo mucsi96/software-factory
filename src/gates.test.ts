@@ -116,7 +116,7 @@ test('deploy-guard passes a deploy job that waits for DEPLOY_ENABLED, and fails 
   assert.deepEqual([off.code, off.stdout], [0, 'PASS: no workflow can deploy while DEPLOY_ENABLED is unset.\n']);
   const on = deployGuard(deployJob("    if: github.ref == 'refs/heads/main'\n"));
   assert.equal(on.code, 1);
-  assert.match(on.stdout, /^FAIL: \.github\/workflows\/pipeline\.yml can deploy/);
+  assert.match(on.stdout, /^FAIL: \.github\/workflows\/pipeline\.yml: the job `deploy` can deploy or publish .*\n +line 6: run: kubectl apply -f app\.yml\n$/);
 });
 
 test('deploy-guard fails while DEPLOY_ENABLED is true, and says what to do in any project', () => {
@@ -125,4 +125,90 @@ test('deploy-guard fails while DEPLOY_ENABLED is true, and says what to do in an
   assert.match(r.stdout, /^FAIL: DEPLOY_ENABLED is true on o\/film-search\./);
   assert.match(r.stdout, /unset the variable .* or stop the factory/);
   assert.doesNotMatch(r.stdout, /migration|cutover/);
+});
+
+/** A workflow with these jobs: the lines of each, below its name. */
+const workflow = (jobs: Record<string, string[]>): string =>
+  ['on: [push, pull_request]', 'jobs:', ...Object.entries(jobs).flatMap(([name, lines]) => [`  ${name}:`, ...lines.map((line) => `    ${line}`)]), ''].join('\n');
+
+/** The jobs that deploy-guard names. */
+const failing = (jobs: Record<string, string[]>): string[] => {
+  const r = deployGuard(workflow(jobs));
+  const names = [...r.stdout.matchAll(/^FAIL: \.github\/workflows\/pipeline\.yml: the job `(.+?)`/gm)].map((m) => m[1] ?? '');
+  assert.equal(r.code, names.length ? 1 : 0, r.stdout + r.stderr);
+  return names;
+};
+
+const CONDITION = "vars.DEPLOY_ENABLED == 'true'";
+
+test('deploy-guard checks every job, and names only the one that is not switched off', () => {
+  const publish = [`if: ${CONDITION}`, 'steps:', '  - run: docker push ghcr.io/o/film-search'];
+  const deploy = ['steps:', '  - run: kubectl apply -f app.yml'];
+  assert.deepEqual(failing({ publish, deploy }), ['deploy']);
+  assert.deepEqual(failing({ deploy, publish }), ['deploy']);
+});
+
+test('deploy-guard knows commands and actions that publish', () => {
+  const steps = [
+    'run: docker push ghcr.io/o/film-search', 'run: podman push film-search', 'run: docker compose push', 'run: docker buildx build --push .',
+    'run: npm publish', 'run: pnpm -r publish', 'run: npm --prefix client publish --access public', 'run: yarn npm publish', 'run: cargo publish', 'run: twine upload dist/*',
+    'run: gh release create v1', 'run: gh release upload v1 app.zip', 'uses: softprops/action-gh-release@v3', 'uses: actions/create-release@v1', 'uses: ncipollo/release-action@v1',
+    'with: { push: true }',
+  ];
+  steps.forEach((step) => assert.deepEqual(failing({ release: ['steps:', `  - ${step}`] }), ['release'], step));
+  ['true', "${{ github.event_name != 'pull_request' }}"].forEach((push) =>
+    assert.deepEqual(failing({ image: ['steps:', '  - uses: docker/build-push-action@v7', '    with:', `      push: ${push}`] }), ['image'], push));
+  assert.deepEqual(failing({ release: ['steps:', '  - run: |', '      npm run build', '      npm publish'] }), ['release']);
+});
+
+test('deploy-guard passes jobs that only build, test or log in', () => {
+  const build = ['steps:', '  - uses: docker/login-action@v4', '  - uses: docker/build-push-action@v7', '    with:', '      push: false', '      load: true', '  - run: docker build -t app .'];
+  assert.deepEqual(failing({ build, push: ['steps:', '  - run: npm run publish-check'] }), []);
+});
+
+test('deploy-guard accepts the condition on the steps that publish, if each has it', () => {
+  const push = (...condition: string[]): string[] => ['  - name: Push', '    run: docker push app', ...condition.map((c) => `    if: ${c}`)];
+  const build = (...steps: string[][]): string[] => ['steps:', '  - run: npm test', ...steps.flat(), 'timeout-minutes: 5'];
+  assert.deepEqual(failing({ build: build(push(CONDITION)) }), []);
+  assert.deepEqual(failing({ build: build(push(CONDITION), push(CONDITION)) }), []);
+  assert.deepEqual(failing({ build: build(push(CONDITION), push()) }), ['build']);
+  assert.deepEqual(failing({ build: build(['  - run: npm run lint', `    if: ${CONDITION}`], push()) }), ['build']);
+  // YAML also allows the steps at the indentation of `steps:`.
+  assert.deepEqual(failing({ build: ['steps:', `- if: ${CONDITION}`, '  run: docker push app', '- run: npm test'] }), []);
+});
+
+test('deploy-guard ignores comments', () => {
+  const deploy = [`# if: ${CONDITION}`, `if: github.ref == 'refs/heads/main' # ${CONDITION}`, 'steps:', `  - run: kubectl apply -f app.yml # ${CONDITION}`];
+  assert.deepEqual(failing({ deploy }), ['deploy']);
+  assert.deepEqual(failing({ test: ['steps:', '  - run: npm test # never docker push', '  # kubectl apply -f app.yml'] }), []);
+  assert.deepEqual(failing({ release: ['steps:', '  - run: echo "film # 1" && npm publish'] }), ['release']);
+});
+
+test('deploy-guard accepts only a condition that nothing gets around', () => {
+  const main = "github.ref == 'refs/heads/main'";
+  const passes = (...condition: string[]): boolean => failing({ deploy: [...condition, 'steps:', '  - run: kubectl apply -f app.yml'] }).length === 0;
+  const waiting = [
+    `if: ${main} && ${CONDITION}`, `if: ${CONDITION} && (${main} || github.event_name == 'release')`, `if: (${CONDITION} && ${main}) && success()`,
+    `if: \${{ ${CONDITION} }}`, `if: "${CONDITION}"`, "if: 'vars.DEPLOY_ENABLED == ''true'''", `if: ${CONDITION} && github.actor != 'a||b'`,
+  ];
+  waiting.forEach((condition) => assert.ok(passes(condition), condition));
+  assert.ok(passes('if: >-', `  ${CONDITION} &&`, `  ${main}`));
+  assert.ok(passes('if: |', `  ${CONDITION}`));
+  const open = [
+    `if: ${CONDITION} || ${main}`, `if: ${main} && success() || ${CONDITION}`, `if: (${CONDITION} || ${main})`, `if: ${main} && (${CONDITION} || success())`,
+    `if: "!(${CONDITION})"`, "if: vars.DEPLOY_ENABLED != 'true'", `if: \${{ ${CONDITION} }} && ${main}`, `env: { A: "${CONDITION}" }`,
+  ];
+  open.forEach((condition) => assert.ok(!passes(condition), condition));
+  assert.ok(!passes('if: |', `  \${{ ${CONDITION} }}`), 'the line end makes it a text, which is always true');
+  assert.ok(!passes('if: >-', `  ${CONDITION}`, `  || ${main}`));
+});
+
+test('deploy-guard fails on what it cannot read', () => {
+  const unreadable = ['', 'on: push\n', 'on: push\njobs: { deploy: { steps: [] } }\n', 'on: push\njobs:\n  deploy: { steps: [{ run: make ship }] }\n'];
+  unreadable.forEach((text) => {
+    const r = deployGuard(text);
+    assert.equal(r.code, 1, text);
+    assert.match(r.stdout, /^FAIL: \.github\/workflows\/pipeline\.yml: .* can't be read\./, text);
+  });
+  assert.deepEqual(failing({ ship: [`if: ${CONDITION}`, 'steps:', '  - &ship', '    run: npm publish'], again: ['steps:', '  - *ship'] }), ['again']);
 });
