@@ -137,8 +137,8 @@ export const reset = (config: Config, paths: Paths, confirm: string): string => 
     renameSync(p, join(archive, name));
   });
   mkdirSync(paths.out, { recursive: true });
-  // So that it is taken over again from the boilerplate's newest state.
-  if (config.workflow === 'goal') removeTemplate(paths.template);
+  // So that the template or boilerplate is taken over again from its newest state.
+  removeTemplate(paths.template);
 
   // Its repository stays, and without this the project would take it for somebody else's.
   saveState(paths.state, { fixAttempts: {}, blocked: null, repository: loadState(paths.state).repository });

@@ -36,7 +36,7 @@ const former = {
   template: { repo: 'o/film-tracker', ref: 'main' },
 };
 
-const repos = { target: former.target.repo, legacy: former.legacy, template: former.template };
+const repos = { target: former.target.repo, legacy: former.legacy };
 
 const rewrite: Project = { workflow: 'rewrite', ...former };
 const goal: Project = { workflow: 'goal', target: { repo: 'o/film-tracker', branch: 'factory/film-search' }, goal: 'Search films.', baseBranch: 'main' };
@@ -528,7 +528,12 @@ test("a paused project's deleted clone comes back after the resume; the owner's 
   cli('once');
   assert.equal(readJournal(paths, 2)[0].checkpoint, 'scaffold');
   assert.equal(hasClones(paths, repos), true);
-  assert.equal(clones(), 3);
+  // Its scaffold is merged, so the template isn't needed, and the clone that an earlier version kept goes.
+  assert.equal(clones(), 2);
+  assert.equal(existsSync(paths.template), false);
+  git(factory.dir, 'clone', '-q', join(hub, 'o/film-tracker.git'), paths.template);
+  cli('once');
+  assert.deepEqual([existsSync(paths.template), clones()], [false, 2]);
   // The sessions get the gates and the settings, and no OpenSpec configuration of the factory.
   assert.deepEqual(['gates', 'factory.json', 'templates'].map((name) => existsSync(join(paths.target, '.factory', name))), [true, true, false]);
   writeFileSync(join(paths.legacySealed, 'BACKLOG-SOURCES.md'), '# map');
@@ -541,9 +546,8 @@ test("a paused project's deleted clone comes back after the resume; the owner's 
   cli('once');
   assert.equal(git(paths.target, 'rev-parse', 'HEAD'), git(join(hub, 'o/learn-language.git'), 'rev-parse', 'rewrite'));
   assert.equal(git(paths.target, 'status', '--porcelain'), '');
-  assert.equal(readFileSync(join(paths.template, 'README.md'), 'utf8'), 'stack');
   assert.equal(readFileSync(join(paths.legacySealed, 'BACKLOG-SOURCES.md'), 'utf8'), '# map');
-  assert.equal(clones(), 5, 'only the target and the template inside it were missing');
+  assert.equal(clones(), 3, 'only the target was missing');
   // Held at its checkpoint again, so starting over is possible again.
   assert.deepEqual(readJournal(paths, 2).map((e) => e.event), ['held', 'run-finished']);
 
@@ -593,14 +597,14 @@ test('cloning does not hold up the process, and replaces what an interruption or
   await here(() => prepareWorkspace(paths, repos, (repo) => cloned.push(repo)));
   clearInterval(timer);
   assert.ok(ticks.count > 0, 'timers ran while cloning');
-  assert.deepEqual(cloned, ['o/learn-language', 'o/learn-language', 'o/film-tracker']);
+  assert.deepEqual(cloned, ['o/learn-language', 'o/learn-language']);
   assert.equal(hasClones(paths, repos), true);
   assert.equal(existsSync(`${paths.target}.partial`), false);
   assert.equal(readFileSync(join(paths.legacySealed, 'README.md'), 'utf8'), 'old app');
   assert.equal(readFileSync(join(paths.legacySealed, 'BACKLOG-SOURCES.md'), 'utf8'), '# map');
 
   await here(() => prepareWorkspace(paths, repos, (repo) => cloned.push(repo)));
-  assert.equal(cloned.length, 3, 'complete clones are only brought up to date');
+  assert.equal(cloned.length, 2, 'complete clones are only brought up to date');
 });
 
 const agentRun = (item: string, apiCost: number, at: string, utilization: number) =>

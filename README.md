@@ -255,6 +255,10 @@ that starts, on the template's stack, whatever that is, with its tests and pipel
 `openspec/config.yaml` is the template's, with its rules, guidance and lifecycle; only the description of the product is new. So a rule you add to the template holds in
 the next rewrite, without a change in the factory, and when the rewrite is done, the repository has your usual workflow. What was taken over once isn't updated later.
 
+The template itself is only read. The factory clones its branch for this pull request, without a connection to GitHub, and deletes the clone once it is merged. The author, the gates and the fixes
+see the same state, and later changes to the template, or its deletion, don't matter to the rewrite. To take over its newest state, [start over](#starting-over). If it can't be cloned, the project is
+shown as paused with the reason, and the factory tries again every `blockedPollMinutes` (5).
+
 Its gates are CI, the OpenSpec validation, `deploy-guard`, `leak-guard`, an agent that compares it with the template, one that starts, builds, checks and tests the
 application with the commands in `AGENTS.md`, and the review comments. None of them sees the old application.
 
@@ -617,7 +621,8 @@ branch name (`rewrite`) to confirm:
 - moves the journal, the cost ledger, the running time, the session logs, the gates' output and
   the inventory's private map to `work/projects/<id>/archive/<timestamp>/`, so cost and running
   time start at zero (nothing local is deleted);
-- clears the factory state and the checkpoints, and cleans the local checkout.
+- clears the factory state and the checkpoints, and cleans the local checkout. The first stage then takes over the newest
+  state of [the template](#the-template).
 
 It refuses while an agent session runs: pause first and wait until the factory is held, or stop
 it. In a running factory, the project stays paused after the reset; resume it to begin. Stopped, the next `run`
@@ -848,7 +853,7 @@ At run time the orchestrator clones the repository into `work/projects/<id>/fact
 clones. A clone you delete while the factory is paused or stopped is created again when it continues,
 from the state on GitHub. Because that directory is under this repository, OpenCode picks up the factory's agents, skills and permissions from
 `.opencode/` without copying them into the target. Inside the target, `.factory/` (git-excluded)
-holds the read-only template checkout (and the legacy checkout during legacy-aware sessions), the
+holds the clone of the template or boilerplate until it is taken over, the legacy checkout during legacy-aware sessions, the
 gate scripts, the config and the gates' output. The project skills the agents follow are those in the target's own
 repository: a rewrite's come from [its template](#the-template), a goal's were there or come from [a boilerplate](#a-boilerplate).
 

@@ -113,7 +113,7 @@ export type Paths = {
   legacy: string;
   /** Where the legacy checkout is kept while legacy-blind sessions run (outside the target). */
   legacySealed: string;
-  /** The clone of a rewrite's template, or of a goal's boilerplate until that is taken over. */
+  /** The clone of a rewrite's template or a goal's boilerplate, until it is taken over. */
   template: string;
   out: string;
   logs: string;
