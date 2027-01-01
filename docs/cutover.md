@@ -66,6 +66,6 @@ wrote; restore the backup from step 3.2 only if data was damaged. With a new sch
 
 ## 5. After cutover
 
-Delete the `rewrite` branch. On `main`, switch `openspec/config.yaml`'s lifecycle back to
-human-merged PRs (film-tracker's config) for normal development, and keep or drop
-`openspec/backlog.md` as your roadmap.
+Delete the `rewrite` branch, and keep or drop `openspec/backlog.md` as your roadmap. `openspec/config.yaml`
+already has the workflow of the template, with pull requests that people merge. Only if an earlier version of
+the factory wrote it, its lifecycle still names the `rewrite` branch and the factory: replace it with the template's.

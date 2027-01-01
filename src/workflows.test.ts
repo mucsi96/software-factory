@@ -48,7 +48,8 @@ const states = {
     next: {
       stage: 'scaffold', agent: 'factory-scaffold', role: 'author', legacy: false, kind: 'scaffold',
       event: { name: 'bootstrap', data: { stage: 'scaffold' } }, title: 'factory bootstrap scaffold', meta: { stage: 'bootstrap:scaffold', item: 'bootstrap', pr },
-      prompt: 'Run the bootstrap stage `scaffold`. Open the pull request titled `factory-bootstrap - scaffold`, then stop.', pr: 'factory-bootstrap - scaffold', key: 'scaffold',
+      prompt:
+        'Run the bootstrap stage `scaffold`. Take over the skills, the OpenSpec workflow, the agent instructions and the tech stack of the template, which is cloned in `.factory/template/`, as the sections "A boilerplate" and "In a rewrite" of the `project-foundation` skill say. Open the pull request titled `factory-bootstrap - scaffold`, then stop.', pr: 'factory-bootstrap - scaffold', key: 'scaffold',
     },
   },
   'the scaffold merged': {

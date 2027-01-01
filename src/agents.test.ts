@@ -60,6 +60,8 @@ test('factory.json has gates for every kind of pull request of a workflow, all o
     });
     pauseAfter.forEach((id) => assert.ok(workflow.bootstrap.some((s) => s.id === id), id));
   });
+  // What a rewrite takes over is checked like a boilerplate, and for wording of the old application.
+  assert.deepEqual(defaultsOf(factory, 'rewrite').gates.scaffold, ['ci', 'openspec-validate', 'deploy-guard', 'leak-guard', 'plan', 'acceptance', 'comments']);
   const { gates } = defaultsOf(factory, 'goal');
   [gates.roadmap, gates.plan].forEach((list) => assert.ok(list?.includes('plan')));
   ['test-guard', 'review', 'acceptance'].forEach((gate) => assert.ok(gates.step?.includes(gate), gate));
@@ -96,7 +98,7 @@ test("goal agents work with the goal-delivery skill, and never with a rewrite's"
     .filter((file) => file.startsWith('factory-goal-'))
     .forEach((file) => {
       const denied = deniedTo(file.replace(/\.md$/, ''));
-      ['clean-room', 'requirements-extraction', 'backlog-inventory', 'feature-design', 'target-scaffold'].forEach((skill) => assert.equal(denied('skill', skill), true, `${file} ${skill}`));
+      ['clean-room', 'requirements-extraction', 'backlog-inventory', 'feature-design'].forEach((skill) => assert.equal(denied('skill', skill), true, `${file} ${skill}`));
       assert.equal(denied('skill', 'goal-delivery'), false);
       assert.match(readFileSync(join(ROOT, '.opencode/agents', file), 'utf8'), /`goal-delivery`/);
     });
@@ -320,6 +322,53 @@ test('the rules for a boilerplate and for what a repository needs are only in pr
   });
   // The roadmap and the archive set nothing up.
   ['roadmap', 'archive'].forEach((name) => assert.equal(loads(`factory-goal-${name}`), false, name));
+});
+
+const inRewrite = (): string => skillSection('In a rewrite', 'project-foundation').part('');
+
+test('a rewrite takes over its template by the rules for a boilerplate, and its section has only what differs', () => {
+  const { text } = skillSection('In a rewrite', 'project-foundation');
+  assert.doesNotMatch(text, /^(###|\|)/m);
+  const rules = inRewrite();
+  assert.match(rules, /applies only to the pull request `factory-bootstrap - scaffold`/);
+  assert.match(rules, /its tech stack is always taken over too\. So \[A boilerplate\]\(#a-boilerplate\) applies with all its parts, \[The application\]\(#the-application\) and what the gates check included, as if your task said both\. Only this differs:/);
+  assert.match(rules, /\*\*The product\*\* comes from `product` in `\.factory\/factory\.json`.*?speak of the goal, use its `summary`; it names no other stack\. The application shows its `title`\./);
+  assert.match(rules, /\*\*The branch is empty but for `LICENSE`\*\*, which stays as it is/);
+  assert.match(rules, /\*\*The roadmap is the backlog\*\*/);
+  assert.match(rules, /`bash \.factory\/gates\/leak-guard\.sh \. origin\/<base>` passes too\. A rule of the template that has such a term is reworded with the same meaning, not dropped/);
+  ['factory-scaffold', 'factory-goal-boilerplate'].forEach((agent) => assert.match(readFileSync(agentFile(agent), 'utf8'), /Load and follow the [^.]*`project-foundation`/, agent));
+});
+
+test("a rewrite gets its template's OpenSpec workflow, without the factory's process", () => {
+  assert.match(boilerplatePart('What is taken over'), /\| `openspec\/config\.yaml`.*? \| Rules, guidance, lifecycle and all other settings stay\. Only the context is written anew/);
+  const rules = inRewrite();
+  assert.match(rules, /\*\*No OpenSpec configuration in the template:\*\* write one with `schema: spec-driven` and the context/);
+  assert.match(rules, /`openspec\/config\.yaml`, `AGENTS\.md` and the skills name neither the factory and its process nor the work branch/);
+  assert.match(rules, /blockers in addition for the plan gate: .*- the configuration, the instructions or a skill name the factory, its process or the work branch;/);
+});
+
+test("a rewrite's scaffold is gated by the same rules, and a template without an application fails", () => {
+  const rules = inRewrite();
+  assert.match(rules, /\*\*The application always comes along\.\*\* If the template has none, build none yourself/);
+  assert.match(rules, /\*\*What its gates check\*\* is the same too, .*- there is no application, whatever the body says: a rewrite needs an application to start from;/);
+  const reads = (agent: string): string => readFileSync(agentFile(agent), 'utf8').replace(/\s+/g, ' ');
+  ['plan', 'acceptance'].forEach((gate) =>
+    assert.match(reads(`factory-${gate}-gate`), /\*\*The scaffold pull request\*\* \(`factory-bootstrap - scaffold`\).*?`project-foundation` skills\. The sections "A boilerplate" and "In a rewrite" of `project-foundation` say what to (check|run), instead of the list below/, gate),
+  );
+  // The review gate only for a factory started before, or a project's own list.
+  ['factory-scaffold', 'factory-fix', 'factory-review-gate'].forEach((agent) => assert.match(reads(agent), /"A boilerplate" and "In a rewrite"/, agent));
+  ['factory-scaffold', 'factory-fix', 'factory-plan-gate', 'factory-acceptance-gate', 'factory-review-gate'].forEach((agent) => assert.equal(deniedTo(agent)('skill', 'project-foundation'), false, agent));
+  assert.deepEqual(['scaffold', 'plan', 'step'].map((kind) => stageOfKind(REWRITE, kind as PrKind)?.legacy), [false, false, false]);
+  assert.deepEqual(['plan', 'acceptance'].map((gate) => REWRITE.gateAgents[gate]?.legacy), [false, false]);
+});
+
+test('no agent or skill asks for a skill or a folder of one particular template', () => {
+  const skills = readdirSync(join(ROOT, '.opencode/skills'))
+    // Still names the folders of one old application.
+    .filter((skill) => skill !== 'backlog-inventory')
+    .map((skill) => join(ROOT, '.opencode/skills', skill, 'SKILL.md'));
+  const agents = readdirSync(join(ROOT, '.opencode/agents')).map((file) => join(ROOT, '.opencode/agents', file));
+  [...agents, ...skills].forEach((file) => assert.doesNotMatch(readFileSync(file, 'utf8'), /server-stack|\bclient\/|\.factory\/templates/, file));
 });
 
 test("a rewrite's agents and skills use the skills and commands its repository has, and name none themselves", () => {

@@ -50,7 +50,7 @@ against its base (`git diff origin/<base>...HEAD`) and the change's specs, desig
    comments that only make sense as a translation of another implementation is a blocker.
 7. **Scope.** Only the step's checkboxes; tasks.md ticks match what was done.
 
-For the scaffold PR, check instead that it follows the `target-scaffold` skill (points 3, 4 and 6
-still apply).
+For the scaffold PR, check instead that it follows the sections "A boilerplate" and "In a rewrite" of the
+`project-foundation` skill (points 3, 4 and 6 still apply). The template is in `.factory/template/`.
 
 Write the verdict and stop.

@@ -529,6 +529,8 @@ test("a paused project's deleted clone comes back after the resume; the owner's 
   assert.equal(readJournal(paths, 2)[0].checkpoint, 'scaffold');
   assert.equal(hasClones(paths, repos), true);
   assert.equal(clones(), 3);
+  // The sessions get the gates and the settings, and no OpenSpec configuration of the factory.
+  assert.deepEqual(['gates', 'factory.json', 'templates'].map((name) => existsSync(join(paths.target, '.factory', name))), [true, true, false]);
   writeFileSync(join(paths.legacySealed, 'BACKLOG-SOURCES.md'), '# map');
 
   cli('pause');
