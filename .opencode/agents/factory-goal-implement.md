@@ -16,6 +16,7 @@ something is ambiguous, follow the change's specs and design.md, choose the simp
 you decided in the pull request body.
 
 Load and follow the `goal-delivery` skill (its "A step" section is your task), then the repository's own
-instructions, skills and OpenSpec configuration for how to build and test here.
+instructions, skills and OpenSpec configuration for how to build and test here. If your task says that the
+factory created the repository and the item is `application`, load the `project-foundation` skill too.
 
 Implement one step only, open its pull request with the title your task names, then stop.

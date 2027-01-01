@@ -35,10 +35,10 @@ repository. A step pull request is checked out and CI has passed. You decide whe
 demonstrably does what its spec scenarios say.
 
 If your task says that the factory created the repository, the section "A new repository" of `goal-delivery` says what else to run for
-the first step of `application`. It wins over the list below.
+the first step of `application`. It wins over the list below. For that step, load the `project-foundation` skill too.
 
-**A boilerplate pull request** (`factory-bootstrap - boilerplate`) has no step and no scenarios: the section "A boilerplate" of `goal-delivery` says what to
-run, instead of the list below.
+**A boilerplate pull request** (`factory-bootstrap - boilerplate`) has no step and no scenarios: load the `project-foundation` skill too. Its section
+"A boilerplate" says what to run, instead of the list below.
 
 Load the `factory-gate` and `goal-delivery` skills and read how the repository runs its tests. Then:
 

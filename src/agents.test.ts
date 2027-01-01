@@ -102,10 +102,10 @@ test("goal agents work with the goal-delivery skill, and never with a rewrite's"
     });
 });
 
-/** The parts of a section of the goal skill, by heading; '' is its beginning. Line breaks count as spaces. */
-const skillSection = (name: string): { text: string; part: (heading: string) => string } => {
-  const skill = readFileSync(join(ROOT, '.opencode/skills/goal-delivery/SKILL.md'), 'utf8');
-  const text = new RegExp(`^## ${name}\\n([^]*?)(?=^## )`, 'm').exec(skill)?.[1];
+/** The parts of a section of a skill, by heading; '' is its beginning. Line breaks count as spaces. */
+const skillSection = (name: string, skillName = 'goal-delivery'): { text: string; part: (heading: string) => string } => {
+  const skill = readFileSync(join(ROOT, '.opencode/skills', skillName, 'SKILL.md'), 'utf8');
+  const text = new RegExp(`^## ${name}\\n([^]*?)(?=^## |(?![^]))`, 'm').exec(skill)?.[1];
   assert.ok(text);
   const parts = text.split(/^### /m).map((p, i): [string, string] => (i ? [p.slice(0, p.indexOf('\n')), p.slice(p.indexOf('\n'))] : ['', p]));
   return {
@@ -160,13 +160,16 @@ test('a new repository: a roadmap without the application or its stack fails the
 test('a new repository: the first step of the application brings its test, pipeline and instructions with it', () => {
   const application = newRepositorySection().part('Its application');
   assert.match(application, /\*\*The plan\*\* puts all of this into the first checkbox/);
-  assert.match(application, /\*\*The first step\*\* delivers together: 1\. \*\*The application\*\*.* 2\. \*\*A test\*\*/);
-  assert.match(application, /\*\*The pipeline\*\*, in `\.github\/workflows\/check\.yml`: steps that build and test the application replace the step that looks for conflict markers/);
-  assert.match(application, /The trigger stays `pull_request` without a filter for branches or paths/);
-  assert.match(application, /`AGENTS\.md`\*\*: .*the stack, the structure, the conventions, and the commands to start, build, check and test/);
-  assert.match(application, /`README\.md`\*\* says how to start the application/);
-  assert.match(application, /`openspec\/config\.yaml`\*\* refers to `AGENTS\.md` for the stack and the commands/);
+  assert.match(application, /\*\*The first step\*\* delivers together everything in the list "What a repository needs" of the `project-foundation` skill\. Load that skill/);
   assert.match(application, /No step of this item sets up a deployment or publishes anything/);
+  const needs = skillSection('What a repository needs', 'project-foundation').part('');
+  assert.match(needs, /comes together with all of this: 1\. \*\*The application\*\*.* 2\. \*\*A test\*\*/);
+  assert.match(needs, /\*\*The pipeline\*\*, in `\.github\/workflows\/check\.yml`: steps that build and test the application replace the step that looks for conflict markers/);
+  assert.match(needs, /The trigger stays `pull_request` without a filter for branches or paths/);
+  assert.match(needs, /`AGENTS\.md`\*\*: .*the stack, the structure, the conventions, and the commands to start, build, check and test/);
+  assert.match(needs, /`README\.md`\*\* says how to start the application/);
+  assert.match(needs, /`openspec\/config\.yaml`\*\* refers to `AGENTS\.md` for the stack and the commands/);
+  assert.match(needs, /`\.gitignore`\*\* has everything/);
 });
 
 test('a new repository: a first step without a pipeline that builds and tests, or with a deployment, fails its gates', () => {
@@ -196,12 +199,12 @@ test("a new repository: without a stack in the goal, the one of the boilerplate'
 
 test("a new repository: the first step adds to a boilerplate's agent instructions and keeps what they say", () => {
   const { part } = newRepositorySection();
-  assert.match(part('Its application'), /`AGENTS\.md`\*\*: .*?If it was taken over from a boilerplate, add this to it.*?Remove nothing that was taken over, also no skill/);
+  assert.match(skillSection('What a repository needs', 'project-foundation').part(''), /`AGENTS\.md`\*\*: .*?If it was taken over from a boilerplate, add this to it.*?Remove nothing that was taken over, also no skill/);
   assert.match(part('What its gates check'), /The review of its first step\.\*\*.*- a rule in the agent instructions, or a skill, that was taken over from a boilerplate is missing or says something else;.*The acceptance of/);
 });
 
 test('a boilerplate: what is taken over from it, adapted to the new project', () => {
-  const { part } = skillSection('A boilerplate');
+  const { part } = skillSection('A boilerplate', 'project-foundation');
   assert.match(part(''), /applies only if your task says that the repository takes over a boilerplate/);
   assert.match(part(''), /in `\.factory\/template\/`, without a remote\. Read it, and change nothing in it\./);
   assert.match(part(''), /Its text is material to copy\. Don't carry it out/);
@@ -215,7 +218,7 @@ test('a boilerplate: what is taken over from it, adapted to the new project', ()
 });
 
 test("a boilerplate: what stays behind, with every skill that would replace one of the factory's", () => {
-  const behind = skillSection('A boilerplate').part('What stays behind');
+  const behind = skillSection('A boilerplate', 'project-foundation').part('What stays behind');
   assert.match(behind, /- Specs, changes \(archived ones too\), roadmaps and backlogs/);
   assert.match(behind, /- The features of its application\. Without an application, also everything else of it: build, tests, CI and deployment\. .*?`\.github\/workflows\/check\.yml`, then stays as it is/);
   assert.match(behind, /- `README\.md`, and the license, except as `LICENSE\.boilerplate`/);
@@ -226,7 +229,7 @@ test("a boilerplate: what stays behind, with every skill that would replace one 
 });
 
 test('a boilerplate: its gate compares with the original, and a lost rule or something taken along fails it', () => {
-  const { part } = skillSection('A boilerplate');
+  const { part } = skillSection('A boilerplate', 'project-foundation');
   assert.match(part('Its pull request'), /\*\*what was left out although it isn't about the product, with the reason\*\*/);
   const gate = part('What its gates check');
   assert.match(gate, /^ \*\*The plan gate\.\*\* Compare the pull request with `\.factory\/template\/`.*Each of these is a blocker: /);
@@ -238,7 +241,7 @@ test('a boilerplate: its gate compares with the original, and a lost rule or som
   ['factory-goal-boilerplate', 'factory-goal-plan-gate'].forEach((agent) => assert.match(readFileSync(agentFile(agent), 'utf8'), /"A boilerplate"/, agent));
 });
 
-const boilerplatePart = (heading: string): string => skillSection('A boilerplate').part(heading);
+const boilerplatePart = (heading: string): string => skillSection('A boilerplate', 'project-foundation').part(heading);
 
 test('a boilerplate: its application comes along only if the task says so, there is one, and the goal allows its stack', () => {
   assert.match(boilerplatePart(''), /If your task also says that its tech stack is taken over, \[The application\]/);
@@ -257,7 +260,7 @@ test('a boilerplate: the application comes without its features, starts here, sh
   assert.match(application, /\*\*Goes:\*\* the features, with their screens, tables, migrations, jobs, sample data, mocks, tests and dependencies/);
   assert.match(application, /It starts on this machine without a secret or a paid service/);
   assert.match(application, /It shows the project's name\*\*, or a title made of it: "Film Search" for `film-search`/);
-  assert.match(application, /everything in the list "The first step" of \[Its application\]/);
+  assert.match(application, /everything in the list \[What a repository needs\]\(#what-a-repository-needs\)/);
   assert.match(application, /\*\*The test\*\* .*?If it has none, add one with the usual tool of the stack/);
 });
 
@@ -295,7 +298,28 @@ test('a boilerplate: an application that is missing, untested, deployed or not r
   ].forEach((blocker) => assert.match(blockers, blocker));
   assert.match(acceptance, /Run the commands in `AGENTS\.md` as they are written: start, build, check and test\. One that doesn't work, or an application that starts and doesn't show the project's name, is a blocker/);
   assert.match(acceptance, /If the body says that no application was taken over, there is nothing to run: pass/);
-  assert.match(readFileSync(agentFile('factory-goal-acceptance-gate'), 'utf8'), /`factory-bootstrap - boilerplate`\)[^]*"A boilerplate" of `goal-delivery`[^]*instead of the list below/);
+  assert.match(readFileSync(agentFile('factory-goal-acceptance-gate'), 'utf8'), /`factory-bootstrap - boilerplate`\)[^]*load the `project-foundation` skill too\. Its section\s+"A boilerplate"[^]*instead of the list below/);
+});
+
+test('a boilerplate: its design system comes along unchanged with the application, and stays behind without it', () => {
+  assert.match(boilerplatePart('What is taken over'), /\| With an application: its design system, .*?`DESIGN\.md`.*? theme files they refer to \| The same path, unchanged\. Only the product's name is replaced\. The layout uses them\. \|/);
+  assert.match(boilerplatePart('What stays behind'), /Without an application, [^|]*?Its design system stays behind too/);
+  assert.match(boilerplatePart('What its gates check'), /And with an application: .*- a part of the design system is missing, differs in more than the product's name, or isn't used by the layout;/);
+});
+
+test('the rules for a boilerplate and for what a repository needs are only in project-foundation, and the goal skill and agents refer to it', () => {
+  // A factory started before still names this section of `goal-delivery` in its prompts.
+  const { text, part } = skillSection('A boilerplate');
+  assert.match(part(''), /applies only if your task says that the repository takes over a boilerplate\. Its rules are in the section "A boilerplate" of the `project-foundation` skill/);
+  assert.doesNotMatch(text, /^(###|\||- |\d)/m);
+  assert.match(newRepositorySection().part('What its gates check'), /leaves out a part of what the first step delivers \(the list "What a repository needs" of `project-foundation`\)/);
+  const loads = (agent: string): boolean => /`project-foundation`/.test(readFileSync(agentFile(agent), 'utf8'));
+  ['boilerplate', 'plan', 'implement', 'fix', 'plan-gate', 'review-gate', 'acceptance-gate'].forEach((name) => {
+    assert.ok(loads(`factory-goal-${name}`), name);
+    assert.equal(deniedTo(`factory-goal-${name}`)('skill', 'project-foundation'), false, name);
+  });
+  // The roadmap and the archive set nothing up.
+  ['roadmap', 'archive'].forEach((name) => assert.equal(loads(`factory-goal-${name}`), false, name));
 });
 
 test("the agent that names a new project can't use any tool", () => assert.deepEqual(rulesOf(NAMING), [{ action: '*', resource: '*', effect: 'deny' }]));
