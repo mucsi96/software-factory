@@ -50,14 +50,15 @@ test('test-guard fails on deleted test files, and only reports them with --repor
   assert.deepEqual(reporting.stdout.split('\n').slice(1), [...remove, PASS.trim(), '']);
 });
 
-test('test-guard --report-deleted recognizes the tests of other layouts, which the default mode ignores', () => {
+test('test-guard recognizes the deleted tests of every layout, in both modes', () => {
   const remove = ['app/__tests__/a.js', 'e2e/login.ts', 'lib/test_api.py', 'pkg/server_test.go', 'src/main/FooTest.java', 'web/tests/b.ts'];
   const { standard, reporting } = guard({ remove: [...remove, 'src/latest.ts', 'src/contest/a.ts'] });
-  assert.deepEqual([standard.code, standard.stdout], [0, PASS]);
+  assert.deepEqual([standard.code, standard.stdout], [1, `FAIL: test files were deleted:\n${remove.join('\n')}\n`]);
+  assert.equal(reporting.code, 0);
   assert.deepEqual(reporting.stdout.split('\n').slice(1, -2), remove);
 });
 
-test('test-guard fails on tests switched off in the known folders, in both modes', () => {
+test('test-guard fails on tests switched off, in both modes', () => {
   const lines = ["test.only('a')", "it.skip('a')", "describe.fixme('a')", "xit('a')", '#[ignore]', 'test.describe.configure({ retries: 2 })'];
   lines.forEach((line) => {
     const { standard, reporting } = guard({ add: { 'test/a.spec.ts': `${line}\n` } });
@@ -69,12 +70,13 @@ test('test-guard fails on tests switched off in the known folders, in both modes
   });
 });
 
-test('test-guard checks folders it does not know only with --report-deleted', () => {
+test('test-guard finds tests switched off in any folder, in both modes', () => {
   // The file before it isn't UTF-8, which must not hide the rest of the diff.
-  const { standard, reporting } = guard({ add: { 'packages/a.txt': Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]), 'packages/web/a.spec.ts': "test.skip('a')\n" } });
-  assert.deepEqual([standard.code, standard.stdout], [0, PASS]);
-  assert.equal(reporting.code, 1);
-  assert.match(reporting.stdout, /test\.skip\('a'\)/);
+  const { standard, reporting } = guard({ add: { 'packages/a.txt': Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]), 'packages/web/a.spec.ts': "it.skip('a')\n" } });
+  [standard, reporting].forEach((r) => {
+    assert.equal(r.code, 1);
+    assert.match(r.stdout, /it\.skip\('a'\)/);
+  });
 });
 
 test('test-guard --report-deleted still fails on a switched off test next to a deleted one', () => {
