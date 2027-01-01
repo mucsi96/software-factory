@@ -69,7 +69,8 @@ export type Defaults = Omit<SharedConfig, 'id' | 'target'>;
 
 /** The defaults as factory.json has them: what depends on the stages is there once per workflow. */
 export type SharedDefaults = Omit<Defaults, 'gates' | 'pauseAfter'> & {
-  gates: Record<Config['workflow'], Defaults['gates']>;
+  /** `newRepository` has the kinds that differ for a goal in a repository that the factory creates. */
+  gates: Record<Config['workflow'], Defaults['gates']> & { newRepository?: Defaults['gates'] };
   pauseAfter?: Partial<Record<Config['workflow'], string[]>>;
 };
 

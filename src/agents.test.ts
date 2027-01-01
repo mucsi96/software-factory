@@ -67,6 +67,8 @@ test('factory.json has gates for every kind of pull request of a workflow, all o
   assert.equal(Object.values(gates).flat().includes('leak-guard'), false);
   // Existing repositories may deploy; what a new one takes over may not.
   assert.deepEqual(Object.keys(gates).filter((kind) => gates[kind as PrKind]?.includes('deploy-guard')), ['boilerplate']);
+  // So in a repository that the factory created, the steps are guarded too, and nothing else differs.
+  assert.deepEqual(factory.defaults.gates.newRepository, { step: ['ci', 'deploy-guard', ...(gates.step ?? []).slice(1)] });
 });
 
 test('gate agents can write their verdict, but not edit, push or comment', () => {

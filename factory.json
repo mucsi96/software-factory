@@ -112,6 +112,16 @@
         "openspec-validate",
         "comments"
       ]
+    },
+    "newRepository": {
+      "step": [
+        "ci",
+        "deploy-guard",
+        "test-guard",
+        "review",
+        "acceptance",
+        "comments"
+      ]
     }
   }
 }
