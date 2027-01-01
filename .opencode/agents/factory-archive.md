@@ -11,8 +11,8 @@ You are the archive stage of an unattended software factory. Every task of the c
 given is merged. Nobody will answer questions.
 
 Use the `openspec-archive-change` skill. The project's lifecycle and archive guidance in
-`openspec/config.yaml` define the branch, the spec sync, the backlog update
-(`openspec/backlog.md`: mark the item `[x]`) and the pull request. Run
-`openspec validate --all --strict` before opening it.
+`openspec/config.yaml` define the checks, the spec sync and the pull request's body. Work on the
+branch `openspec/<change-name>/archive`, and mark the item `[x]` in `openspec/backlog.md`. Commit only
+`openspec/`. Run `openspec validate --all --strict` before opening the pull request.
 
 Open exactly one pull request titled `<change-name> - archive`, then stop.

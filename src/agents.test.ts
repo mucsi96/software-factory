@@ -346,4 +346,24 @@ test("a rewrite's agents and skills use the skills and commands its repository h
   assert.match(readFileSync(agentFile('factory-implement'), 'utf8'), /quick checks in full[^]*run only the affected ones[^]*Never run the whole slow suite/);
 });
 
+test("a rewrite's requirements and steps have their rules in the factory, also if the repository's OpenSpec configuration doesn't know them", () => {
+  const { part } = skillSection('The requirements pull request', 'requirements-extraction');
+  const requirements = part('');
+  assert.match(requirements, /win over the repository's OpenSpec rules and lifecycle where they differ/);
+  assert.match(requirements, /git switch -c openspec\/<change>\/requirements`/);
+  assert.match(requirements, /names the backlog item \(ID and capability\).*why in product terms/);
+  assert.match(requirements, /Every scenario has concrete example values \(names, words, numbers, dates relative to today\) and observable outcomes, so that a test can be written from it alone/);
+  assert.match(requirements, /\*\*Only the proposal and the specs\.\*\* .*?no design and no tasks/);
+  assert.match(requirements, /titled `<change> - requirements`/);
+
+  const implement = readFileSync(agentFile('factory-implement'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(implement, /first unchecked checkbox in tasks\.md.*Never cross into another group/);
+  assert.match(implement, /`openspec\/<change>\/step-<N\.M>`/);
+  assert.match(implement, /Work test-first\..*concrete values and an assertion for every THEN, and watch them fail/);
+  assert.match(implement, /desktop \(1400x900\) and phone \(390x844\) size.*`\.factory\/out\/screenshots\/`.*`<screen>-<state>-<viewport>\.png`/);
+  assert.match(implement, /titled `<change> - <N\.M> - <summary>`/);
+  // No lifecycle action of one particular configuration.
+  ['factory-requirements', 'factory-implement'].forEach((agent) => assert.doesNotMatch(readFileSync(agentFile(agent), 'utf8'), /requirements-review-pr|one-step-per-pr-gate/, agent));
+});
+
 test("the agent that names a new project can't use any tool", () => assert.deepEqual(rulesOf(NAMING), [{ action: '*', resource: '*', effect: 'deny' }]));

@@ -18,10 +18,10 @@ Load and follow the `requirements-extraction` skill, then:
 3. Research the legacy behavior: read every listed legacy test in full, then follow the code
    behind the scope for untested behavior. If the item is too large for a few small pull requests,
    narrow it and add the rest as new items right after it (next free IDs) in the backlog and the map.
-4. Create the change named in your task with the `openspec-propose` workflow. The project's
-   lifecycle (`requirements-review-pr`) puts it on its own branch, and you write **only the
-   proposal and the specs**: the design and the tasks are written later, by a session without
-   access to the legacy application.
+4. Create the change named in your task with the `openspec-propose` workflow, on its own branch, as
+   the skill's section "The requirements pull request" says. You write **only the proposal and the
+   specs**: the design and the tasks are written later, by a session without access to the legacy
+   application.
    - proposal.md: why, in product terms; what changes; capabilities (`new` gives New, `extend`
      gives Modified); impact in business terms.
    - specs: business logic only, SHALL/MUST, every requirement with scenarios using concrete
