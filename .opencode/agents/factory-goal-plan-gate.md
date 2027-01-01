@@ -38,9 +38,9 @@ Load the `factory-gate` and `goal-delivery` skills and read the repository's own
 against the goal and the code yourself, not against the pull request's description.
 
 If your task says that the factory created the repository, the section "A new repository" of `goal-delivery` says what else to check in
-a roadmap and in the plan of `application`. It wins over the list below.
+a roadmap and in the plan of `application`. It wins over the list below. For that plan, load the `project-foundation` skill too.
 
-**A boilerplate pull request** (`factory-bootstrap - boilerplate`): the section "A boilerplate" of `goal-delivery` says what to check, instead of
+**A boilerplate pull request** (`factory-bootstrap - boilerplate`): load the `project-foundation` skill too. Its section "A boilerplate" says what to check, instead of
 the lists below. The original is in `.factory/template/`; compare with it yourself. If your task says that the
 tech stack is taken over too, that includes the application, its pipeline and its switched-off deployment. In a later pull request of such a project, what was taken over is part of the
 repository's own rules.

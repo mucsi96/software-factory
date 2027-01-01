@@ -19,7 +19,8 @@ review comments. Its branch is checked out. Nobody will answer questions.
    review threads (`gh api graphql`, `pullRequest.reviewThreads` with `isResolved`, `path`, `line`
    and the comments). Read the PR's diff against its base.
 2. Load the `goal-delivery` skill, and the repository's own instructions and skills for the files you
-   touch. Your references are the goal, the roadmap, the change's specs and design, and the repository's rules.
+   touch. For the pull request `factory-bootstrap - boilerplate`, and for those of the item `application` in a
+   repository that the factory created, load the `project-foundation` skill too. Your references are the goal, the roadmap, the change's specs and design, and the repository's rules.
 3. Fix the **root cause** of every blocker and major finding. Don't game a gate: never weaken or
    skip a test, never delete one unless the change's specs remove its behavior, and never edit the gate
    scripts. If a finding is wrong, don't argue with it in code. Explain why in a PR comment, with evidence, and leave the code as it is.

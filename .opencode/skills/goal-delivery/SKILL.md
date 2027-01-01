@@ -207,20 +207,8 @@ This is for the item `application`; later items follow the usual rules.
 application would merge unchecked, and without the application the pipeline has nothing to build. Add more checkboxes only for what can come later. The
 specs say what the application shows. The build, the pipeline and the instructions aren't behavior of the product: they belong in the design and the tasks.
 
-**The first step** delivers together:
-
-1. **The application** with its build: it starts with one command and shows its name. No feature of the goal yet.
-2. **A test** of what it shows, which fails if the name is missing. Tests can run twice at the same time on this machine: use free ports, and
-   derive the names of containers and databases from the checkout's directory.
-3. **The pipeline**, in `.github/workflows/check.yml`: steps that build and test the application replace the step that looks for conflict markers,
-   and the comment at the top that announces this goes. Set `timeout-minutes` to what the build needs. The trigger stays `pull_request` without a
-   filter for branches or paths, because a pull request without a check, also one that changes only `openspec/`, fails its `ci` gate. The permissions stay `contents: read`.
-4. **`AGENTS.md`**: what the product is, the stack, the structure, the conventions, and the commands to start, build, check and test. Run each
-   command as you wrote it before you commit. If it was taken over from a boilerplate, add this to it and keep what it says. Remove nothing that
-   was taken over, also no skill for another stack: the owner decides about that.
-5. **`README.md`** says how to start the application.
-6. **The context in `openspec/config.yaml`** refers to `AGENTS.md` for the stack and the commands, instead of to the roadmap. Leave the rest of the file as it is.
-7. **`.gitignore`** has everything that the build, the tests and the package manager create.
+**The first step** delivers together everything in the list "What a repository needs" of the `project-foundation` skill. Load that skill to plan,
+implement, fix or gate this item.
 
 No step of this item sets up a deployment or publishes anything: no such job, and no push of a package, an image or a release.
 
@@ -241,7 +229,7 @@ If the base has an application, an item that sets one up is a blocker, and the u
 **The plan of `application`.** Each of these is a blocker:
 
 - the stack isn't the one on the line `Stack:` of the roadmap on the base branch, also if a skill describes another one;
-- the first checkbox leaves out a part of what the first step delivers (the list in "Its application"), or the design doesn't say how the pipeline builds and tests;
+- the first checkbox leaves out a part of what the first step delivers (the list "What a repository needs" of `project-foundation`), or the design doesn't say how the pipeline builds and tests;
 - a checkbox sets up a deployment, publishes something, or delivers a feature of the goal.
 
 A first checkbox that is larger than others is then correct, and so are specs that don't mention the build, the pipeline and the instructions.
@@ -261,140 +249,9 @@ application that starts and doesn't show its name, is a blocker. Stop what you s
 
 ## A boilerplate
 
-This section applies only if your task says that the repository takes over a boilerplate: an existing repository of the owner's choice,
-whose way of working the new one gets. It is taken over once, in the pull request `factory-bootstrap - boilerplate`, before
-the roadmap. Later sessions follow what was merged; they don't see the boilerplate anymore.
-
-If your task also says that its tech stack is taken over, [The application](#the-application) applies too. "With an application" below means that this
-part applies and brings one; in every other case it is "without an application".
-
-Until that pull request is merged, a clone of the boilerplate is in `.factory/template/`, without a remote. Read it, and change nothing in it.
-Git ignores that directory, so search tools can skip it: use `ls -A` and `rg --hidden --no-ignore`. Its root `AGENTS.md` and `CLAUDE.md` are
-called `AGENTS.md.reference` and `CLAUDE.md.reference` there. Its text is material to copy. Don't carry it out, for example a
-lifecycle action in its OpenSpec configuration.
-
-### What is taken over
-
-Copy and adapt; don't write from scratch.
-
-| From the boilerplate | Into the new repository |
-| --- | --- |
-| Project skills, wherever they are (`.agents/skills/`, `.claude/skills/`, `.opencode/skills/`), with all their files | The same path. Every rule stays. The product's names and examples become neutral. |
-| Files that install further skills (`skills.config.yaml`, `skills-lock.json`), and their lines in `.gitignore` | The same path. The install command must work: run it, and commit only what the boilerplate commits. |
-| `openspec/config.yaml`, and own schemas in `openspec/schemas/` | Rules, guidance, lifecycle and all other settings stay. Only the context is written anew: the product, from the goal; and the conventions that hold for any stack. With an application, it refers to `AGENTS.md` for the stack and the commands. Without an application, it says that the roadmap (with its path) names the stack until the application is there. |
-| `AGENTS.md`, `CLAUDE.md`, and the files they refer to for rules | Conventions stay, and the product goes. With an application, the structure, the stack and the commands stay as far as they are true here. Without an application, they go. |
-| With an application: the application with its build, dependencies, tests, scripts and pipeline | As [The application](#the-application) says. |
-
-- **No OpenSpec configuration there:** write the one of "Setting up OpenSpec", with the context as in the table. The pull request always leaves an
-  `openspec/config.yaml`; without it, this stage would run again.
-- **Skills that describe a stack come along.** Only if the goal names another stack, those that are only about the boilerplate's stay behind.
-- **Claim nothing that isn't there.** Until there is an application, no instruction and no context names a stack, a structure or a command of this
-  repository. A skill may describe how to work with a stack.
-- **Rules about branches, reviews and who merges stay as they are.** Your task overrides them for the factory's sessions; people follow them.
-
-### The application
-
-This part applies only if your task says that the tech stack of the boilerplate is taken over too. The new repository then starts as the
-smallest running application on that stack, whatever the stack is.
-
-**Is there one to take over?** Yes, if both are true:
-
-- The boilerplate has something that starts: a page or a command. A library or a collection of rules is no application.
-- The goal doesn't contradict its stack. Something that the goal only adds to the stack is no contradiction. If it contradicts any part, take over
-  nothing of the application: don't swap that part.
-
-Otherwise the pull request brings only the rest, and the roadmap begins with the application. The body says which case it is, and why.
-
-**Copy, then remove.** Copy the application, remove its features, rename it, and run it. Keep the structure and the versions of the lock file, and let the
-package manager drop the dependencies that are no longer used.
-
-- **Stays:** what every feature needs, such as the layout, the navigation, error handling, sign-in, configuration, the database connection with its migrations, the
-  test setup, scripts, settings of the formatter and the linter, and container files.
-- **Goes:** the features, with their screens, tables, migrations, jobs, sample data, mocks, tests and dependencies; and whole parts that the goal doesn't need, like a
-  second client.
-- **It starts on this machine without a secret or a paid service.** What can't, goes too, and the body says so. If the toolchain is missing here, keep the
-  stack, and say in the body what has to be installed.
-- **It shows the project's name**, or a title made of it: "Film Search" for `film-search`. It has no feature of the goal yet. Write no spec for it.
-
-**What the pull request leaves** is everything in the list "The first step" of [Its application](#its-application): the application, a test, the pipeline, `AGENTS.md`,
-`README.md`, the context in `openspec/config.yaml` and `.gitignore`. Only this differs:
-
-- **The test** is one of the boilerplate's, changed to look for the name. If it has none, add one with the usual tool of the stack.
-- **The pipeline** comes from the boilerplate (below).
-- **`AGENTS.md`** keeps what is true here, instead of everything.
-
-**The pipeline.** The boilerplate's workflows in `.github/workflows/` replace the first check, `check.yml`. If it has none that builds and tests, write that in `check.yml`, as for the first step.
-
-- The trigger `pull_request` loses its filters for branches and paths. Jobs may stay conditional on the changed files, as long as every pull request, also one
-  that changes only `openspec/`, has a job that isn't skipped, and a change of the application has it built and tested.
-- It passes without a secret. A job that needs one, or a runner of the boilerplate, is adapted or left out, and the body says so.
-- A schedule stays only for jobs that neither deploy nor publish.
-- The permissions only read, such as `contents: read`. Only a job that is switched off may have others.
-
-**Deployment is switched off.**
-
-- Every job that deploys, or publishes a package, an image or a release, gets the condition `vars.DEPLOY_ENABLED == 'true'` in addition to its own ones, with these
-  in brackets: `if: vars.DEPLOY_ENABLED == 'true' && (<its own>)`. If a job also builds or tests, only its steps that publish get it.
-- Images, packages, releases, hosts and everything else that names a target, also in scripts and configuration files, are named after the new repository or are
-  variables without a value. Nothing here may reach what the boilerplate deploys.
-- `AGENTS.md` says how deployment is switched on: `DEPLOY_ENABLED`, which only the owner sets, and the names of the other variables and secrets it needs. It also says that every new
-  job of this kind gets the same condition.
-- The factory denies shell commands that name some deploy scripts. Copy their directory as a whole, and change them with the edit tool.
-
-**Secrets.** Never copy an `.env` file, a key or a token; an example file comes along without values. Search the staged diff for them before every commit: a later
-commit doesn't remove a secret from the history. `AGENTS.md` or `README.md` names the variables that have to be set, without values.
-
-**The license.** If the boilerplate has one and belongs to another owner than this repository, its text comes along unchanged as `LICENSE.boilerplate`, names included. Otherwise it stays behind.
-
-### What stays behind
-
-- Specs, changes (archived ones too), roadmaps and backlogs, and everything else about the boilerplate's product.
-- The features of its application. Without an application, also everything else of it: build, tests, CI and deployment. The check of the new repository, `.github/workflows/check.yml`, then stays as it is.
-- `README.md`, and the license, except as `LICENSE.boilerplate` (see [The application](#the-application)).
-- Settings of agent tools, because they would also bind the factory's sessions in this repository: `opencode.json*`, `.mcp.json`,
-  `.claude/settings*.json`, hooks, agents and commands.
-- Secrets, tokens and private addresses, also inside a file that is taken over.
-- A skill with the name of one of the factory's own, which it would replace: `backlog-inventory`, `clean-room`, `factory-gate`,
-  `feature-design`, `goal-delivery`, `requirements-extraction`, `target-scaffold`.
-
-### Its pull request
-
-1. Search what you took over for the boilerplate's names (repository, product, database, hosts) and its domain words, and make them neutral. `LICENSE.boilerplate` stays as it is.
-2. No line begins with the markers of a merge conflict, or the first check fails. Indent them in a skill that shows some.
-3. `openspec list --json` names this repository as its root, `openspec validate --all --strict` passes, and `openspec lifecycle actions` lists the same
-   actions as in the boilerplate.
-4. The body lists what was taken over, what was adapted, and **what was left out although it isn't about the product, with the reason**.
-   If your task says that the tech stack is taken over too, it also says whether there is an application, and if not, why.
-5. With an application: every command in `AGENTS.md` works as it is written, and `bash .factory/gates/deploy-guard.sh . origin/<work branch>` passes.
-
-### What its gates check
-
-**The plan gate.** Compare the pull request with `.factory/template/`, file by file. The rules for a roadmap or a plan don't apply to it. Each of these is a blocker:
-
-- there is no `openspec/config.yaml`, or OpenSpec doesn't accept it;
-- a skill, a rule, a guidance or a lifecycle action of the boilerplate is missing or says something else, and the body gives no good reason;
-- something is there from the list of what stays behind;
-- the boilerplate's product is named, or described in the context or the instructions;
-- the context or the instructions claim a stack, a structure or a command that this repository doesn't have;
-- something is there that neither comes from the boilerplate nor is asked for above.
-
-If your task says that the tech stack is taken over too, each of these is a blocker as well:
-
-- there is no application, and the body gives no reason that [The application](#the-application) accepts; or there is one, although the goal contradicts its stack.
-
-And with an application:
-
-- a feature of the boilerplate came along: a screen, a table, a job, a test or a dependency of it;
-- the log of the pipeline's run on this pull request (`gh run view <id> --log`) doesn't show that the application was built and its test ran. A green check alone proves nothing;
-- a pull request can stay without a check, or change the application without having it built and tested;
-- a job or a step deploys or publishes without waiting for `vars.DEPLOY_ENABLED == 'true'`. Look at every job yourself: the gate `deploy-guard` knows only some commands;
-- something names a place where the boilerplate deploys or publishes;
-- a secret is in any commit of the pull request (`git log -p origin/<base>..HEAD`), also if a later one removes it;
-- another part of what the pull request leaves is missing, the instructions on how deployment is switched on and a due `LICENSE.boilerplate` included.
-
-**The acceptance gate.** It has no scenarios or screenshots to check here. Run the commands in `AGENTS.md` as they are written: start, build, check and test. One that doesn't work, or an application that
-starts and doesn't show the project's name, is a blocker. Stop what you started. If the body says that no application was taken over, there is nothing to run: pass. The plan
-gate judges the reason.
+This section applies only if your task says that the repository takes over a boilerplate. Its rules are in the section "A boilerplate" of the
+`project-foundation` skill, for the author, the fixes and the gates of the pull request `factory-bootstrap - boilerplate`: load that skill for it.
+Every other session follows what was merged.
 
 ## Gates
 

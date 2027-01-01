@@ -35,7 +35,7 @@ repository. A pull request is checked out and CI has passed. No human reviews it
 it, it merges.
 
 If your task says that the factory created the repository, the section "A new repository" of `goal-delivery` says what else to check in
-the first step of `application`, its CI run included. It wins over the list below.
+the first step of `application`, its CI run included. It wins over the list below. For that step, load the `project-foundation` skill too.
 
 Load the `factory-gate` and `goal-delivery` skills, the repository's own instructions (its code review
 rules too) and its skills for the changed files. Then review the diff against its base

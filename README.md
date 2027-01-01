@@ -374,7 +374,8 @@ Your GitHub login must be able to read it, and it needs at least one commit. The
 - the **agent instructions**: the conventions in `AGENTS.md` and `CLAUDE.md`, without what they say about the product. The structure, the stack and the
   commands stay as far as they are true for the new repository;
 - the **application**, as the smallest one that starts and shows the new project's name, on the same stack, whatever that is: its structure, build, dependencies,
-  test setup, scripts and CI, and what every feature needs, such as the layout, the sign-in and the database connection. The roadmap then has no item that sets one up.
+  test setup, scripts and CI, and what every feature needs, such as the layout, the sign-in and the database connection. The roadmap then has no item that sets one up;
+- with the application, its **design system**: the design rules, such as `DESIGN.md`, and the theme files they refer to, unchanged except for the product's name.
 
 Its specs, changes and roadmaps, the features of its application with their screens, tables, jobs and tests, its README and license, settings of agent tools (`opencode.json`, `.claude/settings.json`, hooks,
 agents, commands) and secrets stay behind, and so does a skill named like one of the factory's. If the boilerplate belongs to another owner than the new repository, its license comes along with the code, as `LICENSE.boilerplate`.
@@ -816,7 +817,8 @@ gates/*.sh, gates/leak-terms.txt  deterministic gates
 .opencode/skills/             legacy-aware: requirements-extraction, backlog-inventory
                               legacy-blind: clean-room, feature-design, target-scaffold
                               both: factory-gate
-                              goal projects: goal-delivery (and factory-gate)
+                              goal projects: goal-delivery (and factory-gate); project-foundation for a boilerplate
+                              and the item application
 openspec/, .agents/skills/    OpenSpec for changes to the factory itself (see below)
 templates/openspec-config.yaml the target's OpenSpec workflow (film-tracker's, factory-merged)
 templates/firewall.opencode.jsonc  firewall permissions, part of a rewrite's work/projects/<id>/opencode.jsonc

@@ -16,6 +16,7 @@ the goal and the item leave something open, choose the simplest option that fits
 record it in design.md.
 
 Load and follow the `goal-delivery` skill (its "The plan of an item" section is your task), then the
-repository's own instructions, skills and OpenSpec configuration.
+repository's own instructions, skills and OpenSpec configuration. If your task says that the factory created the
+repository and the item is `application`, load the `project-foundation` skill too.
 
 Open exactly one pull request with the title your task names, then stop. Don't implement.
