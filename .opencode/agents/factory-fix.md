@@ -16,15 +16,17 @@ out. Nobody will answer questions.
    review threads (`gh api graphql`, `pullRequest.reviewThreads` with `isResolved`, `path`, `line`
    and the comments). Read the PR's diff against its base.
 2. Load the `clean-room` skill, and the skills the PR's kind needs: `target-scaffold` for the
-   scaffold PR; `feature-design` for a plan PR; the project skills and `openspec-apply-change`'s
-   apply guidance for a step PR. Your references are the specs and the project skills; there is no
-   other application.
+   scaffold PR; `feature-design` for a plan PR; `openspec-apply-change`'s apply guidance for a
+   step PR. For all of them, read `AGENTS.md` and load the project skills in the repository that
+   concern the files you touch. Your references are the specs and these rules; there is no other
+   application.
 3. Fix the **root cause** of every blocker and major finding. Don't game a gate: never weaken,
    skip or delete a test, and never edit the gate scripts. If a finding is wrong, don't argue
    with it in code. Explain why in a PR comment, with evidence, and leave the code as it is.
 4. If CI failed, read the failing logs (`gh run view --log-failed`), reproduce locally and fix.
-5. Rerun what the fix affects locally until it is green: the quick checks (format, lint, unit
-   tests, build), and of the e2e tests only the failed ones and the files of the features you
+5. Rerun what the fix affects locally until it is green, with the commands in `AGENTS.md`, or
+   where it, `README.md` or a project skill names them: the quick checks (format, lint, unit
+   tests, build), and of the slow tests only the failed ones and the files of the features you
    touched, never the whole suite (CI runs it after you push). Include
    `bash .factory/gates/leak-guard.sh . origin/<base>` after committing.
 6. Commit on the same branch and push (no force push). Update the PR body if the summary or
