@@ -81,6 +81,12 @@ const boilerplateProblems = ({ boilerplate, newRepository }: Record<string, unkn
   return newRepository === undefined ? [{ field: 'boilerplate', reason: "can't be used: only a new repository (`newRepository`) can have one" }] : [];
 };
 
+/** They become the lines of a file. Whether one is a valid expression only Perl can say, so the gate does. */
+const leakTermsProblems = ({ leakTerms }: Record<string, unknown>): Problem[] =>
+  leakTerms === undefined || (Array.isArray(leakTerms) && leakTerms.every((term) => typeof term === 'string' && term.trim() && !/[\r\n]/.test(term)))
+    ? []
+    : [{ field: 'leakTerms', reason: 'must be a list of texts, each a Perl expression on one line, like `["(?i)\\\\bdjango\\\\b"]`' }];
+
 /** Everything wrong with a project, without asking GitHub; empty when it can be used. */
 export const projectProblems = (id: string, project: unknown): Problem[] => {
   const badId = isId(id);
@@ -90,7 +96,7 @@ export const projectProblems = (id: string, project: unknown): Problem[] => {
     return [...problems, { field: 'workflow', reason: 'must be `rewrite` or `goal`' }];
   }
   const fields = FIELDS[workflow];
-  const known = new Set(['workflow', ...Object.keys(fields).map((f) => f.split('.')[0]), ...(workflow === 'goal' ? ['newRepository', 'boilerplate'] : []), ...OVERRIDES]);
+  const known = new Set(['workflow', ...Object.keys(fields).map((f) => f.split('.')[0]), ...(workflow === 'goal' ? ['newRepository', 'boilerplate'] : ['leakTerms']), ...OVERRIDES]);
   return [
     ...problems,
     ...Object.entries(fields).flatMap(([field, check]) => {
@@ -98,7 +104,7 @@ export const projectProblems = (id: string, project: unknown): Problem[] => {
       const reason = typeof value !== 'string' || !value.trim() ? 'is missing' : check(value);
       return reason ? [{ field, reason }] : [];
     }),
-    ...(workflow === 'goal' ? [...newRepositoryProblems(project), ...boilerplateProblems(project)] : []),
+    ...(workflow === 'goal' ? [...newRepositoryProblems(project), ...boilerplateProblems(project)] : leakTermsProblems(project)),
     ...overrideProblems(project, workflow),
     ...Object.keys(project)
       .filter((key) => !known.has(key))

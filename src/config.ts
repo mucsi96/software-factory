@@ -49,6 +49,8 @@ export type RewriteConfig = SharedConfig & {
   product: { name: string; title: string; summary: string };
   legacy: RepoRef;
   template: RepoRef;
+  /** The names of the old application's stack, as Perl expressions: `leak-guard` rejects them in this project, besides its general wording. */
+  leakTerms?: string[];
 };
 
 /** A larger goal in an existing repository. Its work branch starts from `baseBranch` with its full content. */

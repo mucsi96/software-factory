@@ -23,7 +23,7 @@ So the specs are the only thing that crosses, and they must be:
 | Path | What it is |
 | --- | --- |
 | `.factory/legacy/` | The legacy application. **Read-only.** Its `AGENTS.md.reference` describes the legacy stack; it doesn't apply to this repository. |
-| `.factory/legacy/test/` | The legacy end-to-end suite: the best catalogue of observable behavior. |
+| The tests in `.factory/legacy/` | The best catalogue of observable behavior. Find out from the repository where they are and how they are named: each part of it can have its own. |
 | `.factory/legacy/BACKLOG-SOURCES.md` | The inventory's private map from backlog items to the legacy tests and code they come from (if present). It stays behind the firewall, never commit it. |
 | `openspec/backlog.md` | The backlog: business-level increments, top to bottom. |
 | `openspec/specs/` | The requirements already delivered. |
@@ -33,18 +33,18 @@ So the specs are the only thing that crosses, and they must be:
 Write as a product owner who knows the product thoroughly, not as an engineer who read its code.
 
 - **What users can do and see.** Capabilities and workflows, the information and the controls each
-  screen offers in user terms ("next to the grading buttons, a menu offers Skip"), the texts users
+  screen offers in user terms ("next to the rating stars, a menu offers Hide"), the texts users
   read (labels, messages, empty and error states) exactly where users rely on them, and what users
   see in each state (loading, empty, failure, success).
 - **Rules.** Calculations, scheduling (a public algorithm by its public name and the parameters that
-  matter, for example "FSRS-6 with its default parameters"), validation and limits, ordering,
+  matter, for example "the Luhn check of a card number"), validation and limits, ordering,
   defaults, how "today" is decided (the user's time zone), states and transitions of domain things
   in domain words, who may do what in business terms.
 - **What the product remembers.** The domain information that must be kept and survive, in domain
-  words: "every grading records the grade, when it happened and how long the learner took". Never
-  how it is stored.
-- **Responsive behavior** in user terms: "on a phone-sized screen the card fits without scrolling
-  the page; a long card scrolls inside itself".
+  words: "every cooked meal records the recipe, the day and the number of portions". Never how it
+  is stored.
+- **Responsive behavior** in user terms: "on a phone-sized screen the recipe's photo and title fit
+  without scrolling; a long list of ingredients scrolls inside itself".
 - **External services** in business terms: what is generated from what, which choices the user
   has (models a user can pick are user-visible), what users see when it fails. Not requests,
   prompts or provider APIs.
@@ -57,16 +57,16 @@ Write as a product owner who knows the product thoroughly, not as an engineer wh
   and variable names; framework, library and language names; "legacy", "old", "original",
   "currently", "as before", "migrate", "port", "parity". The `leak-guard` gate fails such lines.
 - **Data model**: tables, columns, types, IDs and their formats, stored representations, enum
-  constants (`IN_REVIEW`: write "a card that is still in review"), JSON shapes, materialized views.
+  constants (`IN_REVIEW`: write "a recipe that is still in review"), JSON shapes, materialized views.
   The data model belongs to the design and the project skills, which the owner defines.
 - **API**: endpoints, methods, payloads, field names, status codes, headers. The design decides them.
 - **UI technology and structure**: components, routes, CSS, animation timings, library widgets
-  ("snack bar", "mat-menu"). Describe what the user sees and can do.
+  (the library's name for a menu or a message). Describe what the user sees and can do.
 - **Test mechanics**: SQL arrangements, locators, test file names and test titles as references.
 
 **The one exception: external interfaces.** A system outside this product that calls it (for
-example the KOReader plugin or another application calling an internal endpoint) can't change with
-the rewrite. Find the caller's code as evidence, then state that interface exactly (method, path,
+example a plugin in another program, or another application that reads this one's data) can't change
+with the rewrite. Find the caller's code as evidence, then state that interface exactly (method, path,
 authentication, fields, formats) in a requirement named `External interface - <caller>`. Nothing
 else qualifies; the product's own client is not external.
 
@@ -74,11 +74,11 @@ else qualifies; the product's own client is not external.
 
 Each legacy test in the item's scope becomes at least one scenario, rewritten as observed behavior:
 
-- **GIVEN**: the domain situation, with the test's concrete values ("a source Goethe A1 with a card
-  for the word bleiben, translated as maradni, due yesterday"), not its SQL.
+- **GIVEN**: the domain situation, with the test's concrete values ("a recipe Lentil soup for
+  4 portions with 300 g of lentils, planned for tomorrow"), not how the test creates it.
 - **WHEN**: what the user (or the external caller) does.
 - **THEN**: what is observable afterwards: what the user sees, or what the product remembers
-  ("the card is next due in 10 minutes"), never a table row.
+  ("the shopping list has 150 g of lentils"), never a table row.
 
 Keep every check the legacy test makes; a check that you drop is behavior that will silently go
 missing. Then read the legacy code behind the scope for behavior no test covers (validation, empty
@@ -111,6 +111,6 @@ lifecycle where they differ; follow those in everything else.
    implementation: rewrite it as behavior.
 2. Could someone who has never seen the legacy code build exactly this behavior from your text and
    the project skills alone? If they'd need to look something up, add it.
-3. Search your own files for the terms in `.factory/gates/leak-terms.txt` and for legacy class,
-   enum and table names. Run `bash .factory/gates/leak-guard.sh . origin/<base branch>
+3. Search your own files for the terms in `.factory/gates/leak-terms.txt` and, if it is there,
+   `.factory/leak-terms.txt` (this project's own), and for legacy class, enum and table names. Run `bash .factory/gates/leak-guard.sh . origin/<base branch>
    .factory/legacy` after committing.

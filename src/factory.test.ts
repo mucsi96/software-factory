@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { ensureBranch, exposeLegacy } from './git.ts';
 import { currentHold, pause, readCheckpoints, resume } from './checkpoints.ts';
 import type { Config, Paths } from './config.ts';
@@ -237,10 +237,11 @@ test('holds: a manual pause first, then the first reached checkpoint that was no
 test('the checkpoint after the scaffold says what was taken over from the template', () => {
   const p = { checkpoints: join(mkdtempSync(join(tmpdir(), 'factory-hold-')), 'checkpoints.json') } as Paths;
   const config = { id: 'recipe-box', workflow: 'rewrite', template: { repo: 'team/rules', ref: 'main' }, pauseAfter: ['scaffold'] } as Config;
-  assert.deepEqual(currentHold(config, p, { bootstrap: [{ id: 'scaffold', done: true }], items: [], current: null }), {
-    id: 'scaffold',
-    reason: 'Checkpoint after the scaffold: the skills, the agent instructions, openspec/config.yaml and the application taken over from team/rules are on the work branch. Adjust them there now.',
-  });
+  const progress: Progress = { bootstrap: [{ id: 'scaffold', done: true }], items: [], current: null };
+  const message = 'Checkpoint after the scaffold: the skills, the agent instructions, openspec/config.yaml and the application taken over from team/rules are on the work branch. Adjust them there now.';
+  const reminder = " To keep the names of the old application's stack out of the new one, add them as `leakTerms` to the project's project.json.";
+  assert.deepEqual(currentHold(config, p, progress), { id: 'scaffold', reason: message + reminder });
+  assert.deepEqual(currentHold({ ...config, leakTerms: ['(?i)\\bdjango\\b'] } as Config, p, progress), { id: 'scaffold', reason: message });
 });
 
 test("the checkpoint after the roadmap says that the stack can be changed only in the factory's new repository", () => {
@@ -282,41 +283,87 @@ test('the legacy checkout is in the workspace only while legacy-aware sessions r
   assert.equal(existsSync(join(p.legacySealed, 'server/Card.java')), true);
 });
 
-test('leak-guard fails on old-stack wording and hints at names shared with the legacy code', () => {
-  const root = mkdtempSync(join(tmpdir(), 'factory-leak-'));
-  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, encoding: 'utf8' });
-  const legacy = join(root, '.legacy');
-  mkdirSync(join(legacy, 'server/model'), { recursive: true });
-  writeFileSync(join(legacy, 'server/model/CardReadiness.java'), 'public enum CardReadiness {\n  IN_REVIEW,\n  READY;\n}\n');
-  git('init', '-q');
-  writeFileSync(join(root, '.gitignore'), '.legacy/\n.factory/\n');
-  git('add', '-A');
-  git('commit', '-qm', 'base');
-  const guard = (): { code: number; out: string } => {
-    try {
-      return { code: 0, out: execFileSync('bash', [join(import.meta.dirname, '../gates/leak-guard.sh'), root, 'HEAD~1', legacy], { cwd: root, encoding: 'utf8' }) };
-    } catch (e) {
-      const err = e as { status: number; stdout: string };
-      return { code: err.status, out: err.stdout };
-    }
+/** A new application with its old one, which has these files, and `leak-guard` run on one commit with the given files. */
+const withLeakGuard = (old: Record<string, string>) => {
+  const [root, legacy] = [repo({ '.gitignore': '.factory/\n' }), repo(old)];
+  const commit = (dir: string, message: string): void =>
+    [['init', '-q'], ['add', '-A'], ['commit', '-qm', message]].forEach((args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir }));
+  commit(root, 'base');
+  commit(legacy, 'old');
+  return {
+    root,
+    legacy,
+    terms: (...terms: string[]): void => {
+      mkdirSync(join(root, '.factory'), { recursive: true });
+      writeFileSync(join(root, '.factory/leak-terms.txt'), terms.map((t) => `${t}\n`).join(''));
+    },
+    guard: (files: Record<string, string>): { code: number | null; out: string } => {
+      Object.entries(files).forEach(([path, content]) => {
+        mkdirSync(join(root, path, '..'), { recursive: true });
+        writeFileSync(join(root, path), content);
+      });
+      commit(root, 'step');
+      const r = spawnSync('bash', [join(import.meta.dirname, '../gates/leak-guard.sh'), root, 'HEAD~1', legacy], { encoding: 'utf8' });
+      assert.equal(r.stderr, '');
+      assert.equal(readFileSync(join(root, '.factory/out/leak-guard.txt'), 'utf8'), r.stdout);
+      return { code: r.status, out: r.stdout };
+    },
   };
+};
 
-  mkdirSync(join(root, 'server/src'), { recursive: true });
-  writeFileSync(join(root, 'server/src/cards.rs'), '/// Whether a card can be studied.\npub enum CardReadiness { InReview, Ready }\n');
-  git('add', '-A');
-  git('commit', '-qm', 'clean');
-  const clean = guard();
-  assert.equal(clean.code, 0, clean.out);
-  assert.match(clean.out, /HINT[\s\S]*1 CardReadiness/);
+const hintsIn = (out: string): string[] => [...(out.split('HINT')[1] ?? '').matchAll(/^ +\d+ (\w+)$/gm)].map((m) => m[1]).sort();
 
-  writeFileSync(join(root, 'server/src/cards.rs'), '/// Stored as the legacy constant name, as Jackson writes it.\npub const IN_REVIEW: &str = "IN_REVIEW";\n');
-  git('add', '-A');
-  git('commit', '-qm', 'leaky');
-  const leaky = guard();
-  assert.equal(leaky.code, 1, leaky.out);
-  assert.match(leaky.out, /server\/src\/cards\.rs:1: \[\(\?i\)\\blegacy\\b\]/);
-  assert.match(leaky.out, /IN_REVIEW/);
-  assert.equal(readFileSync(join(root, '.factory/out/leak-guard.txt'), 'utf8'), leaky.out);
+test('leak-guard hints at names shared with the old application, whatever its language and folders are', () => {
+  const { guard, legacy } = withLeakGuard({
+    'shop/models.py': 'from enum import Enum\n\nclass OrderReminder(Model):\n    pass\n\nclass State(Enum):\n    IN_REVIEW = "r"\n',
+    'tools/my import.go': 'type importJob struct {\n}\n',
+    'app/Order.kt': 'enum class OrderState { LATE_LUNCH, DONE }\n',
+    'lib/order.c': 'struct order_line {\n};\n#define MAX_LINES 3\n',
+    'logo.bin': 'class BinaryThing\0',
+  });
+  writeFileSync(join(legacy, 'generated.py'), 'class BuildOutput:\n');
+  const { code, out } = guard({
+    'src/a.rs': 'struct OrderReminder; struct importJob; enum OrderState { X } struct order_line; struct BinaryThing; struct BuildOutput;\nconst IN_REVIEW; const LATE_LUNCH; const MAX_LINES; struct State; struct OrderReminders;\n',
+  });
+  assert.equal(code, 0, out);
+  // Untracked and binary files don't count, nor do single words, constants in a file without an enum and longer names.
+  assert.deepEqual(hintsIn(out), ['IN_REVIEW', 'LATE_LUNCH', 'OrderReminder', 'OrderState', 'importJob', 'order_line']);
+});
+
+test('leak-guard passes without hints when the old application has no such names', () => {
+  const { guard } = withLeakGuard({ 'run.sh': 'echo hello\n' });
+  const { code, out } = guard({ 'src/a.rs': 'struct OrderReminder;\n' });
+  assert.equal(code, 0, out);
+  assert.doesNotMatch(out, /HINT/);
+});
+
+test("leak-guard fails on general wording in every rewrite, and on the old stack's names only where the project lists them", () => {
+  const { guard, terms } = withLeakGuard({ 'shop/models.py': 'class OrderReminder:\n' });
+  const general = guard({ 'src/a.rs': '// Same as in the legacy app\n' });
+  assert.equal(general.code, 1, general.out);
+  assert.match(general.out, /src\/a\.rs:1: \[\(\?i\)\\blegacy\\b\] \/\/ Same as/);
+
+  const other = guard({ 'src/a.rs': '// Like the Django view\n' });
+  assert.equal(other.code, 0, other.out);
+
+  terms('(?i)\\bdjango\\b', '#region');
+  const own = guard({ 'src/b.rs': '//\n// Like the Django view\n', 'src/c.rs': '#region\n', 'django/a.rs': '\n' });
+  assert.equal(own.code, 1, own.out);
+  assert.match(own.out, /src\/b\.rs:2: \[\(\?i\)\\bdjango\\b\] \/\/ Like the Django view/);
+  assert.match(own.out, /src\/c\.rs:1: \[#region\]/);
+  assert.match(own.out, /django\/a\.rs:0: \[/);
+  // The general list still counts.
+  assert.equal(guard({ 'src/d.rs': '// As in the old app\n' }).code, 1);
+});
+
+test("leak-guard fails on a term that Perl can't read, and names it, whatever the change is", () => {
+  const { guard, terms } = withLeakGuard({ 'a.py': '\n' });
+  terms('fine', '(', '[a');
+  const { code, out } = guard({ 'src/a.rs': 'struct A;\n' });
+  assert.equal(code, 1, out);
+  assert.match(out, /^FAIL: these terms are no valid Perl expressions/);
+  assert.match(out, /`leakTerms`/);
+  assert.deepEqual([...out.matchAll(/^ {2}\[(.*?)\] \w/gm)].map((m) => m[1]), ['(', '[a']);
 });
 
 test('starting over archives the history, zeroes state, cost and running time, and needs the branch name', () => {

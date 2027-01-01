@@ -28,17 +28,20 @@ changes, specs or source code.
 ## Steps
 
 1. **Survey the legacy application** thoroughly. Use explore subagents in parallel for big areas.
-   - `README.md`, `AGENTS.md.reference`, `docs/`, `TODO.md`, `openspec/specs/` (already-written capabilities: reuse their names and business requirements).
-   - **Tests first**: `test/tests/**` is the best catalogue of user-visible behavior. List every spec file and every `test(...)`/`describe(...)` title.
-   - Client routes, pages, dialogs, main components (`client/src/**`).
-   - Server endpoints, scheduled jobs, background workers, startup behavior, external integrations (`server/src/**`).
-   - Other deliverables: `koreader-plugin/` and other systems that call the server (their interfaces are external contracts), `scripts/`, deployment.
-   - Cross-cutting: authentication and roles, error handling, configuration, caching, i18n, responsive behavior, PDF and image processing, cost tracking.
+   Nothing is known about its languages, folders and frameworks: find out from the repository first
+   where it keeps each of these, and look in every part of it.
+   - **What it says about itself**: its README, its agent instructions (`AGENTS.md.reference`), other docs and to-do lists, and requirements already written down, such as `openspec/specs/` (reuse their capability names and business requirements).
+   - **Tests first**: they are the best catalogue of observable behavior. Find them all, whatever they are called and wherever they are: end-to-end, integration and unit tests, in each part of the repository. List every test file and every title in it.
+   - **What people see and use**: screens, pages, dialogs and their main parts, commands of a command line, reports, messages it sends.
+   - **What it does without a screen**: interfaces that others call, scheduled and background jobs, what happens at the start, external services it uses.
+   - **Other deliverables**: whatever else is built, installed or run from the repository, such as plugins, import tools, scripts and the deployment. Other systems that call the product have interfaces that are external contracts.
+   - **What cuts across**: signing in and roles, error handling, configuration, languages, screen sizes, files it reads or creates, costs it tracks.
 
-2. **Identify capabilities**: durable kebab-case business names (`card-review`, `pdf-word-extraction`), never implementation (`CardController`) or work (`add-cards`). No `misc` or `api`.
+2. **Identify capabilities**: durable kebab-case business names (`meal-planning`, `recipe-import`), never implementation (`RecipeController`) or work (`add-recipes`). No `misc` or `api`.
 
-3. **Slice into small increments**: one item = one change = one capability (create or extend), about one day of work, 1-5 requirements. Split by happy path first and edge cases later, one item before bulk, one card or source type at a time, fixed behavior before settings, manual before AI-assisted, core flow before filters and statistics. Every increment is releasable. No data-model-only or API-only items: every item delivers behavior someone can observe.
-   - Every legacy end-to-end test must be covered by exactly one increment (tracked in the private map).
+3. **Slice into small increments**: one item = one change = one capability (create or extend), about one day of work, 1-5 requirements. Split by happy path first and edge cases later, one item before bulk, one kind of thing at a time (recipes typed in, then recipes from a photo), fixed behavior before settings, manual before AI-assisted, core flow before filters and statistics. Every increment is releasable. No data-model-only or API-only items: every item delivers behavior someone can observe.
+   - Every legacy test must be covered by exactly one increment (tracked in the private map). One that checks only an internal detail belongs to the increment whose behavior it supports.
+   - Every other deliverable that someone uses, such as an import tool, is covered by an increment too.
    - External interfaces (systems that call the product) get their own increments early enough that nothing that depends on them waits.
 
 4. **Order** as a from-scratch build: start with the thinnest end-to-end path through the core value loop, then widen and deepen. Name dependencies explicitly. Group under `##` release milestones.
@@ -66,7 +69,7 @@ changes, specs or source code.
 
 6. **Write the private map** `.factory/legacy/BACKLOG-SOURCES.md`: for every item, the legacy tests
    (file › title) and the main legacy sources it comes from, and a final `## Coverage` section
-   listing every legacy test file with the item IDs that cover it. The requirements stage of each
+   listing every legacy test file, and every other deliverable, with the item IDs that cover it. The requirements stage of each
    item starts from it, and the requirements gate checks completeness against it.
 
 7. **Validate your own output**: every legacy test is covered once in the map; dependencies point

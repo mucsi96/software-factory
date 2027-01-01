@@ -652,6 +652,18 @@ test('a started project keeps its repositories and branches; the rest can change
     assert.deepEqual(asked(), []);
   }));
 
+test('the names of the old stack stay when a rewrite is edited, before and after its start', () =>
+  withGitHub({ 'recipe-box': { ...rewrite, target: { repo: 'o/old-app', branch: 'rewrite' }, leakTerms: ['(?i)\\bdjango\\b'] } }, async ({ factory, save }) => {
+    const path = '/api/projects/recipe-box/config';
+    const started = await save(path, { 'models.author': 'x/new' });
+    assert.equal(started.status, 200, await started.clone().text());
+    assert.deepEqual([projectJson(factory, 'recipe-box').models, projectJson(factory, 'recipe-box').leakTerms], [{ author: 'x/new' }, ['(?i)\\bdjango\\b']]);
+    holdUntilStarted(projectPaths(factory, 'recipe-box'));
+    const waiting = await save(path, { 'template.repo': 'o/stack', 'template.ref': '', 'legacy.repo': 'o/old-app', 'legacy.ref': '' });
+    assert.equal(waiting.status, 200, await waiting.clone().text());
+    assert.deepEqual(projectJson(factory, 'recipe-box').leakTerms, ['(?i)\\bdjango\\b']);
+  }));
+
 test('a schedule of an earlier version is gone after the next save', () =>
   withGitHub({ 'learn-language': rewrite }, async ({ factory, save }) => {
     const before = { ...rewrite, budget: { maxFixAttempts: 5 } };

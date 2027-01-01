@@ -178,6 +178,10 @@ test('every invalid field of a project is rejected by name', () => {
   assert.deepEqual(rejected({ ...rewrite, boilerplate: 'team/rules' }), ['boilerplate']);
   assert.deepEqual(rejected({ ...fresh, boilerplate: 'team/rules', pauseAfter: ['boilerplate', 'roadmap', 'F01'] }), []);
   assert.deepEqual(rejected({ ...rewrite, pauseAfter: ['boilerplate'] }), ['pauseAfter']);
+  // Only a rewrite has an old stack. Each term becomes a line of a file; whether Perl can read it, the gate says.
+  [[], ['(?i)\\bdjango\\b', '#region', '(']].forEach((leakTerms) => assert.deepEqual(rejected({ ...rewrite, leakTerms }), []));
+  ['django', {}, null, [7], [''], [' '], ['a\nb'], ['a\r']].forEach((leakTerms) => assert.deepEqual(rejected({ ...rewrite, leakTerms }), ['leakTerms'], JSON.stringify(leakTerms)));
+  assert.deepEqual(rejected({ ...goal, leakTerms: ['django'] }), ['leakTerms']);
   // A checkpoint of the other workflow would never be reached.
   assert.deepEqual(rejected({ ...goal, pauseAfter: ['roadmap', 'F01'] }), []);
   assert.deepEqual(rejected({ ...goal, pauseAfter: ['scaffold'] }), ['pauseAfter']);
@@ -552,6 +556,18 @@ test("a paused project's deleted clone comes back after the resume; the owner's 
   assert.deepEqual(readJournal(paths, 2).map((e) => e.event), ['held', 'run-finished']);
 
   assert.deepEqual(files(own), before);
+});
+
+test("the names of the old stack are in a rewrite's clone as the project has them in this cycle", () => {
+  const { factory, paths, cli } = withLocalGitHub();
+  const file = join(paths.target, '.factory/leak-terms.txt');
+  saveProject(factory, 'learn-language', { ...rewrite, leakTerms: ['(?i)\\bdjango\\b', '#region'] });
+  cli('once');
+  assert.equal(readFileSync(file, 'utf8'), '(?i)\\bdjango\\b\n#region\n');
+  assert.equal(git(paths.target, 'status', '--porcelain'), '');
+  saveProject(factory, 'learn-language', rewrite);
+  cli('once');
+  assert.equal(existsSync(file), false);
 });
 
 test('a failed clone is recorded and leaves nothing that looks like a clone; the next cycle clones', () => {

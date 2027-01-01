@@ -43,7 +43,7 @@ const reached = (progress: Progress, id: string): boolean => {
 
 const describeCheckpoint = (id: string, config: Config): string =>
   id === 'scaffold'
-    ? `Checkpoint after the scaffold: the skills, the agent instructions, openspec/config.yaml and the application${config.workflow === 'rewrite' ? ` taken over from ${config.template.repo}` : ''} are on the work branch. Adjust them there now.`
+    ? `Checkpoint after the scaffold: the skills, the agent instructions, openspec/config.yaml and the application${config.workflow === 'rewrite' ? ` taken over from ${config.template.repo}` : ''} are on the work branch. Adjust them there now.${config.workflow === 'rewrite' && !config.leakTerms?.length ? " To keep the names of the old application's stack out of the new one, add them as `leakTerms` to the project's project.json." : ''}`
     : id === 'inventory'
       ? 'Checkpoint after the inventory: the backlog (openspec/backlog.md) is on the migration branch.'
       : id === 'boilerplate'
